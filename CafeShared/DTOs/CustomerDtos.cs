@@ -1,0 +1,84 @@
+﻿namespace CafeShared.DTOs
+{
+    public class SelectTableRequest
+    {
+        public int MaBan { get; set; }
+        public int MaKH { get; set; }
+    }
+
+    public class TableStatusChangedEvent
+    {
+        public int MaBan { get; set; }
+        public string TenBan { get; set; } = string.Empty;
+        public string TrangThai { get; set; } = string.Empty;
+    }
+
+    public class CartItemRequest
+    {
+        public int MaMon { get; set; }
+        public int SoLuong { get; set; }
+        public string Size { get; set; } = "M"; // M (+0đ), L (+5.000đ)
+        public string MucDa { get; set; } = "100% đá";
+        public string MucDuong { get; set; } = "100% đường";
+        public List<int> ToppingIds { get; set; } = new();
+        public string? GhiChuThem { get; set; }
+    }
+
+    public class PlaceOrderRequest
+    {
+        public int MaBan { get; set; }
+        public int? MaKH { get; set; }
+        public List<CartItemRequest> Items { get; set; } = new();
+    }
+
+    public class OrderItemDto
+    {
+        public int MaCTHD { get; set; }
+        public int MaMon { get; set; }
+        public string TenMon { get; set; } = string.Empty;
+        public int SoLuong { get; set; }
+        public decimal DonGia { get; set; }
+        public decimal GiaTopping { get; set; }
+        public decimal ThanhTien => (DonGia + GiaTopping) * SoLuong;
+        public string? GhiChu { get; set; }
+    }
+
+    public class OrderDto
+    {
+        public int MaHD { get; set; }
+        public DateTime NgayLap { get; set; }
+        public int MaBan { get; set; }
+        public string TenBan { get; set; } = string.Empty;
+        public int? MaKH { get; set; }
+        public string? TenKH { get; set; }
+        public decimal TongTien { get; set; }
+        public decimal TienGiam { get; set; }
+        public string TrangThaiDon { get; set; } = string.Empty;
+        public string? PhuongThucTT { get; set; }
+        public List<OrderItemDto> Items { get; set; } = new();
+    }
+
+    public class OrderStatusChangedEvent
+    {
+        public int MaHD { get; set; }
+        public int MaBan { get; set; }
+        public string TrangThaiDon { get; set; } = string.Empty;
+        public string Message { get; set; } = string.Empty;
+    }
+
+    public class SupportRequestCreateDto
+    {
+        public int MaBan { get; set; }
+        public string NoiDungYeuCau { get; set; } = string.Empty;
+    }
+
+    public class SupportRequestDto
+    {
+        public int MaYC { get; set; }
+        public int MaBan { get; set; }
+        public string TenBan { get; set; } = string.Empty;
+        public string NoiDungYeuCau { get; set; } = string.Empty;
+        public DateTime ThoiGianGui { get; set; }
+        public string TrangThai { get; set; } = string.Empty;
+    }
+}
