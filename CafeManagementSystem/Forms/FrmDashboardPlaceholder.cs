@@ -1,4 +1,5 @@
-﻿using CafeManagementSystem.Services;
+﻿using CafeManagementSystem.Forms.Manager;
+using CafeManagementSystem.Services;
 using CafeManagementSystem.UI;
 
 namespace CafeManagementSystem.Forms
@@ -14,7 +15,7 @@ namespace CafeManagementSystem.Forms
 
             var user = AppSession.CurrentUser!;
             Text = $"Phiên làm việc — {user.RoleName}";
-            ClientSize = new Size(600, 380);
+            ClientSize = new Size(600, 448);
             StartPosition = FormStartPosition.CenterScreen;
             FormBorderStyle = FormBorderStyle.FixedSingle;
             MaximizeBox = false;
@@ -42,7 +43,7 @@ namespace CafeManagementSystem.Forms
             var card = new RoundedPanel
             {
                 Location = new Point(24, 92),
-                Size = new Size(552, 264),
+                Size = new Size(552, 332),
                 BorderRadius = 14,
                 FillColor = Color.White,
                 BorderColor = CafeTheme.BorderNormal
@@ -96,7 +97,38 @@ namespace CafeManagementSystem.Forms
             };
             pongBox.Controls.Add(lblPong);
 
-            card.Controls.AddRange(new Control[] { btnPing, btnLogout, pongBox });
+            var lblTestPay = new Label
+            {
+                Text = "Test nhanh Bước 6 (Mã bàn):",
+                Font = CafeTheme.FontBodyBold(9.5f),
+                ForeColor = CafeTheme.TextPrimary,
+                Location = new Point(24, 260),
+                AutoSize = true
+            };
+            var nudTableId = new NumericUpDown
+            {
+                Location = new Point(230, 256),
+                Size = new Size(76, 30),
+                Minimum = 1,
+                Maximum = 50,
+                Value = 1
+            };
+            var btnOpenPay = new RoundedButton
+            {
+                Text = "Mở Thanh toán (FrmPaymentDialog)",
+                Location = new Point(316, 252),
+                Size = new Size(212, 40),
+                NormalColor = CafeTheme.InfoBlue,
+                HoverColor = Color.FromArgb(32, 86, 145),
+                Font = CafeTheme.FontBodyBold(8.8f)
+            };
+            btnOpenPay.Click += (s, e) =>
+            {
+                using var dlg = new FrmPaymentDialog((int)nudTableId.Value);
+                dlg.ShowDialog(this);
+            };
+
+            card.Controls.AddRange(new Control[] { btnPing, btnLogout, pongBox, lblTestPay, nudTableId, btnOpenPay });
 
             SignalRService.OnPongReceived += HandlePong;
             FormClosed += (s, e) => SignalRService.OnPongReceived -= HandlePong;
