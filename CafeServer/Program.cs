@@ -21,6 +21,7 @@ builder.Services.AddSignalR();
 
 // BẮT BUỘC: Đăng ký EmailService để AuthController sử dụng được
 builder.Services.AddScoped<EmailService>();
+builder.Services.AddSingleton<VnPayService>();
 
 builder.Services.AddCors(options =>
 {
