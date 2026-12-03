@@ -822,24 +822,15 @@ namespace CafeManagementSystem.Forms.Manager
             await LoadTablesAsync();
         }
 
-        private void BtnCheckout_Click(object? sender, EventArgs e)
+        private async void BtnCheckout_Click(object? sender, EventArgs e)
         {
             if (_currentDetail == null) return;
 
-            // =================================================================
-            // ĐIỂM GẮN MODULE THANH TOÁN (BƯỚC 6 — TRẦN LÊ HOÀNG GIA):
-            // Khi ghép FrmPaymentDialog.cs vào dự án, thay đoạn MessageBox dưới đây bằng:
-            //   using var payDlg = new FrmPaymentDialog(_currentDetail.Table.MaBan);
-            //   if (payDlg.ShowDialog(this) == DialogResult.OK) _ = LoadTablesAsync();
-            // =================================================================
-            MessageBox.Show(
-                $"Sẵn sàng thanh toán cho {_currentDetail.Table.TenBan}\n" +
-                $"Số đơn đang hoạt động: {_currentDetail.ActiveOrders.Count}\n" +
-                $"Tổng tiền tạm tính: {_currentDetail.TongTienTamTinh:N0}đ\n\n" +
-                "(Chờ gắn FrmPaymentDialog của thành viên Trần Lê Hoàng Gia ở Bước 6 — Hỗ trợ Voucher, điểm CRM, Tiền mặt / VNPAY QR và in hóa đơn 80mm).",
-                "Thanh toán tại quầy (Bước 6)",
-                MessageBoxButtons.OK,
-                MessageBoxIcon.Information);
+            using var payDlg = new FrmPaymentDialog(_currentDetail.Table.MaBan);
+            if (payDlg.ShowDialog(this) == DialogResult.OK || payDlg.LastReceipt != null)
+            {
+                await LoadTablesAsync();
+            }
         }
 
         // =====================================================================

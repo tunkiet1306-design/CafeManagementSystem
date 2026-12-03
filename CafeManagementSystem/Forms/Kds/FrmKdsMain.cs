@@ -227,7 +227,8 @@ namespace CafeManagementSystem.Forms.Kds
             {
                 if (evt.TrangThaiDon == OrderStatus.DangPhaChe)
                 {
-                    if (_orders.All(x => x.MaHD != evt.MaHD))
+                    var existing = _orders.FirstOrDefault(x => x.MaHD == evt.MaHD);
+                    if (existing == null || existing.MaBan != evt.MaBan)
                         await LoadQueueAsync();
                     return;
                 }

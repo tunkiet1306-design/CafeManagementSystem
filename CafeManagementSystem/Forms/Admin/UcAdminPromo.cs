@@ -5,8 +5,9 @@ using System.Globalization;
 
 namespace CafeManagementSystem.Forms.Admin
 {
-    public class UcAdminPromo : UserControl
+    public class UcAdminPromo : UserControl, IAdminRefreshable
     {
+        public Task RefreshDataAsync() => LoadPromosAsync();
         private ModernTextBox txtSearch = null!;
         private DataGridView dgvPromos = null!;
         private Label lblFormTitle = null!;

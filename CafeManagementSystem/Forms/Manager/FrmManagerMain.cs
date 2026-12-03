@@ -7,6 +7,7 @@ using System.Media;
 using System.Text.Json;
 using System.Threading.Tasks;
 using System.Windows.Forms;
+using CafeManagementSystem.Forms.Admin;
 using CafeManagementSystem.Services;
 using CafeManagementSystem.UI;
 using CafeShared.Constants;
@@ -601,7 +602,8 @@ namespace CafeManagementSystem.Forms.Manager
                 lblPageSubtitle.Text = meta.Subtitle;
             }
 
-            if (!_moduleCache.TryGetValue(key, out var control))
+            bool isCached = _moduleCache.TryGetValue(key, out var control);
+            if (!isCached)
             {
                 control = CreateModuleControl(key);
                 control.Dock = DockStyle.Fill;
@@ -612,6 +614,11 @@ namespace CafeManagementSystem.Forms.Manager
             pnlContent.Controls.Clear();
             pnlContent.Controls.Add(control);
             pnlContent.ResumeLayout();
+
+            if (isCached && control is IAdminRefreshable refreshable)
+            {
+                _ = refreshable.RefreshDataAsync();
+            }
         }
 
         private UserControl CreateModuleControl(string key)
@@ -626,32 +633,13 @@ namespace CafeManagementSystem.Forms.Manager
                 "support" => new UcSupportRequests(),
 
                 // =============================================================
-                // NHÓM QUẢN TRỊ (Bước 7 — Lưu Kiện Hào gắn 5 module thật tại đây)
+                // NHÓM QUẢN TRỊ (Bước 7 — Lưu Kiện Hào đã hoàn thiện 5 module)
                 // =============================================================
-                "admin_menu" => new UcModulePlaceholder(
-                    "Quản trị Thực đơn & Công thức (UC14)",
-                    "Không gian giữ chỗ cho module Quản lý Danh mục, Món ăn, Topping và Công thức định lượng. Thành viên Lưu Kiện Hào sẽ thay bằng new UcAdminMenu().",
-                    "Bước 7 — Thành viên Lưu Kiện Hào"),
-
-                "admin_inventory" => new UcModulePlaceholder(
-                    "Quản lý Kho & Định lượng (UC15)",
-                    "Không gian giữ chỗ cho module Quản lý Nguyên liệu tồn kho, cảnh báo mức tối thiểu và Phiếu Nhập/Xuất kho. Thành viên Lưu Kiện Hào sẽ thay bằng new UcAdminInventory().",
-                    "Bước 7 — Thành viên Lưu Kiện Hào"),
-
-                "admin_staff" => new UcModulePlaceholder(
-                    "Quản lý Nhân sự & Phân quyền (UC16)",
-                    "Không gian giữ chỗ cho module Quản lý hồ sơ nhân viên, ca làm việc và khóa/mở tài khoản. Thành viên Lưu Kiện Hào sẽ thay bằng new UcAdminStaff().",
-                    "Bước 7 — Thành viên Lưu Kiện Hào"),
-
-                "admin_promo" => new UcModulePlaceholder(
-                    "Quản lý Khuyến mãi & Voucher (UC17)",
-                    "Không gian giữ chỗ cho module Thiết lập mã khuyến mãi, phần trăm giảm giá và số lượt sử dụng. Thành viên Lưu Kiện Hào sẽ thay bằng new UcAdminPromo().",
-                    "Bước 7 — Thành viên Lưu Kiện Hào"),
-
-                "admin_reports" => new UcModulePlaceholder(
-                    "Thống kê & Báo cáo Doanh thu (UC18)",
-                    "Không gian giữ chỗ cho module KPI doanh thu, biểu đồ cột doanh thu theo ngày và Top món bán chạy (GDI+). Thành viên Lưu Kiện Hào sẽ thay bằng new UcAdminReports().",
-                    "Bước 7 — Thành viên Lưu Kiện Hào"),
+                "admin_menu" => new UcAdminMenu(),
+                "admin_inventory" => new UcAdminInventory(),
+                "admin_staff" => new UcAdminStaff(),
+                "admin_promo" => new UcAdminPromo(),
+                "admin_reports" => new UcAdminReports(),
 
                 _ => new UcModulePlaceholder("Module", "Chức năng đang được khởi tạo.", "Cafe POS")
             };

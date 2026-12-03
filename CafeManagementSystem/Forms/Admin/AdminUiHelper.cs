@@ -2,9 +2,14 @@ using CafeManagementSystem.UI;
 
 namespace CafeManagementSystem.Forms.Admin
 {
+    internal interface IAdminRefreshable
+    {
+        Task RefreshDataAsync();
+    }
+
     internal static class AdminUiHelper
     {
-        public static Panel CreatePageHeader(string title, string subtitle)
+        public static Panel CreatePageHeader(string title, string subtitle, int maxSubtitleWidth = 0)
         {
             var header = new Panel
             {
@@ -34,8 +39,13 @@ namespace CafeManagementSystem.Forms.Admin
                 Font = CafeTheme.FontSmall(9f),
                 ForeColor = CafeTheme.TextSecondary,
                 Location = new Point(22, 38),
-                AutoSize = true
+                AutoSize = maxSubtitleWidth <= 0,
+                AutoEllipsis = maxSubtitleWidth > 0
             };
+            if (maxSubtitleWidth > 0)
+            {
+                lblSub.Size = new Size(maxSubtitleWidth, 20);
+            }
 
             header.Controls.Add(lblTitle);
             header.Controls.Add(lblSub);

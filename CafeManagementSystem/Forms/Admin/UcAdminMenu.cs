@@ -5,7 +5,7 @@ using System.Globalization;
 
 namespace CafeManagementSystem.Forms.Admin
 {
-    public class UcAdminMenu : UserControl
+    public class UcAdminMenu : UserControl, IAdminRefreshable
     {
         private RoundedButton btnTabItems = null!, btnTabRecipes = null!;
         private Panel pnlTabItems = null!, pnlTabRecipes = null!;
@@ -53,6 +53,8 @@ namespace CafeManagementSystem.Forms.Admin
             Disposed += (s, e) => SignalRService.OnMenuRefreshed -= HandleMenuRefreshed;
         }
 
+        public Task RefreshDataAsync() => LoadAllDataAsync();
+
         private void HandleMenuRefreshed()
         {
             if (!IsHandleCreated || IsDisposed) return;
@@ -62,21 +64,23 @@ namespace CafeManagementSystem.Forms.Admin
         private void BuildUI()
         {
             SuspendLayout();
+            Size = new Size(1060, 680);
             Dock = DockStyle.Fill;
             BackColor = CafeTheme.CreamBg;
             Font = CafeTheme.FontBody(10f);
 
             var header = AdminUiHelper.CreatePageHeader(
                 "QUẢN LÝ THỰC ĐƠN & CÔNG THỨC",
-                "UC16 • Quản lý Danh mục, Món ăn (Soft Delete), Topping & Định lượng nguyên liệu — Tự động đồng bộ SignalR");
+                "UC16 • Danh mục, Món ăn (Soft Delete), Topping & Định lượng",
+                maxSubtitleWidth: 560);
 
             btnTabItems = AdminUiHelper.CreateTabButton("1. Món ăn & Danh mục", true);
-            btnTabItems.Location = new Point(560, 16);
+            btnTabItems.Location = new Point(606, 16);
             btnTabItems.Anchor = AnchorStyles.Top | AnchorStyles.Right;
             btnTabItems.Click += (s, e) => SwitchTab(true);
 
             btnTabRecipes = AdminUiHelper.CreateTabButton("2. Công thức & Topping", false);
-            btnTabRecipes.Location = new Point(782, 16);
+            btnTabRecipes.Location = new Point(828, 16);
             btnTabRecipes.Anchor = AnchorStyles.Top | AnchorStyles.Right;
             btnTabRecipes.Click += (s, e) => SwitchTab(false);
 
