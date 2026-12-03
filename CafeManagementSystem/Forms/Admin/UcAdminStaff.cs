@@ -4,8 +4,9 @@ using CafeShared.DTOs;
 
 namespace CafeManagementSystem.Forms.Admin
 {
-    public class UcAdminStaff : UserControl
+    public class UcAdminStaff : UserControl, IAdminRefreshable
     {
+        public Task RefreshDataAsync() => LoadStaffAsync();
         private ModernTextBox txtSearch = null!;
         private DataGridView dgvStaff = null!;
         private Label lblFormTitle = null!;

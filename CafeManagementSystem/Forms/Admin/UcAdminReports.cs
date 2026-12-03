@@ -5,8 +5,9 @@ using System.Drawing.Drawing2D;
 
 namespace CafeManagementSystem.Forms.Admin
 {
-    public class UcAdminReports : UserControl
+    public class UcAdminReports : UserControl, IAdminRefreshable
     {
+        public Task RefreshDataAsync() => LoadReportAsync();
         private DateTimePicker dtpFrom = null!, dtpTo = null!;
         private CheckBox chkTopSelling = null!;
         private Label lblKpiRevenue = null!, lblKpiOrders = null!, lblKpiAvg = null!, lblKpiDiscount = null!;
@@ -24,6 +25,7 @@ namespace CafeManagementSystem.Forms.Admin
         private void BuildUI()
         {
             SuspendLayout();
+            Size = new Size(1060, 680);
             Dock = DockStyle.Fill;
             BackColor = CafeTheme.CreamBg;
             Font = CafeTheme.FontBody(10f);

@@ -5,7 +5,7 @@ using System.Globalization;
 
 namespace CafeManagementSystem.Forms.Admin
 {
-    public class UcAdminInventory : UserControl
+    public class UcAdminInventory : UserControl, IAdminRefreshable
     {
         private RoundedButton btnTabStock = null!, btnTabSlips = null!;
         private Panel pnlTabStock = null!, pnlTabSlips = null!;
@@ -38,24 +38,28 @@ namespace CafeManagementSystem.Forms.Admin
             Load += async (s, e) => await LoadAllAsync();
         }
 
+        public Task RefreshDataAsync() => LoadAllAsync();
+
         private void BuildUI()
         {
             SuspendLayout();
+            Size = new Size(1060, 680);
             Dock = DockStyle.Fill;
             BackColor = CafeTheme.CreamBg;
             Font = CafeTheme.FontBody(10f);
 
             var header = AdminUiHelper.CreatePageHeader(
                 "QUẢN LÝ KHO NGUYÊN LIỆU & PHIẾU KHO",
-                "UC17 • Cảnh báo đỏ nguyên liệu chạm ngưỡng tối thiểu, lập Phiếu Nhập/Xuất kho & lịch sử giao dịch kho");
+                "UC17 • Cảnh báo tồn tối thiểu, Phiếu Nhập/Xuất & Lịch sử kho",
+                maxSubtitleWidth: 560);
 
             btnTabStock = AdminUiHelper.CreateTabButton("1. Tồn kho & Nhập/Xuất", true);
-            btnTabStock.Location = new Point(560, 16);
+            btnTabStock.Location = new Point(606, 16);
             btnTabStock.Anchor = AnchorStyles.Top | AnchorStyles.Right;
             btnTabStock.Click += (s, e) => SwitchTab(true);
 
             btnTabSlips = AdminUiHelper.CreateTabButton("2. Lịch sử phiếu kho", false);
-            btnTabSlips.Location = new Point(782, 16);
+            btnTabSlips.Location = new Point(828, 16);
             btnTabSlips.Anchor = AnchorStyles.Top | AnchorStyles.Right;
             btnTabSlips.Click += (s, e) => SwitchTab(false);
 

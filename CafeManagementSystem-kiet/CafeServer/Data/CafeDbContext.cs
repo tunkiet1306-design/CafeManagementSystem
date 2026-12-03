@@ -1,0 +1,37 @@
+﻿using CafeServer.Models;
+using Microsoft.EntityFrameworkCore;
+
+namespace CafeServer.Data
+{
+    public class CafeDbContext : DbContext
+    {
+        public CafeDbContext(DbContextOptions<CafeDbContext> options) : base(options) { }
+
+        public DbSet<KhachHang> KhachHangs => Set<KhachHang>();
+        public DbSet<NhanVien> NhanViens => Set<NhanVien>();
+        public DbSet<Ban> Bans => Set<Ban>();
+        public DbSet<DatBan> DatBans => Set<DatBan>();
+        public DbSet<DanhMucMon> DanhMucMons => Set<DanhMucMon>();
+        public DbSet<NguyenLieu> NguyenLieus => Set<NguyenLieu>();
+        public DbSet<MonAn> MonAns => Set<MonAn>();
+        public DbSet<Topping> Toppings => Set<Topping>();
+        public DbSet<CongThucDinhLuong> CongThucDinhLuongs => Set<CongThucDinhLuong>();
+        public DbSet<NguyenLieuTopping> NguyenLieuToppings => Set<NguyenLieuTopping>();
+        public DbSet<PhieuKho> PhieuKhos => Set<PhieuKho>();
+        public DbSet<KhuyenMai> KhuyenMais => Set<KhuyenMai>();
+        public DbSet<HoaDon> HoaDons => Set<HoaDon>();
+        public DbSet<ChiTietHoaDon> ChiTietHoaDons => Set<ChiTietHoaDon>();
+        public DbSet<YeuCauHoTro> YeuCauHoTros => Set<YeuCauHoTro>();
+        public DbSet<OtpXacThuc> OtpXacThucs => Set<OtpXacThuc>();
+        protected override void OnModelCreating(ModelBuilder modelBuilder)
+        {
+            modelBuilder.Entity<CongThucDinhLuong>()
+                .HasKey(x => new { x.MaMon, x.MaNL });
+
+            modelBuilder.Entity<NguyenLieuTopping>()
+                .HasKey(x => new { x.MaNL, x.MaTopping });
+
+            base.OnModelCreating(modelBuilder);
+        }
+    }
+}
