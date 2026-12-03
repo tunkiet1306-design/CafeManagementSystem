@@ -1,6 +1,7 @@
 ﻿using CafeShared.Constants;
 using CafeShared.DTOs;
 using Microsoft.AspNetCore.SignalR.Client;
+using System.Text.Json;
 
 namespace CafeManagementSystem.Services
 {
@@ -12,8 +13,12 @@ namespace CafeManagementSystem.Services
         public static event Action<TableStatusChangedEvent>? OnTableStatusChanged;
         public static event Action<OrderStatusChangedEvent>? OnOrderStatusChanged;
         public static event Action<OrderDto>? OnNewOrderReceived;
+        public static event Action<OrderDto>? OnOrderPushedToKds;
         public static event Action<SupportRequestDto>? OnSupportRequestReceived;
         public static event Action? OnMenuRefreshed;
+        public static event Action<JsonElement>? OnLowStockWarning;
+        public static event Action<PaymentSuccessEvent>? OnPaymentSuccess;
+        public static event Action<ItemOutOfStockEvent>? OnItemOutOfStock;
 
         public static async Task<(bool Success, string Message)> ConnectAsync(string roleGroup)
         {
@@ -31,8 +36,12 @@ namespace CafeManagementSystem.Services
                 Connection.On<TableStatusChangedEvent>(SignalREvents.UpdateTableStatus, evt => OnTableStatusChanged?.Invoke(evt));
                 Connection.On<OrderStatusChangedEvent>(SignalREvents.UpdateOrderStatus, evt => OnOrderStatusChanged?.Invoke(evt));
                 Connection.On<OrderDto>(SignalREvents.ReceiveNewOrder, order => OnNewOrderReceived?.Invoke(order));
+                Connection.On<OrderDto>(SignalREvents.PushToKDS, order => OnOrderPushedToKds?.Invoke(order));
                 Connection.On<SupportRequestDto>(SignalREvents.NotifySupportRequest, req => OnSupportRequestReceived?.Invoke(req));
                 Connection.On(SignalREvents.RefreshMenu, () => OnMenuRefreshed?.Invoke());
+                Connection.On<JsonElement>(SignalREvents.LowStockWarning, evt => OnLowStockWarning?.Invoke(evt));
+                Connection.On<PaymentSuccessEvent>(SignalREvents.NotifyPaymentSuccess, evt => OnPaymentSuccess?.Invoke(evt));
+                Connection.On<ItemOutOfStockEvent>(SignalREvents.NotifyItemOutOfStock, evt => OnItemOutOfStock?.Invoke(evt));
 
                 await Connection.StartAsync();
                 await Connection.InvokeAsync("JoinRoleGroup", roleGroup);

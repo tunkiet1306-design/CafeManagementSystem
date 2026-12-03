@@ -3,6 +3,8 @@ using CafeManagementSystem.UI;
 using CafeShared.DTOs;
 using System.Drawing.Drawing2D;
 using CafeManagementSystem.Forms.Customer;
+using CafeManagementSystem.Forms.Kds;
+using CafeManagementSystem.Forms.Manager;
 
 namespace CafeManagementSystem.Forms.Auth
 {
@@ -471,10 +473,15 @@ namespace CafeManagementSystem.Forms.Auth
                     using var tableForm = new FrmTableSelection();
                     tableForm.ShowDialog();
                 }
+                else if (AppSession.DeviceMode == DeviceModes.ClientKDS)
+                {
+                    using var kdsForm = new FrmKdsMain();
+                    kdsForm.ShowDialog();
+                }
                 else
                 {
-                    using var dashboard = new FrmDashboardPlaceholder(sigMsg);
-                    dashboard.ShowDialog();
+                    using var managerForm = new FrmManagerMain();
+                    managerForm.ShowDialog();
                 }
 
                 await SignalRService.DisconnectAsync();

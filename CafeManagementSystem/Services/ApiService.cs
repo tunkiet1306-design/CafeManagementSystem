@@ -55,5 +55,31 @@ namespace CafeManagementSystem.Services
                 return ApiResponse<TRes>.Fail($"Không thể kết nối tới Server ({AppSession.ServerUrl}): {ex.Message}");
             }
         }
+
+        public static async Task<ApiResponse<TRes>> PutAsync<TReq, TRes>(string endpoint, TReq payload)
+        {
+            try
+            {
+                var resp = await _http.PutAsJsonAsync(BuildUrl(endpoint), payload);
+                return await ParseResponseAsync<TRes>(resp);
+            }
+            catch (Exception ex)
+            {
+                return ApiResponse<TRes>.Fail($"Không thể kết nối tới Server ({AppSession.ServerUrl}): {ex.Message}");
+            }
+        }
+
+        public static async Task<ApiResponse<TRes>> DeleteAsync<TRes>(string endpoint)
+        {
+            try
+            {
+                var resp = await _http.DeleteAsync(BuildUrl(endpoint));
+                return await ParseResponseAsync<TRes>(resp);
+            }
+            catch (Exception ex)
+            {
+                return ApiResponse<TRes>.Fail($"Không thể kết nối tới Server ({AppSession.ServerUrl}): {ex.Message}");
+            }
+        }
     }
 }
