@@ -34,6 +34,7 @@ namespace CafeManagementSystem.Forms.Admin
 
         private List<CategoryDto> _categories = new();
         private List<MenuItemDto> _items = new();
+        private List<MenuItemDto> _allItems = new();
         private List<ToppingDto> _toppings = new();
         private List<IngredientDto> _ingredients = new();
         private List<RecipeItemDto> _currentDishRecipe = new();
@@ -42,6 +43,8 @@ namespace CafeManagementSystem.Forms.Admin
         private int? _editingItemId;
         private int? _editingToppingId;
         private bool _suppressSelectionEvents;
+        private bool _isLoading;
+        private bool _suppressNextSignalRRefresh;
 
         public UcAdminMenu()
         {
@@ -58,7 +61,16 @@ namespace CafeManagementSystem.Forms.Admin
         private void HandleMenuRefreshed()
         {
             if (!IsHandleCreated || IsDisposed) return;
-            BeginInvoke(async () => await LoadAllDataAsync());
+            BeginInvoke(async () =>
+            {
+                // Bỏ qua 1 nhịp nếu chính màn hình này vừa gọi API làm thay đổi thực đơn
+                if (_suppressNextSignalRRefresh)
+                {
+                    _suppressNextSignalRRefresh = false;
+                    return;
+                }
+                await LoadAllDataAsync();
+            });
         }
 
         private void BuildUI()
@@ -183,8 +195,8 @@ namespace CafeManagementSystem.Forms.Admin
                 ColumnCount = 1,
                 BackColor = Color.Transparent
             };
-            rightStack.RowStyles.Add(new RowStyle(SizeType.Percent, 70f));
-            rightStack.RowStyles.Add(new RowStyle(SizeType.Percent, 30f));
+            rightStack.RowStyles.Add(new RowStyle(SizeType.Percent, 65f));
+            rightStack.RowStyles.Add(new RowStyle(SizeType.Percent, 35f));
 
             var pnlItemForm = new RoundedPanel
             {
@@ -298,7 +310,7 @@ namespace CafeManagementSystem.Forms.Admin
                 AutoSize = true
             });
 
-            cboCatManage = AdminUiHelper.CreateStyledComboBox(16, 40, 320);
+            cboCatManage = AdminUiHelper.CreateStyledComboBox(16, 36, 320);
             cboCatManage.SelectedIndexChanged += (s, e) =>
             {
                 if (cboCatManage.SelectedItem is CategoryDto c)
@@ -306,15 +318,15 @@ namespace CafeManagementSystem.Forms.Admin
             };
             txtCatName = new ModernTextBox
             {
-                Location = new Point(16, 78),
-                Size = new Size(320, 38),
+                Location = new Point(16, 72),
+                Size = new Size(320, 36),
                 Placeholder = "Tên danh mục mới hoặc sửa..."
             };
 
             var btnAddCat = new RoundedButton
             {
                 Text = "Thêm DM",
-                Location = new Point(16, 124),
+                Location = new Point(16, 116),
                 Size = new Size(102, 34),
                 NormalColor = CafeTheme.SuccessGreen,
                 HoverColor = CafeTheme.SuccessHover
@@ -324,7 +336,7 @@ namespace CafeManagementSystem.Forms.Admin
             var btnRenCat = new RoundedButton
             {
                 Text = "Đổi tên",
-                Location = new Point(125, 124),
+                Location = new Point(125, 116),
                 Size = new Size(102, 34),
                 NormalColor = CafeTheme.InfoBlue,
                 HoverColor = Color.FromArgb(32, 86, 145)
@@ -334,7 +346,7 @@ namespace CafeManagementSystem.Forms.Admin
             var btnDelCat = new RoundedButton
             {
                 Text = "Xóa DM",
-                Location = new Point(234, 124),
+                Location = new Point(234, 116),
                 Size = new Size(102, 34),
                 NormalColor = CafeTheme.DangerRed,
                 HoverColor = Color.FromArgb(175, 48, 48)
@@ -384,23 +396,23 @@ namespace CafeManagementSystem.Forms.Admin
                 AutoSize = true
             });
             topDish.Controls.Add(AdminUiHelper.CreateFieldLabel("Chọn món cần cấu hình công thức:", 0, 28));
-            cboRecipeDish = AdminUiHelper.CreateStyledComboBox(0, 50, 440);
+            cboRecipeDish = AdminUiHelper.CreateStyledComboBox(0, 50, 420);
             cboRecipeDish.SelectedIndexChanged += async (s, e) =>
             {
                 if (!_suppressSelectionEvents) await LoadDishRecipeAsync();
             };
 
             topDish.Controls.Add(AdminUiHelper.CreateFieldLabel("Nguyên liệu", 0, 84));
-            cboDishIng = AdminUiHelper.CreateStyledComboBox(0, 104, 190);
+            cboDishIng = AdminUiHelper.CreateStyledComboBox(0, 104, 174);
 
-            topDish.Controls.Add(AdminUiHelper.CreateFieldLabel("Định mức", 198, 84));
-            txtDishIngQty = new ModernTextBox { Location = new Point(198, 100), Size = new Size(105, 34), Placeholder = "VD: 25" };
+            topDish.Controls.Add(AdminUiHelper.CreateFieldLabel("Định mức", 182, 84));
+            txtDishIngQty = new ModernTextBox { Location = new Point(182, 100), Size = new Size(92, 34), Placeholder = "VD: 25" };
 
             var btnAddIng = new RoundedButton
             {
                 Text = "+ Thêm",
-                Location = new Point(310, 100),
-                Size = new Size(80, 34),
+                Location = new Point(280, 100),
+                Size = new Size(76, 34),
                 NormalColor = CafeTheme.InfoBlue,
                 HoverColor = Color.FromArgb(32, 86, 145)
             };
@@ -409,8 +421,8 @@ namespace CafeManagementSystem.Forms.Admin
             var btnRemoveIng = new RoundedButton
             {
                 Text = "Gỡ",
-                Location = new Point(396, 100),
-                Size = new Size(54, 34),
+                Location = new Point(362, 100),
+                Size = new Size(58, 34),
                 NormalColor = CafeTheme.DangerRed,
                 HoverColor = Color.FromArgb(175, 48, 48)
             };
@@ -465,7 +477,7 @@ namespace CafeManagementSystem.Forms.Admin
 
             // Top Half: Danh sách & CRUD Topping
             var pnlTopCrud = new Panel { Dock = DockStyle.Fill, BackColor = Color.Transparent };
-            var topHeader = new Panel { Dock = DockStyle.Top, Height = 108, BackColor = Color.Transparent };
+            var topHeader = new Panel { Dock = DockStyle.Top, Height = 92, BackColor = Color.Transparent };
             topHeader.Controls.Add(new Label
             {
                 Text = "QUẢN LÝ TOPPING",
@@ -474,20 +486,35 @@ namespace CafeManagementSystem.Forms.Admin
                 Location = new Point(0, 0),
                 AutoSize = true
             });
-            topHeader.Controls.Add(AdminUiHelper.CreateFieldLabel("Tên topping", 0, 24));
-            txtToppingName = new ModernTextBox { Location = new Point(0, 44), Size = new Size(195, 34), Placeholder = "VD: Kem Cheese" };
+            var btnClearTop = new RoundedButton
+            {
+                Text = "Mới",
+                Location = new Point(362, 0),
+                Size = new Size(64, 24),
+                BorderRadius = 7,
+                Font = CafeTheme.FontSmall(8.5f),
+                NormalColor = CafeTheme.CreamBg,
+                HoverColor = Color.FromArgb(236, 228, 218),
+                ForeColor = CafeTheme.TextPrimary,
+                BorderColor = CafeTheme.BorderNormal,
+                BorderThickness = 1f
+            };
+            btnClearTop.Click += (s, e) => ClearToppingForm();
 
-            topHeader.Controls.Add(AdminUiHelper.CreateFieldLabel("Giá (đ)", 202, 24));
-            txtToppingPrice = new ModernTextBox { Location = new Point(202, 44), Size = new Size(100, 34), Placeholder = "8000" };
+            topHeader.Controls.Add(AdminUiHelper.CreateFieldLabel("Tên topping", 0, 26));
+            txtToppingName = new ModernTextBox { Location = new Point(0, 46), Size = new Size(156, 34), Placeholder = "VD: Kem Cheese" };
 
-            var btnAddTop = new RoundedButton { Text = "Thêm", Location = new Point(308, 44), Size = new Size(68, 34), NormalColor = CafeTheme.SuccessGreen, HoverColor = CafeTheme.SuccessHover };
+            topHeader.Controls.Add(AdminUiHelper.CreateFieldLabel("Giá (đ)", 162, 26));
+            txtToppingPrice = new ModernTextBox { Location = new Point(162, 46), Size = new Size(86, 34), Placeholder = "8000" };
+
+            var btnAddTop = new RoundedButton { Text = "Thêm", Location = new Point(254, 46), Size = new Size(58, 34), NormalColor = CafeTheme.SuccessGreen, HoverColor = CafeTheme.SuccessHover };
             btnAddTop.Click += async (s, e) => await SaveToppingAsync(isNew: true);
-            var btnEditTop = new RoundedButton { Text = "Sửa", Location = new Point(380, 44), Size = new Size(62, 34), NormalColor = CafeTheme.CoffeePrimary, HoverColor = CafeTheme.CoffeeHover };
+            var btnEditTop = new RoundedButton { Text = "Sửa", Location = new Point(316, 46), Size = new Size(54, 34), NormalColor = CafeTheme.CoffeePrimary, HoverColor = CafeTheme.CoffeeHover };
             btnEditTop.Click += async (s, e) => await SaveToppingAsync(isNew: false);
-            var btnDelTop = new RoundedButton { Text = "Xóa", Location = new Point(446, 44), Size = new Size(58, 34), NormalColor = CafeTheme.DangerRed, HoverColor = Color.FromArgb(175, 48, 48) };
+            var btnDelTop = new RoundedButton { Text = "Xóa", Location = new Point(374, 46), Size = new Size(52, 34), NormalColor = CafeTheme.DangerRed, HoverColor = Color.FromArgb(175, 48, 48) };
             btnDelTop.Click += async (s, e) => await DeleteToppingAsync();
 
-            topHeader.Controls.AddRange(new Control[] { txtToppingName, txtToppingPrice, btnAddTop, btnEditTop, btnDelTop });
+            topHeader.Controls.AddRange(new Control[] { btnClearTop, txtToppingName, txtToppingPrice, btnAddTop, btnEditTop, btnDelTop });
 
             dgvToppings = AdminUiHelper.CreateFlatGrid();
             dgvToppings.Columns.Add(new DataGridViewTextBoxColumn { Name = "MaTopping", HeaderText = "Mã", FillWeight = 16 });
@@ -509,11 +536,11 @@ namespace CafeManagementSystem.Forms.Admin
                 Location = new Point(0, 0),
                 AutoSize = true
             });
-            cboTopIng = AdminUiHelper.CreateStyledComboBox(0, 30, 190);
-            txtTopIngQty = new ModernTextBox { Location = new Point(198, 26), Size = new Size(105, 34), Placeholder = "VD: 30" };
-            var btnAddTopIng = new RoundedButton { Text = "+ Thêm", Location = new Point(310, 26), Size = new Size(80, 34), NormalColor = CafeTheme.InfoBlue, HoverColor = Color.FromArgb(32, 86, 145) };
+            cboTopIng = AdminUiHelper.CreateStyledComboBox(0, 30, 174);
+            txtTopIngQty = new ModernTextBox { Location = new Point(182, 26), Size = new Size(92, 34), Placeholder = "VD: 30" };
+            var btnAddTopIng = new RoundedButton { Text = "+ Thêm", Location = new Point(280, 26), Size = new Size(76, 34), NormalColor = CafeTheme.InfoBlue, HoverColor = Color.FromArgb(32, 86, 145) };
             btnAddTopIng.Click += (s, e) => AddIngredientToRecipe(isTopping: true);
-            var btnRemTopIng = new RoundedButton { Text = "Gỡ", Location = new Point(396, 26), Size = new Size(54, 34), NormalColor = CafeTheme.DangerRed, HoverColor = Color.FromArgb(175, 48, 48) };
+            var btnRemTopIng = new RoundedButton { Text = "Gỡ", Location = new Point(362, 26), Size = new Size(58, 34), NormalColor = CafeTheme.DangerRed, HoverColor = Color.FromArgb(175, 48, 48) };
             btnRemTopIng.Click += (s, e) => RemoveIngredientFromRecipe(isTopping: true);
             trTop.Controls.AddRange(new Control[] { cboTopIng, txtTopIngQty, btnAddTopIng, btnRemTopIng });
 
@@ -557,9 +584,42 @@ namespace CafeManagementSystem.Forms.Admin
 
         private async Task LoadAllDataAsync()
         {
-            await Task.WhenAll(LoadCategoriesAsync(), LoadIngredientsAsync(), LoadToppingsAsync());
-            await LoadItemsAsync();
-            await LoadDishRecipeAsync();
+            if (_isLoading) return;
+            _isLoading = true;
+            try
+            {
+                await Task.WhenAll(LoadCategoriesAsync(), LoadIngredientsAsync(), LoadToppingsAsync());
+                await LoadAllDishOptionsAsync();
+                await LoadItemsAsync();
+                await LoadDishRecipeAsync();
+            }
+            finally
+            {
+                _isLoading = false;
+            }
+        }
+
+        // Luôn nạp danh sách món đầy đủ cho dropdown Công thức (tránh bị ảnh hưởng bởi bộ lọc Tab 1)
+        private async Task LoadAllDishOptionsAsync()
+        {
+            var res = await ApiService.GetAsync<List<MenuItemDto>>("api/admin/menu/items");
+            if (!res.Success || res.Data == null) return;
+
+            _allItems = res.Data;
+            _suppressSelectionEvents = true;
+            try
+            {
+                int prevDishId = cboRecipeDish.SelectedItem is MenuItemDto d ? d.MaMon : 0;
+                cboRecipeDish.DataSource = _allItems.ToList();
+                cboRecipeDish.DisplayMember = "TenMon";
+                cboRecipeDish.ValueMember = "MaMon";
+                if (prevDishId > 0)
+                {
+                    var match = _allItems.FirstOrDefault(x => x.MaMon == prevDishId);
+                    if (match != null) cboRecipeDish.SelectedItem = match;
+                }
+            }
+            finally { _suppressSelectionEvents = false; }
         }
 
         private async Task LoadCategoriesAsync()
@@ -605,18 +665,14 @@ namespace CafeManagementSystem.Forms.Admin
                 {
                     dgvItems.Rows.Add(item.MaMon, item.TenMon, item.TenDM, $"{item.DonGia:N0} đ", FormatStatusText(item.TrangThai));
                 }
-
-                int prevDishId = cboRecipeDish.SelectedItem is MenuItemDto d ? d.MaMon : 0;
-                cboRecipeDish.DataSource = _items.ToList();
-                cboRecipeDish.DisplayMember = "TenMon";
-                cboRecipeDish.ValueMember = "MaMon";
-                if (prevDishId > 0)
-                {
-                    var match = _items.FirstOrDefault(x => x.MaMon == prevDishId);
-                    if (match != null) cboRecipeDish.SelectedItem = match;
-                }
             }
             finally { _suppressSelectionEvents = false; }
+
+            // Nếu đang không lọc thì đồng bộ luôn danh sách món đầy đủ cho tab Công thức
+            if (catId == 0 && string.IsNullOrEmpty(kw))
+            {
+                await LoadAllDishOptionsAsync();
+            }
         }
 
         private async Task LoadIngredientsAsync()
@@ -640,6 +696,7 @@ namespace CafeManagementSystem.Forms.Admin
             if (!res.Success || res.Data == null) return;
             _toppings = res.Data;
 
+            int? prevId = _editingToppingId;
             _suppressSelectionEvents = true;
             try
             {
@@ -651,9 +708,31 @@ namespace CafeManagementSystem.Forms.Admin
 
             if (_toppings.Count > 0 && dgvToppings.Rows.Count > 0)
             {
-                dgvToppings.Rows[0].Selected = true;
+                int targetRow = 0;
+                if (prevId.HasValue)
+                {
+                    for (int i = 0; i < dgvToppings.Rows.Count; i++)
+                    {
+                        if (Convert.ToInt32(dgvToppings.Rows[i].Cells["MaTopping"].Value) == prevId.Value)
+                        {
+                            targetRow = i;
+                            break;
+                        }
+                    }
+                }
+                dgvToppings.Rows[targetRow].Selected = true;
                 DgvToppings_SelectionChanged(null, EventArgs.Empty);
             }
+        }
+
+        private void ClearToppingForm()
+        {
+            _editingToppingId = null;
+            txtToppingName.ClearValue();
+            txtToppingPrice.ClearValue();
+            _currentTopRecipe.Clear();
+            RenderRecipeGrid(dgvToppingRecipe, _currentTopRecipe);
+            dgvToppings.ClearSelection();
         }
 
         private void DgvItems_SelectionChanged(object? sender, EventArgs e)
@@ -734,18 +813,21 @@ namespace CafeManagementSystem.Forms.Admin
                 TrangThai = cboItemStatus.SelectedItem?.ToString() ?? "ConHang"
             };
 
+            _suppressNextSignalRRefresh = true;
             var res = isNew
                 ? await ApiService.PostAsync<UpsertMenuItemRequest, MenuItemDto>("api/admin/menu/items", req)
                 : await ApiService.PutAsync<UpsertMenuItemRequest, MenuItemDto>($"api/admin/menu/items/{_editingItemId!.Value}", req);
 
             if (!res.Success)
             {
+                _suppressNextSignalRRefresh = false;
                 MessageBox.Show(res.Message, "Thao tác thất bại", MessageBoxButtons.OK, MessageBoxIcon.Warning);
                 return;
             }
 
             MessageBox.Show(res.Message, "Thành công", MessageBoxButtons.OK, MessageBoxIcon.Information);
             ClearItemForm();
+            await LoadAllDishOptionsAsync();
             await LoadItemsAsync();
         }
 
@@ -761,15 +843,18 @@ namespace CafeManagementSystem.Forms.Admin
                 "Xác nhận xóa món", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes)
                 return;
 
+            _suppressNextSignalRRefresh = true;
             var res = await ApiService.DeleteAsync<DeleteMenuItemResult>($"api/admin/menu/items/{_editingItemId.Value}");
             if (!res.Success)
             {
+                _suppressNextSignalRRefresh = false;
                 MessageBox.Show(res.Message, "Lỗi", MessageBoxButtons.OK, MessageBoxIcon.Warning);
                 return;
             }
 
             MessageBox.Show(res.Message, "Kết quả", MessageBoxButtons.OK, MessageBoxIcon.Information);
             ClearItemForm();
+            await LoadAllDishOptionsAsync();
             await LoadItemsAsync();
         }
 
@@ -783,6 +868,7 @@ namespace CafeManagementSystem.Forms.Admin
             }
 
             var req = new UpsertCategoryRequest { TenDM = name };
+            _suppressNextSignalRRefresh = true;
             ApiResponse<CategoryDto> res;
             if (isNew)
             {
@@ -792,6 +878,7 @@ namespace CafeManagementSystem.Forms.Admin
             {
                 if (cboCatManage.SelectedItem is not CategoryDto cat)
                 {
+                    _suppressNextSignalRRefresh = false;
                     MessageBox.Show("Chưa chọn danh mục để đổi tên.", "Thông báo", MessageBoxButtons.OK, MessageBoxIcon.Warning);
                     return;
                 }
@@ -800,12 +887,14 @@ namespace CafeManagementSystem.Forms.Admin
 
             if (!res.Success)
             {
+                _suppressNextSignalRRefresh = false;
                 MessageBox.Show(res.Message, "Lỗi danh mục", MessageBoxButtons.OK, MessageBoxIcon.Warning);
                 return;
             }
 
             MessageBox.Show(res.Message, "Thành công", MessageBoxButtons.OK, MessageBoxIcon.Information);
             await LoadCategoriesAsync();
+            await LoadAllDishOptionsAsync();
             await LoadItemsAsync();
         }
 
@@ -815,9 +904,11 @@ namespace CafeManagementSystem.Forms.Admin
             if (MessageBox.Show($"Xóa danh mục '{cat.TenDM}'?", "Xác nhận", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes)
                 return;
 
+            _suppressNextSignalRRefresh = true;
             var res = await ApiService.DeleteAsync<bool>($"api/admin/menu/categories/{cat.MaDM}");
             if (!res.Success)
             {
+                _suppressNextSignalRRefresh = false;
                 MessageBox.Show(res.Message, "Không thể xóa", MessageBoxButtons.OK, MessageBoxIcon.Warning);
                 return;
             }
@@ -912,9 +1003,11 @@ namespace CafeManagementSystem.Forms.Admin
                 Items = _currentDishRecipe.Select(x => new RecipeItemInput { MaNL = x.MaNL, SoLuongCan = x.SoLuongCan }).ToList()
             };
 
+            _suppressNextSignalRRefresh = true;
             var res = await ApiService.PostAsync<SaveRecipeRequest, List<RecipeItemDto>>($"api/admin/menu/recipe/{dish.MaMon}", req);
             if (!res.Success)
             {
+                _suppressNextSignalRRefresh = false;
                 MessageBox.Show(res.Message, "Lỗi lưu công thức", MessageBoxButtons.OK, MessageBoxIcon.Warning);
                 return;
             }
@@ -937,16 +1030,19 @@ namespace CafeManagementSystem.Forms.Admin
             }
 
             var req = new UpsertToppingRequest { TenTopping = txtToppingName.Value.Trim(), DonGia = price };
+            _suppressNextSignalRRefresh = true;
             var res = isNew
                 ? await ApiService.PostAsync<UpsertToppingRequest, ToppingDto>("api/admin/menu/toppings", req)
                 : await ApiService.PutAsync<UpsertToppingRequest, ToppingDto>($"api/admin/menu/toppings/{_editingToppingId!.Value}", req);
 
             if (!res.Success)
             {
+                _suppressNextSignalRRefresh = false;
                 MessageBox.Show(res.Message, "Lỗi topping", MessageBoxButtons.OK, MessageBoxIcon.Warning);
                 return;
             }
 
+            if (res.Data != null) _editingToppingId = res.Data.MaTopping;
             MessageBox.Show(res.Message, "Thành công", MessageBoxButtons.OK, MessageBoxIcon.Information);
             await LoadToppingsAsync();
         }
@@ -957,18 +1053,16 @@ namespace CafeManagementSystem.Forms.Admin
             if (MessageBox.Show("Xóa topping này và định lượng nguyên liệu liên quan?", "Xác nhận", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes)
                 return;
 
+            _suppressNextSignalRRefresh = true;
             var res = await ApiService.DeleteAsync<bool>($"api/admin/menu/toppings/{_editingToppingId.Value}");
             if (!res.Success)
             {
+                _suppressNextSignalRRefresh = false;
                 MessageBox.Show(res.Message, "Lỗi", MessageBoxButtons.OK, MessageBoxIcon.Warning);
                 return;
             }
 
-            _editingToppingId = null;
-            txtToppingName.ClearValue();
-            txtToppingPrice.ClearValue();
-            _currentTopRecipe.Clear();
-            RenderRecipeGrid(dgvToppingRecipe, _currentTopRecipe);
+            ClearToppingForm();
             await LoadToppingsAsync();
         }
 
@@ -985,9 +1079,11 @@ namespace CafeManagementSystem.Forms.Admin
                 Items = _currentTopRecipe.Select(x => new RecipeItemInput { MaNL = x.MaNL, SoLuongCan = x.SoLuongCan }).ToList()
             };
 
+            _suppressNextSignalRRefresh = true;
             var res = await ApiService.PostAsync<SaveRecipeRequest, List<RecipeItemDto>>($"api/admin/menu/topping-recipe/{_editingToppingId.Value}", req);
             if (!res.Success)
             {
+                _suppressNextSignalRRefresh = false;
                 MessageBox.Show(res.Message, "Lỗi lưu định lượng", MessageBoxButtons.OK, MessageBoxIcon.Warning);
                 return;
             }

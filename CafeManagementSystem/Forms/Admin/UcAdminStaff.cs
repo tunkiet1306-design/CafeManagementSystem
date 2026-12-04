@@ -157,7 +157,10 @@ namespace CafeManagementSystem.Forms.Admin
             cboRole.SelectedIndex = 1;
             cboRole.SelectedIndexChanged += (s, e) =>
             {
-                if (_selectedStaff == null && cboRole.SelectedItem is RoleOption r)
+                if (cboRole.SelectedItem is not RoleOption r) return;
+                string current = txtChucVu.Value.Trim();
+                // Tự cập nhật chức vụ mặc định khi đang tạo mới hoặc chức vụ hiện tại đang là tên mặc định của vai trò cũ
+                if (_selectedStaff == null || string.IsNullOrEmpty(current) || RoleOptions.Any(x => x.DefaultTitle == current))
                     txtChucVu.Value = r.DefaultTitle;
             };
 

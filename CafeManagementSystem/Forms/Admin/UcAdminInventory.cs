@@ -1,7 +1,9 @@
 using CafeManagementSystem.Services;
 using CafeManagementSystem.UI;
+using CafeShared.Constants;
 using CafeShared.DTOs;
 using System.Globalization;
+using System.Text.Json;
 
 namespace CafeManagementSystem.Forms.Admin
 {
@@ -31,14 +33,37 @@ namespace CafeManagementSystem.Forms.Admin
         private int? _selectedIngId;
         private bool _suppressSelection;
 
+        private bool _isLoading;
+
         public UcAdminInventory()
         {
             DoubleBuffered = true;
             BuildUI();
             Load += async (s, e) => await LoadAllAsync();
+            SignalRService.OnLowStockWarning += HandleLowStockSignal;
+            SignalRService.OnOrderStatusChanged += HandleOrderStatusSignal;
+            Disposed += (s, e) =>
+            {
+                SignalRService.OnLowStockWarning -= HandleLowStockSignal;
+                SignalRService.OnOrderStatusChanged -= HandleOrderStatusSignal;
+            };
         }
 
         public Task RefreshDataAsync() => LoadAllAsync();
+
+        private void HandleLowStockSignal(JsonElement _)
+        {
+            if (!IsHandleCreated || IsDisposed) return;
+            BeginInvoke(async () => await LoadIngredientsAsync());
+        }
+
+        private void HandleOrderStatusSignal(OrderStatusChangedEvent evt)
+        {
+            // Khi đơn được duyệt (trừ kho) hoặc hủy sau duyệt (hoàn kho) thì đồng bộ lại tồn kho
+            if (evt.TrangThaiDon != OrderStatus.DangPhaChe && evt.TrangThaiDon != OrderStatus.DaHuy) return;
+            if (!IsHandleCreated || IsDisposed) return;
+            BeginInvoke(async () => await LoadIngredientsAsync());
+        }
 
         private void BuildUI()
         {
@@ -116,7 +141,7 @@ namespace CafeManagementSystem.Forms.Admin
             txtSearch = new ModernTextBox
             {
                 Location = new Point(0, 4),
-                Size = new Size(210, 38),
+                Size = new Size(175, 38),
                 Placeholder = "Tìm nguyên liệu..."
             };
             txtSearch.ValueChanged += async (s, e) => await LoadIngredientsAsync();
@@ -124,7 +149,7 @@ namespace CafeManagementSystem.Forms.Admin
             chkLowOnly = new CheckBox
             {
                 Text = "Chỉ sắp hết",
-                Location = new Point(220, 11),
+                Location = new Point(184, 12),
                 AutoSize = true,
                 Font = CafeTheme.FontBodyBold(9.2f),
                 ForeColor = CafeTheme.DangerRed
@@ -133,8 +158,8 @@ namespace CafeManagementSystem.Forms.Admin
 
             lblLowCount = new Label
             {
-                Text = "Cảnh báo: 0",
-                Location = new Point(332, 12),
+                Text = "Tồn thấp: 0",
+                Location = new Point(288, 13),
                 AutoSize = true,
                 Font = CafeTheme.FontBodyBold(9f),
                 ForeColor = CafeTheme.DangerRed
@@ -143,15 +168,19 @@ namespace CafeManagementSystem.Forms.Admin
             var btnRefresh = new RoundedButton
             {
                 Text = "Làm mới",
-                Location = new Point(468, 4),
-                Size = new Size(92, 38),
-                Anchor = AnchorStyles.Top | AnchorStyles.Right,
+                Dock = DockStyle.Right,
+                Width = 94,
+                Margin = new Padding(0, 4, 0, 8),
                 NormalColor = CafeTheme.EspressoMid,
                 HoverColor = CafeTheme.CoffeePrimary
             };
             btnRefresh.Click += async (s, e) => await LoadAllAsync();
 
-            filterBar.Controls.AddRange(new Control[] { txtSearch, chkLowOnly, lblLowCount, btnRefresh });
+            var btnRefreshHost = new Panel { Dock = DockStyle.Right, Width = 96, Padding = new Padding(0, 4, 0, 8), BackColor = Color.Transparent };
+            btnRefresh.Dock = DockStyle.Fill;
+            btnRefreshHost.Controls.Add(btnRefresh);
+
+            filterBar.Controls.AddRange(new Control[] { txtSearch, chkLowOnly, lblLowCount, btnRefreshHost });
 
             dgvIngredients = AdminUiHelper.CreateFlatGrid();
             dgvIngredients.Columns.Add(new DataGridViewTextBoxColumn { Name = "MaNL", HeaderText = "Mã", FillWeight = 10 });
@@ -353,8 +382,17 @@ namespace CafeManagementSystem.Forms.Admin
 
         private async Task LoadAllAsync()
         {
-            await LoadIngredientsAsync();
-            await LoadSlipsAsync();
+            if (_isLoading) return;
+            _isLoading = true;
+            try
+            {
+                await LoadIngredientsAsync();
+                await LoadSlipsAsync();
+            }
+            finally
+            {
+                _isLoading = false;
+            }
         }
 
         private async Task LoadIngredientsAsync()
@@ -366,7 +404,10 @@ namespace CafeManagementSystem.Forms.Admin
 
             _ingredients = res.Data;
             int lowCount = _ingredients.Count(x => x.IsLowStock);
-            lblLowCount.Text = $"Cảnh báo tồn thấp: {lowCount}";
+            lblLowCount.Text = $"Tồn thấp: {lowCount}";
+
+            int? prevSelected = _selectedIngId;
+            int? restoreRowIdx = null;
 
             _suppressSelection = true;
             try
@@ -388,9 +429,20 @@ namespace CafeManagementSystem.Forms.Admin
                         row.DefaultCellStyle.BackColor = Color.FromArgb(254, 226, 226);
                         row.DefaultCellStyle.SelectionBackColor = Color.FromArgb(252, 195, 195);
                     }
+
+                    if (prevSelected.HasValue && nl.MaNL == prevSelected.Value)
+                    {
+                        restoreRowIdx = rowIdx;
+                    }
                 }
             }
             finally { _suppressSelection = false; }
+
+            if (restoreRowIdx.HasValue && restoreRowIdx.Value < dgvIngredients.Rows.Count)
+            {
+                dgvIngredients.Rows[restoreRowIdx.Value].Selected = true;
+                DgvIngredients_SelectionChanged(null, EventArgs.Empty);
+            }
         }
 
         private async Task LoadSlipsAsync()

@@ -20,6 +20,14 @@ namespace CafeManagementSystem.Forms.Admin
             DoubleBuffered = true;
             BuildUI();
             Load += async (s, e) => await LoadReportAsync();
+            SignalRService.OnPaymentSuccess += HandlePaymentSuccess;
+            Disposed += (s, e) => SignalRService.OnPaymentSuccess -= HandlePaymentSuccess;
+        }
+
+        private void HandlePaymentSuccess(PaymentSuccessEvent _)
+        {
+            if (!IsHandleCreated || IsDisposed) return;
+            BeginInvoke(async () => await LoadReportAsync());
         }
 
         private void BuildUI()
@@ -51,7 +59,7 @@ namespace CafeManagementSystem.Forms.Admin
                 BorderColor = CafeTheme.BorderNormal
             };
 
-            var btnToday = CreateQuickRangeBtn("Hôm nay", 14);
+            var btnToday = CreateQuickRangeBtn("Hôm nay", 12, 80);
             btnToday.Click += async (s, e) =>
             {
                 dtpFrom.Value = DateTime.Today;
@@ -59,7 +67,7 @@ namespace CafeManagementSystem.Forms.Admin
                 await LoadReportAsync();
             };
 
-            var btn7Days = CreateQuickRangeBtn("7 ngày qua", 104);
+            var btn7Days = CreateQuickRangeBtn("7 ngày qua", 96, 88);
             btn7Days.Click += async (s, e) =>
             {
                 dtpFrom.Value = DateTime.Today.AddDays(-6);
@@ -67,7 +75,7 @@ namespace CafeManagementSystem.Forms.Admin
                 await LoadReportAsync();
             };
 
-            var btnMonth = CreateQuickRangeBtn("Tháng này", 206);
+            var btnMonth = CreateQuickRangeBtn("Tháng này", 188, 84);
             btnMonth.Click += async (s, e) =>
             {
                 dtpFrom.Value = new DateTime(DateTime.Today.Year, DateTime.Today.Month, 1);
@@ -78,61 +86,68 @@ namespace CafeManagementSystem.Forms.Admin
             filterCard.Controls.Add(new Label
             {
                 Text = "Từ:",
-                Font = CafeTheme.FontBodyBold(9.5f),
+                Font = CafeTheme.FontBodyBold(9.2f),
                 ForeColor = CafeTheme.TextSecondary,
-                Location = new Point(312, 20),
+                Location = new Point(280, 20),
                 AutoSize = true
             });
             dtpFrom = new DateTimePicker
             {
-                Location = new Point(344, 16),
-                Width = 120,
+                Location = new Point(308, 17),
+                Width = 102,
                 Format = DateTimePickerFormat.Custom,
                 CustomFormat = "dd/MM/yyyy",
                 Value = DateTime.Today.AddDays(-6),
-                Font = CafeTheme.FontBody(9.5f)
+                Font = CafeTheme.FontBody(9.2f)
             };
 
             filterCard.Controls.Add(new Label
             {
                 Text = "Đến:",
-                Font = CafeTheme.FontBodyBold(9.5f),
+                Font = CafeTheme.FontBodyBold(9.2f),
                 ForeColor = CafeTheme.TextSecondary,
-                Location = new Point(474, 20),
+                Location = new Point(418, 20),
                 AutoSize = true
             });
             dtpTo = new DateTimePicker
             {
-                Location = new Point(512, 16),
-                Width = 120,
+                Location = new Point(452, 17),
+                Width = 102,
                 Format = DateTimePickerFormat.Custom,
                 CustomFormat = "dd/MM/yyyy",
                 Value = DateTime.Today,
-                Font = CafeTheme.FontBody(9.5f)
+                Font = CafeTheme.FontBody(9.2f)
             };
 
             chkTopSelling = new CheckBox
             {
                 Text = "Lọc Top món bán chạy",
                 Checked = true,
-                Location = new Point(646, 19),
+                Location = new Point(562, 19),
                 AutoSize = true,
-                Font = CafeTheme.FontBodyBold(9.2f),
+                Font = CafeTheme.FontBodyBold(9f),
                 ForeColor = CafeTheme.CoffeePrimary
             };
             chkTopSelling.CheckedChanged += (s, e) => pnlTopItemsChart.Invalidate();
 
+            var btnApplyHost = new Panel
+            {
+                Dock = DockStyle.Right,
+                Width = 128,
+                Padding = new Padding(0, 12, 12, 12),
+                BackColor = Color.Transparent
+            };
             var btnApply = new RoundedButton
             {
                 Text = "Xem báo cáo",
-                Location = new Point(840, 12),
-                Size = new Size(130, 38),
+                Dock = DockStyle.Fill,
                 NormalColor = CafeTheme.CoffeePrimary,
                 HoverColor = CafeTheme.CoffeeHover
             };
             btnApply.Click += async (s, e) => await LoadReportAsync();
+            btnApplyHost.Controls.Add(btnApply);
 
-            filterCard.Controls.AddRange(new Control[] { btnToday, btn7Days, btnMonth, dtpFrom, dtpTo, chkTopSelling, btnApply });
+            filterCard.Controls.AddRange(new Control[] { btnToday, btn7Days, btnMonth, dtpFrom, dtpTo, chkTopSelling, btnApplyHost });
 
             // 2. Hàng 4 thẻ KPI
             var kpiWrap = new Panel { Dock = DockStyle.Top, Height = 112, Padding = new Padding(0, 12, 0, 10), BackColor = Color.Transparent };
@@ -225,11 +240,11 @@ namespace CafeManagementSystem.Forms.Admin
             PerformLayout();
         }
 
-        private static RoundedButton CreateQuickRangeBtn(string text, int x) => new()
+        private static RoundedButton CreateQuickRangeBtn(string text, int x, int width) => new()
         {
             Text = text,
-            Location = new Point(x, 13),
-            Size = new Size(84, 34),
+            Location = new Point(x, 14),
+            Size = new Size(width, 34),
             BorderRadius = 8,
             Font = CafeTheme.FontBodyBold(8.8f),
             NormalColor = CafeTheme.CreamBg,
@@ -262,17 +277,19 @@ namespace CafeManagementSystem.Forms.Admin
                 Text = title,
                 Font = CafeTheme.FontSmall(8.5f),
                 ForeColor = CafeTheme.TextSecondary,
-                Location = new Point(18, 14),
+                Location = new Point(16, 14),
                 AutoSize = true
             };
 
             valueLabel = new Label
             {
                 Text = initialVal,
-                Font = CafeTheme.FontHeading(15f),
+                Font = CafeTheme.FontHeading(14.5f),
                 ForeColor = accent,
-                Location = new Point(18, 38),
-                Size = new Size(210, 34)
+                Location = new Point(16, 38),
+                Size = new Size(card.Width - 24, 34),
+                Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right,
+                AutoEllipsis = true
             };
 
             card.Controls.Add(valueLabel);
@@ -349,7 +366,7 @@ namespace CafeManagementSystem.Forms.Admin
                 g.DrawLine(i == 0 ? axisPen : gridPen, plot.Left, y, plot.Right, y);
 
                 decimal val = axisMax * i / ticks;
-                string txt = val >= 1_000_000m ? $"{val / 1_000_000m:0.##}M" : val >= 1_000m ? $"{val / 1_000m:0}k" : "0";
+                string txt = val >= 1_000_000m ? $"{val / 1_000_000m:0.##}M" : val >= 1_000m ? $"{val / 1_000m:0.#}k" : "0";
                 var sz = g.MeasureString(txt, axisFont);
                 g.DrawString(txt, axisFont, labelBrush, plot.Left - sz.Width - 6, y - sz.Height / 2f);
             }
@@ -372,7 +389,8 @@ namespace CafeManagementSystem.Forms.Admin
                 if (barH >= 2f)
                 {
                     var barRect = new Rectangle((int)Math.Round(barX), (int)Math.Round(barY), (int)Math.Round(barW), (int)Math.Round(barH));
-                    using var barPath = CafeTheme.CreateRoundedPath(barRect, Math.Min(6, barRect.Height / 2));
+                    int radius = Math.Min(6, Math.Min(barRect.Width, barRect.Height) / 2);
+                    using var barPath = CafeTheme.CreateRoundedPath(barRect, radius);
                     using var grad = new LinearGradientBrush(
                         barRect,
                         CafeTheme.CaramelAccent,
@@ -424,8 +442,9 @@ namespace CafeManagementSystem.Forms.Admin
             int rowCount = Math.Min(10, items.Count);
             int availH = Math.Max(180, pnlTopItemsChart.Height - topY - 10);
             int rowH = Math.Min(42, Math.Max(28, availH / rowCount));
-            int barAreaStart = 155;
-            int barMaxW = Math.Max(60, pnlTopItemsChart.Width - barAreaStart - 115);
+            int barAreaStart = Math.Clamp((int)(pnlTopItemsChart.Width * 0.34), 120, 175);
+            int statW = 112;
+            int barMaxW = Math.Max(50, pnlTopItemsChart.Width - barAreaStart - statW - 12);
 
             Color[] palette =
             {
@@ -465,7 +484,7 @@ namespace CafeManagementSystem.Forms.Admin
                 g.FillPath(fillBrush, fillPath);
 
                 string stat = $"{item.TongSoLuong} ly • {item.DoanhThuMon / 1000m:0.#}k";
-                var statRect = new RectangleF(barAreaStart + barMaxW + 8, y + 4, 105, rowH - 8);
+                var statRect = new RectangleF(barAreaStart + barMaxW + 8, y + 4, statW, rowH - 8);
                 g.DrawString(stat, statFont, statBrush, statRect, new StringFormat { LineAlignment = StringAlignment.Center });
             }
         }

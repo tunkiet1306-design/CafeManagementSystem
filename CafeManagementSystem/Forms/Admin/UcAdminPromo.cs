@@ -245,6 +245,8 @@ namespace CafeManagementSystem.Forms.Admin
             lblFormTitle.Text = $"CHỈNH SỬA VOUCHER: {p.MaKM}";
             txtCode.Value = p.MaKM;
             txtCode.Enabled = false;
+            txtCode.FillColor = Color.FromArgb(238, 234, 228);
+            txtCode.Invalidate();
             txtName.Value = p.TenKM;
             txtPercent.Value = p.PhanTramGiam.ToString();
             txtMinOrder.Value = p.DonToiThieu.ToString("0.##", CultureInfo.InvariantCulture);
@@ -271,6 +273,8 @@ namespace CafeManagementSystem.Forms.Admin
             _editingCode = null;
             lblFormTitle.Text = "TẠO MÃ KHUYẾN MÃI MỚI";
             txtCode.Enabled = true;
+            txtCode.FillColor = CafeTheme.SoftInputBg;
+            txtCode.Invalidate();
             txtCode.ClearValue();
             txtName.ClearValue();
             txtPercent.ClearValue();
