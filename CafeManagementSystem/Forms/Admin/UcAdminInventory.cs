@@ -36,6 +36,14 @@ namespace CafeManagementSystem.Forms.Admin
             DoubleBuffered = true;
             BuildUI();
             Load += async (s, e) => await LoadAllAsync();
+            SignalRService.OnLowStockWarning += HandleLowStockSignal;
+            Disposed += (s, e) => SignalRService.OnLowStockWarning -= HandleLowStockSignal;
+        }
+
+        private void HandleLowStockSignal(LowStockAlertDto _)
+        {
+            if (IsDisposed || !IsHandleCreated) return;
+            BeginInvoke(async () => await LoadIngredientsAsync());
         }
 
         private void BuildUI()
@@ -49,18 +57,27 @@ namespace CafeManagementSystem.Forms.Admin
                 "QUẢN LÝ KHO NGUYÊN LIỆU & PHIẾU KHO",
                 "UC17 • Cảnh báo đỏ nguyên liệu chạm ngưỡng tối thiểu, lập Phiếu Nhập/Xuất kho & lịch sử giao dịch kho");
 
-            btnTabStock = AdminUiHelper.CreateTabButton("1. Tồn kho & Nhập/Xuất", true);
-            btnTabStock.Location = new Point(560, 16);
-            btnTabStock.Anchor = AnchorStyles.Top | AnchorStyles.Right;
-            btnTabStock.Click += (s, e) => SwitchTab(true);
+            var hdrTabs = new FlowLayoutPanel
+            {
+                Dock = DockStyle.Right,
+                Width = 460,
+                FlowDirection = FlowDirection.RightToLeft,
+                Padding = new Padding(0, 16, 18, 0),
+                BackColor = Color.Transparent,
+                WrapContents = false
+            };
 
             btnTabSlips = AdminUiHelper.CreateTabButton("2. Lịch sử phiếu kho", false);
-            btnTabSlips.Location = new Point(782, 16);
-            btnTabSlips.Anchor = AnchorStyles.Top | AnchorStyles.Right;
+            btnTabSlips.Margin = new Padding(10, 0, 0, 0);
             btnTabSlips.Click += (s, e) => SwitchTab(false);
 
-            header.Controls.Add(btnTabStock);
-            header.Controls.Add(btnTabSlips);
+            btnTabStock = AdminUiHelper.CreateTabButton("1. Tồn kho & Nhập/Xuất", true);
+            btnTabStock.Margin = new Padding(0);
+            btnTabStock.Click += (s, e) => SwitchTab(true);
+
+            hdrTabs.Controls.Add(btnTabSlips);
+            hdrTabs.Controls.Add(btnTabStock);
+            header.Controls.Add(hdrTabs);
 
             var host = new Panel
             {
@@ -139,14 +156,14 @@ namespace CafeManagementSystem.Forms.Admin
             var btnRefresh = new RoundedButton
             {
                 Text = "Làm mới",
-                Location = new Point(468, 4),
-                Size = new Size(92, 38),
-                Anchor = AnchorStyles.Top | AnchorStyles.Right,
+                Dock = DockStyle.Right,
+                Width = 96,
                 NormalColor = CafeTheme.EspressoMid,
                 HoverColor = CafeTheme.CoffeePrimary
             };
             btnRefresh.Click += async (s, e) => await LoadAllAsync();
 
+            filterBar.Padding = new Padding(0, 4, 0, 6);
             filterBar.Controls.AddRange(new Control[] { txtSearch, chkLowOnly, lblLowCount, btnRefresh });
 
             dgvIngredients = AdminUiHelper.CreateFlatGrid();

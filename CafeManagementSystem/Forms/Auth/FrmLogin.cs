@@ -4,6 +4,7 @@ using CafeShared.DTOs;
 using System.Drawing.Drawing2D;
 using CafeManagementSystem.Forms.Customer;
 using CafeManagementSystem.Forms.Kds;
+using CafeManagementSystem.Forms.Manager;
 
 namespace CafeManagementSystem.Forms.Auth
 {
@@ -24,6 +25,7 @@ namespace CafeManagementSystem.Forms.Auth
         private Panel pnlRegisterRow = null!;
         private Label lblQuickFill = null!;
         private TextBox txtServerUrl = null!;
+        private Label lblServerStatus = null!;
 
         private readonly (string Code, string Title, string Desc, string SampleUser, string SampleHint)[] _modes =
         {
@@ -71,7 +73,7 @@ namespace CafeManagementSystem.Forms.Auth
 
             var lblTagline = new Label
             {
-                Text = "Kiến trúc Client–Server mạng LAN • Đồng bộ SignalR",
+                Text = "Kiến trúc Client–Server Internet & LAN • HTTPS • SignalR",
                 Font = CafeTheme.FontSmall(9f),
                 ForeColor = Color.FromArgb(215, 198, 185),
                 BackColor = Color.Transparent,
@@ -109,14 +111,25 @@ namespace CafeManagementSystem.Forms.Auth
                 Font = CafeTheme.FontSmall(8.5f),
                 ForeColor = Color.FromArgb(190, 174, 162),
                 BackColor = Color.Transparent,
-                Location = new Point(32, 488),
-                Size = new Size(336, 18)
+                Location = new Point(32, 476),
+                Size = new Size(180, 18)
+            };
+
+            lblServerStatus = new Label
+            {
+                Text = "Chưa kiểm tra",
+                Font = CafeTheme.FontSmall(8.2f),
+                ForeColor = CafeTheme.CaramelAccent,
+                BackColor = Color.Transparent,
+                TextAlign = ContentAlignment.MiddleRight,
+                Location = new Point(212, 476),
+                Size = new Size(156, 18)
             };
 
             var srvBox = new RoundedPanel
             {
-                Location = new Point(32, 510),
-                Size = new Size(336, 38),
+                Location = new Point(32, 498),
+                Size = new Size(246, 38),
                 BorderRadius = 8,
                 FillColor = Color.FromArgb(58, 39, 30),
                 BorderColor = Color.FromArgb(100, 72, 58),
@@ -130,10 +143,24 @@ namespace CafeManagementSystem.Forms.Auth
                 ForeColor = Color.FromArgb(245, 236, 226),
                 Font = CafeTheme.FontBody(9.5f),
                 Location = new Point(12, 9),
-                Width = 310
+                Width = 222
             };
             srvBox.Controls.Add(txtServerUrl);
-            pnlLeft.Controls.AddRange(new Control[] { lblSrv, srvBox });
+
+            var btnPingSrv = new RoundedButton
+            {
+                Text = "Kiểm tra",
+                Location = new Point(284, 498),
+                Size = new Size(84, 38),
+                BorderRadius = 8,
+                NormalColor = Color.FromArgb(88, 57, 42),
+                HoverColor = CafeTheme.CaramelAccent,
+                BorderColor = CafeTheme.CaramelAccent,
+                BorderThickness = 1f,
+                Font = CafeTheme.FontSmall(8.5f)
+            };
+            btnPingSrv.Click += async (s, e) => await TestServerConnectionAsync(btnPingSrv);
+            pnlLeft.Controls.AddRange(new Control[] { lblSrv, lblServerStatus, srvBox, btnPingSrv });
 
             // ================= CỘT PHẢI: FORM ĐĂNG NHẬP =================
             pnlRight = new Panel
@@ -211,7 +238,7 @@ namespace CafeManagementSystem.Forms.Auth
             };
             lnkForgot.Click += (s, e) =>
             {
-                AppSession.ServerUrl = txtServerUrl.Text.Trim();
+                txtServerUrl.Text = AppSession.ApplyServerUrl(txtServerUrl.Text, persist: false);
                 using var f = new FrmForgotPassword();
                 f.ShowDialog(this);
             };
@@ -263,7 +290,7 @@ namespace CafeManagementSystem.Forms.Auth
             };
             lnkRegister.Click += (s, e) =>
             {
-                AppSession.ServerUrl = txtServerUrl.Text.Trim();
+                txtServerUrl.Text = AppSession.ApplyServerUrl(txtServerUrl.Text, persist: false);
                 using var f = new FrmRegister();
                 f.ShowDialog(this);
             };
@@ -441,7 +468,7 @@ namespace CafeManagementSystem.Forms.Auth
 
             try
             {
-                AppSession.ServerUrl = txtServerUrl.Text.Trim();
+                txtServerUrl.Text = AppSession.ApplyServerUrl(txtServerUrl.Text, persist: true);
                 AppSession.DeviceMode = _modes[_selectedModeIndex].Code;
 
                 var req = new LoginRequest
@@ -459,6 +486,7 @@ namespace CafeManagementSystem.Forms.Auth
                 }
 
                 AppSession.CurrentUser = res.Data;
+                AppSession.AccessToken = res.Data.AccessToken;
 
                 var (connected, sigMsg) = await SignalRService.ConnectAsync(res.Data.SignalRGroup);
                 if (!connected)
@@ -479,8 +507,8 @@ namespace CafeManagementSystem.Forms.Auth
                 }
                 else
                 {
-                    using var dashboard = new FrmDashboardPlaceholder(sigMsg);
-                    dashboard.ShowDialog();
+                    using var managerForm = new FrmManagerMain();
+                    managerForm.ShowDialog();
                 }
 
                 await SignalRService.DisconnectAsync();
@@ -492,6 +520,35 @@ namespace CafeManagementSystem.Forms.Auth
             {
                 btnLogin.Enabled = true;
                 btnLogin.Text = "ĐĂNG NHẬP NGAY";
+            }
+        }
+
+        private async Task TestServerConnectionAsync(RoundedButton btn)
+        {
+            btn.Enabled = false;
+            lblServerStatus.Text = "Đang ping...";
+            lblServerStatus.ForeColor = CafeTheme.CaramelAccent;
+            try
+            {
+                string url = AppSession.ApplyServerUrl(txtServerUrl.Text, persist: false);
+                txtServerUrl.Text = url;
+                var res = await ApiService.GetAsync<object>("api/systemtest/ping-db");
+                if (res.Success)
+                {
+                    AppSession.ApplyServerUrl(url, persist: true);
+                    bool isHttps = url.StartsWith("https://", StringComparison.OrdinalIgnoreCase);
+                    lblServerStatus.Text = isHttps ? "● Cloud HTTPS Online" : "● Server & DB Online";
+                    lblServerStatus.ForeColor = Color.FromArgb(110, 231, 183);
+                }
+                else
+                {
+                    lblServerStatus.Text = "● Không kết nối được";
+                    lblServerStatus.ForeColor = Color.FromArgb(252, 165, 165);
+                }
+            }
+            finally
+            {
+                btn.Enabled = true;
             }
         }
     }

@@ -28,6 +28,8 @@ namespace CafeManagementSystem.Forms.Admin
 
         private DataGridView dgvToppings = null!;
         private ModernTextBox txtToppingName = null!, txtToppingPrice = null!;
+        private FlowLayoutPanel flpToppingCats = null!;
+        private readonly List<(CheckBox Check, int MaDM)> _toppingCatChecks = new();
         private DataGridView dgvToppingRecipe = null!;
         private ComboBox cboTopIng = null!;
         private ModernTextBox txtTopIngQty = null!;
@@ -70,18 +72,27 @@ namespace CafeManagementSystem.Forms.Admin
                 "QUẢN LÝ THỰC ĐƠN & CÔNG THỨC",
                 "UC16 • Quản lý Danh mục, Món ăn (Soft Delete), Topping & Định lượng nguyên liệu — Tự động đồng bộ SignalR");
 
-            btnTabItems = AdminUiHelper.CreateTabButton("1. Món ăn & Danh mục", true);
-            btnTabItems.Location = new Point(560, 16);
-            btnTabItems.Anchor = AnchorStyles.Top | AnchorStyles.Right;
-            btnTabItems.Click += (s, e) => SwitchTab(true);
+            var hdrTabs = new FlowLayoutPanel
+            {
+                Dock = DockStyle.Right,
+                Width = 460,
+                FlowDirection = FlowDirection.RightToLeft,
+                Padding = new Padding(0, 16, 18, 0),
+                BackColor = Color.Transparent,
+                WrapContents = false
+            };
 
             btnTabRecipes = AdminUiHelper.CreateTabButton("2. Công thức & Topping", false);
-            btnTabRecipes.Location = new Point(782, 16);
-            btnTabRecipes.Anchor = AnchorStyles.Top | AnchorStyles.Right;
+            btnTabRecipes.Margin = new Padding(10, 0, 0, 0);
             btnTabRecipes.Click += (s, e) => SwitchTab(false);
 
-            header.Controls.Add(btnTabItems);
-            header.Controls.Add(btnTabRecipes);
+            btnTabItems = AdminUiHelper.CreateTabButton("1. Món ăn & Danh mục", true);
+            btnTabItems.Margin = new Padding(0);
+            btnTabItems.Click += (s, e) => SwitchTab(true);
+
+            hdrTabs.Controls.Add(btnTabRecipes);
+            hdrTabs.Controls.Add(btnTabItems);
+            header.Controls.Add(hdrTabs);
 
             var contentHost = new Panel
             {
@@ -461,10 +472,10 @@ namespace CafeManagementSystem.Forms.Admin
 
             // Top Half: Danh sách & CRUD Topping
             var pnlTopCrud = new Panel { Dock = DockStyle.Fill, BackColor = Color.Transparent };
-            var topHeader = new Panel { Dock = DockStyle.Top, Height = 108, BackColor = Color.Transparent };
+            var topHeader = new Panel { Dock = DockStyle.Top, Height = 128, BackColor = Color.Transparent };
             topHeader.Controls.Add(new Label
             {
-                Text = "QUẢN LÝ TOPPING",
+                Text = "QUẢN LÝ TOPPING & DANH MỤC ÁP DỤNG",
                 Font = CafeTheme.FontSubHeading(10.5f),
                 ForeColor = CafeTheme.CoffeePrimary,
                 Location = new Point(0, 0),
@@ -483,12 +494,23 @@ namespace CafeManagementSystem.Forms.Admin
             var btnDelTop = new RoundedButton { Text = "Xóa", Location = new Point(446, 44), Size = new Size(58, 34), NormalColor = CafeTheme.DangerRed, HoverColor = Color.FromArgb(175, 48, 48) };
             btnDelTop.Click += async (s, e) => await DeleteToppingAsync();
 
-            topHeader.Controls.AddRange(new Control[] { txtToppingName, txtToppingPrice, btnAddTop, btnEditTop, btnDelTop });
+            flpToppingCats = new FlowLayoutPanel
+            {
+                Location = new Point(0, 84),
+                Size = new Size(520, 38),
+                Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right,
+                BackColor = Color.Transparent,
+                AutoScroll = true,
+                WrapContents = false
+            };
+
+            topHeader.Controls.AddRange(new Control[] { txtToppingName, txtToppingPrice, btnAddTop, btnEditTop, btnDelTop, flpToppingCats });
 
             dgvToppings = AdminUiHelper.CreateFlatGrid();
-            dgvToppings.Columns.Add(new DataGridViewTextBoxColumn { Name = "MaTopping", HeaderText = "Mã", FillWeight = 16 });
-            dgvToppings.Columns.Add(new DataGridViewTextBoxColumn { Name = "TenTopping", HeaderText = "Tên Topping", FillWeight = 54 });
-            dgvToppings.Columns.Add(new DataGridViewTextBoxColumn { Name = "DonGia", HeaderText = "Đơn giá", FillWeight = 30 });
+            dgvToppings.Columns.Add(new DataGridViewTextBoxColumn { Name = "MaTopping", HeaderText = "Mã", FillWeight = 11 });
+            dgvToppings.Columns.Add(new DataGridViewTextBoxColumn { Name = "TenTopping", HeaderText = "Tên Topping", FillWeight = 36 });
+            dgvToppings.Columns.Add(new DataGridViewTextBoxColumn { Name = "DonGia", HeaderText = "Đơn giá", FillWeight = 18 });
+            dgvToppings.Columns.Add(new DataGridViewTextBoxColumn { Name = "DanhMucApDung", HeaderText = "Áp dụng cho danh mục", FillWeight = 35 });
             dgvToppings.SelectionChanged += DgvToppings_SelectionChanged;
 
             pnlTopCrud.Controls.Add(dgvToppings);
@@ -553,8 +575,8 @@ namespace CafeManagementSystem.Forms.Admin
 
         private async Task LoadAllDataAsync()
         {
-            await Task.WhenAll(LoadCategoriesAsync(), LoadIngredientsAsync(), LoadToppingsAsync());
-            await LoadItemsAsync();
+            await Task.WhenAll(LoadCategoriesAsync(), LoadIngredientsAsync());
+            await Task.WhenAll(LoadToppingsAsync(), LoadItemsAsync());
             await LoadDishRecipeAsync();
         }
 
@@ -581,6 +603,21 @@ namespace CafeManagementSystem.Forms.Admin
                 cboCatManage.DisplayMember = "TenDM";
                 cboCatManage.ValueMember = "MaDM";
                 if (_categories.Count > 0) txtCatName.Value = _categories[0].TenDM;
+
+                flpToppingCats.Controls.Clear();
+                _toppingCatChecks.Clear();
+                foreach (var cat in _categories)
+                {
+                    var chk = new CheckBox
+                    {
+                        Text = cat.TenDM,
+                        AutoSize = true,
+                        Font = CafeTheme.FontSmall(8.5f),
+                        Margin = new Padding(0, 4, 10, 0)
+                    };
+                    _toppingCatChecks.Add((chk, cat.MaDM));
+                    flpToppingCats.Controls.Add(chk);
+                }
             }
             finally { _suppressSelectionEvents = false; }
         }
@@ -640,8 +677,14 @@ namespace CafeManagementSystem.Forms.Admin
             try
             {
                 dgvToppings.Rows.Clear();
+                var catNameMap = _categories.ToDictionary(c => c.MaDM, c => c.TenDM);
                 foreach (var tp in _toppings)
-                    dgvToppings.Rows.Add(tp.MaTopping, tp.TenTopping, $"{tp.DonGia:N0} đ");
+                {
+                    string catNames = tp.CategoryIds != null && tp.CategoryIds.Count > 0
+                        ? string.Join(", ", tp.CategoryIds.Where(catNameMap.ContainsKey).Select(id => catNameMap[id]))
+                        : "(Chưa gán)";
+                    dgvToppings.Rows.Add(tp.MaTopping, tp.TenTopping, $"{tp.DonGia:N0} đ", catNames);
+                }
             }
             finally { _suppressSelectionEvents = false; }
 
@@ -845,6 +888,9 @@ namespace CafeManagementSystem.Forms.Admin
             txtToppingName.Value = tp.TenTopping;
             txtToppingPrice.Value = tp.DonGia.ToString("0.##", CultureInfo.InvariantCulture);
 
+            foreach (var (chk, maDM) in _toppingCatChecks)
+                chk.Checked = tp.CategoryIds != null && tp.CategoryIds.Contains(maDM);
+
             var res = await ApiService.GetAsync<List<RecipeItemDto>>($"api/admin/menu/topping-recipe/{tp.MaTopping}");
             if (res.Success && res.Data != null)
             {
@@ -932,7 +978,8 @@ namespace CafeManagementSystem.Forms.Admin
                 return;
             }
 
-            var req = new UpsertToppingRequest { TenTopping = txtToppingName.Value.Trim(), DonGia = price };
+            var selectedCats = _toppingCatChecks.Where(x => x.Check.Checked).Select(x => x.MaDM).ToList();
+            var req = new UpsertToppingRequest { TenTopping = txtToppingName.Value.Trim(), DonGia = price, CategoryIds = selectedCats };
             var res = isNew
                 ? await ApiService.PostAsync<UpsertToppingRequest, ToppingDto>("api/admin/menu/toppings", req)
                 : await ApiService.PutAsync<UpsertToppingRequest, ToppingDto>($"api/admin/menu/toppings/{_editingToppingId!.Value}", req);

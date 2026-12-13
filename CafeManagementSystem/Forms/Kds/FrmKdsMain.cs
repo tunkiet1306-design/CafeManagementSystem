@@ -14,8 +14,12 @@ namespace CafeManagementSystem.Forms.Kds
         private System.Windows.Forms.Timer _waitTimer = null!;
 
         private readonly List<KdsOrderCardDto> _orders = new();
-        private readonly Dictionary<int, Label> _timerLabels = new();
-        private readonly Dictionary<int, Panel> _timerStrips = new();
+        private readonly Dictionary<int, PillBadge> _timerLabels = new();
+        private readonly Dictionary<int, RoundedPanel> _timerCards = new();
+        private PillBadge badgeConn = null!;
+        private RoundedButton btnSound = null!;
+        private bool _soundEnabled = true;
+        private int _completedSessionCount = 0;
 
         public FrmKdsMain()
         {
@@ -25,11 +29,13 @@ namespace CafeManagementSystem.Forms.Kds
             Load += async (s, e) => await LoadQueueAsync();
             SignalRService.OnOrderPushedToKds += HandleOrderPushed;
             SignalRService.OnOrderStatusChanged += HandleOrderStatusChanged;
+            SignalRService.OnConnectionStateChanged += HandleConnectionChanged;
 
             FormClosed += (s, e) =>
             {
                 SignalRService.OnOrderPushedToKds -= HandleOrderPushed;
                 SignalRService.OnOrderStatusChanged -= HandleOrderStatusChanged;
+                SignalRService.OnConnectionStateChanged -= HandleConnectionChanged;
                 _waitTimer?.Stop();
                 _waitTimer?.Dispose();
             };
@@ -68,42 +74,75 @@ namespace CafeManagementSystem.Forms.Kds
                 AutoSize = true
             };
 
-            lblClock = new Label
+            var hdrRight = new FlowLayoutPanel
             {
-                Text = DateTime.Now.ToString("HH:mm:ss  •  dd/MM/yyyy"),
-                Font = CafeTheme.FontBodyBold(10.5f),
-                ForeColor = Color.FromArgb(235, 225, 215),
-                TextAlign = ContentAlignment.MiddleRight,
-                Anchor = AnchorStyles.Top | AnchorStyles.Right,
-                Location = new Point(820, 22),
-                Size = new Size(220, 30)
+                Dock = DockStyle.Right,
+                Width = 650,
+                FlowDirection = FlowDirection.RightToLeft,
+                Padding = new Padding(0, 18, 22, 0),
+                BackColor = Color.Transparent,
+                WrapContents = false
             };
-
-            var btnRefresh = new RoundedButton
-            {
-                Text = "Làm mới",
-                Size = new Size(110, 40),
-                NormalColor = CafeTheme.EspressoMid,
-                HoverColor = CafeTheme.CoffeePrimary,
-                BorderColor = CafeTheme.CaramelAccent,
-                BorderThickness = 1f,
-                Anchor = AnchorStyles.Top | AnchorStyles.Right,
-                Location = new Point(1062, 18)
-            };
-            btnRefresh.Click += async (s, e) => await LoadQueueAsync();
 
             var btnLogout = new RoundedButton
             {
                 Text = "Đăng xuất",
                 Size = new Size(112, 40),
+                Margin = new Padding(8, 0, 0, 0),
                 NormalColor = CafeTheme.DangerRed,
-                HoverColor = Color.FromArgb(175, 48, 48),
-                Anchor = AnchorStyles.Top | AnchorStyles.Right,
-                Location = new Point(1184, 18)
+                HoverColor = Color.FromArgb(175, 48, 48)
             };
             btnLogout.Click += (s, e) => Close();
 
-            header.Controls.AddRange(new Control[] { lblTitle, lblUser, lblClock, btnRefresh, btnLogout });
+            var btnRefresh = new RoundedButton
+            {
+                Text = "Làm mới",
+                Size = new Size(106, 40),
+                Margin = new Padding(8, 0, 0, 0),
+                NormalColor = CafeTheme.EspressoMid,
+                HoverColor = CafeTheme.CoffeePrimary,
+                BorderColor = CafeTheme.CaramelAccent,
+                BorderThickness = 1f
+            };
+            btnRefresh.Click += async (s, e) => await LoadQueueAsync();
+
+            btnSound = new RoundedButton
+            {
+                Text = "Âm báo: BẬT",
+                Size = new Size(116, 40),
+                Margin = new Padding(8, 0, 0, 0),
+                NormalColor = CafeTheme.CoffeePrimary,
+                HoverColor = CafeTheme.CoffeeHover,
+                Font = CafeTheme.FontSmall(8.8f)
+            };
+            btnSound.Click += (s, e) =>
+            {
+                _soundEnabled = !_soundEnabled;
+                btnSound.Text = _soundEnabled ? "Âm báo: BẬT" : "Âm báo: TẮT";
+                btnSound.NormalColor = _soundEnabled ? CafeTheme.CoffeePrimary : CafeTheme.TextSecondary;
+                btnSound.Invalidate();
+            };
+
+            lblClock = new Label
+            {
+                Text = DateTime.Now.ToString("HH:mm:ss"),
+                Font = CafeTheme.FontBodyBold(10.5f),
+                ForeColor = Color.FromArgb(235, 225, 215),
+                TextAlign = ContentAlignment.MiddleCenter,
+                Size = new Size(92, 40),
+                Margin = new Padding(8, 0, 0, 0)
+            };
+
+            badgeConn = new PillBadge
+            {
+                Text = SignalRService.IsConnected ? "● SignalR Online" : "● Offline",
+                FillColor = SignalRService.IsConnected ? CafeTheme.SuccessGreen : CafeTheme.WarningAmber,
+                Size = new Size(138, 28),
+                Margin = new Padding(0, 6, 4, 0)
+            };
+
+            hdrRight.Controls.AddRange(new Control[] { btnLogout, btnRefresh, btnSound, lblClock, badgeConn });
+            header.Controls.AddRange(new Control[] { lblTitle, lblUser, hdrRight });
 
             // ================= 2. LEGEND & QUEUE BAR =================
             var statusBar = new Panel { Dock = DockStyle.Top, Height = 50, BackColor = Color.White };
@@ -130,9 +169,9 @@ namespace CafeManagementSystem.Forms.Kds
                 Font = CafeTheme.FontBodyBold(10f),
                 ForeColor = CafeTheme.CoffeePrimary,
                 TextAlign = ContentAlignment.MiddleRight,
-                Anchor = AnchorStyles.Top | AnchorStyles.Right,
-                Location = new Point(880, 12),
-                Size = new Size(412, 26)
+                Dock = DockStyle.Right,
+                Width = 440,
+                Padding = new Padding(0, 0, 24, 0)
             };
 
             statusBar.Controls.AddRange(new Control[] { flpLegend, lblQueueCount });
@@ -213,7 +252,7 @@ namespace CafeManagementSystem.Forms.Kds
                     var sorted = _orders.OrderBy(o => o.NgayLap).ThenBy(o => o.MaHD).ToList();
                     _orders.Clear();
                     _orders.AddRange(sorted);
-                    SystemSounds.Beep.Play();
+                    if (_soundEnabled) SystemSounds.Beep.Play();
                     RenderQueue();
                 }
             });
@@ -243,9 +282,9 @@ namespace CafeManagementSystem.Forms.Kds
             flpQueue.SuspendLayout();
             flpQueue.Controls.Clear();
             _timerLabels.Clear();
-            _timerStrips.Clear();
+            _timerCards.Clear();
 
-            lblQueueCount.Text = $"Đơn đang chờ pha chế: {_orders.Count} đơn";
+            lblQueueCount.Text = $"Đang chờ pha chế: {_orders.Count} đơn  •  Đã xong phiên này: {_completedSessionCount} đơn";
 
             if (_orders.Count == 0)
             {
@@ -280,7 +319,13 @@ namespace CafeManagementSystem.Forms.Kds
 
         private Control CreateOrderCard(KdsOrderCardDto order, int queuePos)
         {
+            int S(int px) => CafeTheme.Scale(this, px);
+
             Color waitColor = GetWaitColor(order.NgayLap);
+
+            int cardW = S(404);
+            int pad = S(16);
+            int innerW = cardW - pad * 2;
 
             var itemFont = CafeTheme.FontBodyBold(10.5f);
             var noteFont = CafeTheme.FontSmall(8.8f);
@@ -290,49 +335,47 @@ namespace CafeManagementSystem.Forms.Kds
             foreach (var item in order.Items)
             {
                 string titleText = $"• {item.TenMon}   x{item.SoLuong}";
-                int titleH = Math.Max(24, TextRenderer.MeasureText(titleText, itemFont, new Size(364, 0), TextFormatFlags.WordBreak).Height + 4);
+                int titleH = Math.Max(S(26), TextRenderer.MeasureText(titleText, itemFont, new Size(innerW, 0), TextFormatFlags.WordBreak).Height + S(4));
                 int noteH = 0;
                 if (!string.IsNullOrWhiteSpace(item.GhiChu))
                 {
-                    noteH = Math.Max(22, TextRenderer.MeasureText($"   {item.GhiChu}", noteFont, new Size(362, 0), TextFormatFlags.WordBreak).Height + 4);
+                    noteH = Math.Max(S(24), TextRenderer.MeasureText($"   {item.GhiChu}", noteFont, new Size(innerW - S(4), 0), TextFormatFlags.WordBreak).Height + S(4));
                 }
                 measuredItems.Add((item, titleH, noteH));
-                itemsHeight += titleH + noteH + 6;
+                itemsHeight += titleH + noteH + S(6);
             }
-            int cardH = Math.Max(240, 146 + itemsHeight);
+            int cardH = Math.Max(S(250), S(156) + itemsHeight);
 
             var card = new RoundedPanel
             {
-                Size = new Size(396, cardH),
-                Margin = new Padding(0, 0, 16, 16),
-                BorderRadius = 14,
+                Size = new Size(cardW, cardH),
+                Margin = new Padding(0, 0, S(16), S(16)),
+                BorderRadius = S(14),
                 FillColor = Color.White,
                 BorderColor = CafeTheme.BorderNormal,
-                BorderThickness = 1.2f
+                BorderThickness = 1.2f,
+                TopAccentColor = waitColor,
+                TopAccentHeight = S(9)
             };
-
-            // Dải màu trên cùng thể hiện thời gian chờ
-            var strip = new Panel { Location = new Point(0, 0), Size = new Size(396, 8), BackColor = waitColor };
-            _timerStrips[order.MaHD] = strip;
+            _timerCards[order.MaHD] = card;
 
             var lblHeader = new Label
             {
                 Text = $"#{queuePos}  •  {order.TenBan} (Đơn #{order.MaHD})",
-                Font = CafeTheme.FontHeading(12.5f),
+                Font = CafeTheme.FontHeading(12f),
                 ForeColor = CafeTheme.EspressoDark,
-                Location = new Point(16, 16),
-                Size = new Size(256, 28)
+                Location = new Point(pad, S(18)),
+                Size = new Size(innerW - S(106), S(30)),
+                AutoEllipsis = true
             };
 
-            var lblTimer = new Label
+            var lblTimer = new PillBadge
             {
                 Text = FormatElapsed(order.NgayLap),
-                Font = CafeTheme.FontBodyBold(10f),
-                ForeColor = Color.White,
-                BackColor = waitColor,
-                TextAlign = ContentAlignment.MiddleCenter,
-                Location = new Point(282, 16),
-                Size = new Size(98, 28)
+                Font = CafeTheme.FontBodyBold(9.8f),
+                FillColor = waitColor,
+                Location = new Point(cardW - pad - S(98), S(18)),
+                Size = new Size(S(98), S(30))
             };
             _timerLabels[order.MaHD] = lblTimer;
 
@@ -341,16 +384,15 @@ namespace CafeManagementSystem.Forms.Kds
                 Text = $"Nhận lúc {order.NgayLap:HH:mm:ss}  •  Khách: {order.TenKH ?? "Khách lẻ"}",
                 Font = CafeTheme.FontSmall(8.8f),
                 ForeColor = CafeTheme.TextSecondary,
-                Location = new Point(16, 46),
-                Size = new Size(364, 20)
+                Location = new Point(pad, S(50)),
+                Size = new Size(innerW, S(22))
             };
 
-            var divider = new Panel { Location = new Point(16, 72), Size = new Size(364, 1), BackColor = CafeTheme.BorderNormal };
+            var divider = new Panel { Location = new Point(pad, S(76)), Size = new Size(innerW, 1), BackColor = CafeTheme.BorderNormal };
 
-            card.Controls.AddRange(new Control[] { strip, lblHeader, lblTimer, lblMeta, divider });
+            card.Controls.AddRange(new Control[] { lblHeader, lblTimer, lblMeta, divider });
 
-            // Danh sách từng món (tự giãn chiều cao theo độ dài topping/ghi chú)
-            int iy = 82;
+            int iy = S(86);
             foreach (var (item, titleH, noteH) in measuredItems)
             {
                 card.Controls.Add(new Label
@@ -358,8 +400,8 @@ namespace CafeManagementSystem.Forms.Kds
                     Text = $"• {item.TenMon}   x{item.SoLuong}",
                     Font = itemFont,
                     ForeColor = CafeTheme.TextPrimary,
-                    Location = new Point(16, iy),
-                    Size = new Size(364, titleH)
+                    Location = new Point(pad, iy),
+                    Size = new Size(innerW, titleH)
                 });
                 iy += titleH;
 
@@ -370,21 +412,24 @@ namespace CafeManagementSystem.Forms.Kds
                         Text = $"   {item.GhiChu}",
                         Font = noteFont,
                         ForeColor = CafeTheme.CoffeePrimary,
-                        Location = new Point(18, iy),
-                        Size = new Size(362, noteH)
+                        Location = new Point(pad + S(2), iy),
+                        Size = new Size(innerW - S(2), noteH)
                     });
                     iy += noteH;
                 }
-                iy += 6;
+                iy += S(6);
             }
 
-            // Nút hành động dưới đáy thẻ
+            int btnY = cardH - S(56);
+            int btnOutW = S(124);
+            int btnDoneW = innerW - btnOutW - S(10);
+
             var btnComplete = new RoundedButton
             {
                 Text = "HOÀN THÀNH PHA CHẾ",
-                Location = new Point(16, cardH - 54),
-                Size = new Size(236, 40),
-                BorderRadius = 9,
+                Location = new Point(pad, btnY),
+                Size = new Size(btnDoneW, S(42)),
+                BorderRadius = S(9),
                 NormalColor = CafeTheme.SuccessGreen,
                 HoverColor = CafeTheme.SuccessHover,
                 Font = CafeTheme.FontBodyBold(9.5f)
@@ -394,9 +439,9 @@ namespace CafeManagementSystem.Forms.Kds
             var btnOut = new RoundedButton
             {
                 Text = "BÁO HẾT MÓN",
-                Location = new Point(260, cardH - 54),
-                Size = new Size(120, 40),
-                BorderRadius = 9,
+                Location = new Point(cardW - pad - btnOutW, btnY),
+                Size = new Size(btnOutW, S(42)),
+                BorderRadius = S(9),
                 NormalColor = CafeTheme.DangerRed,
                 HoverColor = Color.FromArgb(175, 48, 48),
                 Font = CafeTheme.FontBodyBold(9f)
@@ -422,6 +467,7 @@ namespace CafeManagementSystem.Forms.Kds
                     return;
                 }
 
+                _completedSessionCount++;
                 _orders.RemoveAll(o => o.MaHD == order.MaHD);
                 RenderQueue();
             }
@@ -490,10 +536,21 @@ namespace CafeManagementSystem.Forms.Kds
             }
         }
 
+        private void HandleConnectionChanged(bool connected, string msg)
+        {
+            if (IsDisposed || !IsHandleCreated) return;
+            BeginInvoke(() =>
+            {
+                badgeConn.Text = $"● {msg}";
+                badgeConn.FillColor = connected ? CafeTheme.SuccessGreen : CafeTheme.WarningAmber;
+                badgeConn.Invalidate();
+            });
+        }
+
         private void RefreshWaitTimers()
         {
             if (IsDisposed) return;
-            lblClock.Text = DateTime.Now.ToString("HH:mm:ss  •  dd/MM/yyyy");
+            lblClock.Text = DateTime.Now.ToString("HH:mm:ss");
 
             foreach (var order in _orders)
             {
@@ -501,11 +558,16 @@ namespace CafeManagementSystem.Forms.Kds
                 if (_timerLabels.TryGetValue(order.MaHD, out var lbl))
                 {
                     lbl.Text = FormatElapsed(order.NgayLap);
-                    lbl.BackColor = c;
+                    lbl.FillColor = c;
+                    lbl.Invalidate();
                 }
-                if (_timerStrips.TryGetValue(order.MaHD, out var strip))
+                if (_timerCards.TryGetValue(order.MaHD, out var card))
                 {
-                    strip.BackColor = c;
+                    if (card.TopAccentColor != c)
+                    {
+                        card.TopAccentColor = c;
+                        card.Invalidate();
+                    }
                 }
             }
         }

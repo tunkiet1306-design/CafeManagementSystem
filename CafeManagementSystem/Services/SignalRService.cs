@@ -1,13 +1,16 @@
 ﻿using CafeShared.Constants;
 using CafeShared.DTOs;
 using Microsoft.AspNetCore.SignalR.Client;
-using System.Text.Json;
 
 namespace CafeManagementSystem.Services
 {
     public static class SignalRService
     {
         public static HubConnection? Connection { get; private set; }
+        public static bool IsConnected => Connection?.State == HubConnectionState.Connected;
+
+        private static string? _currentRoleGroup;
+        private static int? _currentTableId;
 
         public static event Action<string>? OnPongReceived;
         public static event Action<TableStatusChangedEvent>? OnTableStatusChanged;
@@ -15,10 +18,12 @@ namespace CafeManagementSystem.Services
         public static event Action<OrderDto>? OnNewOrderReceived;
         public static event Action<OrderDto>? OnOrderPushedToKds;
         public static event Action<SupportRequestDto>? OnSupportRequestReceived;
+        public static event Action<SupportResolvedEvent>? OnSupportRequestResolved;
         public static event Action? OnMenuRefreshed;
-        public static event Action<JsonElement>? OnLowStockWarning;
+        public static event Action<LowStockAlertDto>? OnLowStockWarning;
         public static event Action<PaymentSuccessEvent>? OnPaymentSuccess;
         public static event Action<ItemOutOfStockEvent>? OnItemOutOfStock;
+        public static event Action<bool, string>? OnConnectionStateChanged;
 
         public static async Task<(bool Success, string Message)> ConnectAsync(string roleGroup)
         {
@@ -26,11 +31,57 @@ namespace CafeManagementSystem.Services
             {
                 await DisconnectAsync();
 
+                _currentRoleGroup = roleGroup;
+                _currentTableId = null;
+
                 string hubUrl = $"{AppSession.ServerUrl.TrimEnd('/')}{SignalREvents.HubUrl}";
                 Connection = new HubConnectionBuilder()
-                    .WithUrl(hubUrl)
-                    .WithAutomaticReconnect()
+                    .WithUrl(hubUrl, options =>
+                    {
+                        options.AccessTokenProvider = () => Task.FromResult(AppSession.AccessToken);
+                    })
+                    .WithAutomaticReconnect(new[]
+                    {
+                        TimeSpan.Zero,
+                        TimeSpan.FromSeconds(2),
+                        TimeSpan.FromSeconds(5),
+                        TimeSpan.FromSeconds(10),
+                        TimeSpan.FromSeconds(15),
+                        TimeSpan.FromSeconds(30)
+                    })
                     .Build();
+
+                Connection.ServerTimeout = TimeSpan.FromSeconds(60);
+                Connection.KeepAliveInterval = TimeSpan.FromSeconds(15);
+
+                Connection.Reconnecting += ex =>
+                {
+                    OnConnectionStateChanged?.Invoke(false, "Đang kết nối lại SignalR...");
+                    return Task.CompletedTask;
+                };
+
+                Connection.Reconnected += async _ =>
+                {
+                    try
+                    {
+                        if (!string.IsNullOrWhiteSpace(_currentRoleGroup))
+                            await Connection.InvokeAsync("JoinRoleGroup", _currentRoleGroup);
+                        if (_currentTableId.HasValue)
+                            await Connection.InvokeAsync("JoinTableGroup", _currentTableId.Value);
+
+                        OnConnectionStateChanged?.Invoke(true, "SignalR đã kết nối lại");
+                    }
+                    catch
+                    {
+                        OnConnectionStateChanged?.Invoke(false, "Lỗi đồng bộ lại nhóm SignalR");
+                    }
+                };
+
+                Connection.Closed += ex =>
+                {
+                    OnConnectionStateChanged?.Invoke(false, "Mất kết nối SignalR");
+                    return Task.CompletedTask;
+                };
 
                 Connection.On<string>("Pong", msg => OnPongReceived?.Invoke(msg));
                 Connection.On<TableStatusChangedEvent>(SignalREvents.UpdateTableStatus, evt => OnTableStatusChanged?.Invoke(evt));
@@ -38,30 +89,36 @@ namespace CafeManagementSystem.Services
                 Connection.On<OrderDto>(SignalREvents.ReceiveNewOrder, order => OnNewOrderReceived?.Invoke(order));
                 Connection.On<OrderDto>(SignalREvents.PushToKDS, order => OnOrderPushedToKds?.Invoke(order));
                 Connection.On<SupportRequestDto>(SignalREvents.NotifySupportRequest, req => OnSupportRequestReceived?.Invoke(req));
+                Connection.On<SupportResolvedEvent>(SignalREvents.SupportRequestResolved, evt => OnSupportRequestResolved?.Invoke(evt));
                 Connection.On(SignalREvents.RefreshMenu, () => OnMenuRefreshed?.Invoke());
-                Connection.On<JsonElement>(SignalREvents.LowStockWarning, evt => OnLowStockWarning?.Invoke(evt));
+                Connection.On<LowStockAlertDto>(SignalREvents.LowStockWarning, evt => OnLowStockWarning?.Invoke(evt));
                 Connection.On<PaymentSuccessEvent>(SignalREvents.NotifyPaymentSuccess, evt => OnPaymentSuccess?.Invoke(evt));
                 Connection.On<ItemOutOfStockEvent>(SignalREvents.NotifyItemOutOfStock, evt => OnItemOutOfStock?.Invoke(evt));
 
                 await Connection.StartAsync();
                 await Connection.InvokeAsync("JoinRoleGroup", roleGroup);
 
+                OnConnectionStateChanged?.Invoke(true, "SignalR Online");
                 return (true, $"Đã kết nối SignalR ({Connection.ConnectionId}) - Nhóm: {roleGroup}");
             }
             catch (Exception ex)
             {
+                OnConnectionStateChanged?.Invoke(false, "SignalR Offline");
                 return (false, $"Lỗi kết nối SignalR: {ex.Message}");
             }
         }
 
         public static async Task JoinTableGroupAsync(int maBan)
         {
+            _currentTableId = maBan;
             if (Connection?.State == HubConnectionState.Connected)
                 await Connection.InvokeAsync("JoinTableGroup", maBan);
         }
 
         public static async Task LeaveTableGroupAsync(int maBan)
         {
+            if (_currentTableId == maBan)
+                _currentTableId = null;
             if (Connection?.State == HubConnectionState.Connected)
                 await Connection.InvokeAsync("LeaveTableGroup", maBan);
         }
@@ -74,9 +131,15 @@ namespace CafeManagementSystem.Services
 
         public static async Task DisconnectAsync()
         {
+            _currentRoleGroup = null;
+            _currentTableId = null;
             if (Connection != null)
             {
-                await Connection.DisposeAsync();
+                try
+                {
+                    await Connection.DisposeAsync();
+                }
+                catch { }
                 Connection = null;
             }
         }

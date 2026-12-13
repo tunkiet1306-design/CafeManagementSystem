@@ -21,25 +21,35 @@ namespace CafeManagementSystem.Forms.Customer
         // Tab Theo dõi đơn
         private FlowLayoutPanel flpOrders = null!;
         private Label lblOrderSummary = null!;
+        private Label lblUserSub = null!;
+        private PillBadge badgeConn = null!;
 
         private List<CategoryDto> _categories = new();
         private List<MenuItemDto> _allMenu = new();
         private List<ToppingDto> _toppings = new();
         private readonly List<CartLineItem> _cart = new();
         private int _selectedCategoryId = 0;
+        private bool _isInPaymentDialog = false;
 
-        public FrmCustomerMain()
+        private readonly bool _startOnTrackingTab;
+
+        public FrmCustomerMain(bool startOnTrackingTab = false)
         {
+            _startOnTrackingTab = startOnTrackingTab;
             DoubleBuffered = true;
             BuildUI();
 
             Load += async (s, e) => await InitializeDataAsync();
             SignalRService.OnOrderStatusChanged += HandleOrderStatusChanged;
             SignalRService.OnMenuRefreshed += HandleMenuRefreshed;
+            SignalRService.OnPaymentSuccess += HandlePaymentSuccess;
+            SignalRService.OnConnectionStateChanged += HandleConnectionChanged;
             FormClosed += (s, e) =>
             {
                 SignalRService.OnOrderStatusChanged -= HandleOrderStatusChanged;
                 SignalRService.OnMenuRefreshed -= HandleMenuRefreshed;
+                SignalRService.OnPaymentSuccess -= HandlePaymentSuccess;
+                SignalRService.OnConnectionStateChanged -= HandleConnectionChanged;
             };
         }
 
@@ -67,23 +77,64 @@ namespace CafeManagementSystem.Forms.Customer
                 AutoSize = true
             };
 
-            var lblSub = new Label
+            lblUserSub = new Label
             {
-                Text = $"{AppSession.CurrentTableName}  •  {user.FullName} ({user.DiemTichLuy} điểm CRM)",
+                Text = $"{AppSession.CurrentTableName}  •  {user.FullName} ({user.DiemTichLuy} điểm • {user.HangThanhVien ?? "Thành viên"})",
                 Font = CafeTheme.FontSmall(9.2f),
                 ForeColor = CafeTheme.CaramelAccent,
                 Location = new Point(22, 40),
                 AutoSize = true
             };
 
+            var hdrRight = new FlowLayoutPanel
+            {
+                Dock = DockStyle.Right,
+                Width = 520,
+                FlowDirection = FlowDirection.RightToLeft,
+                Padding = new Padding(0, 17, 20, 0),
+                BackColor = Color.Transparent,
+                WrapContents = false
+            };
+
+            var btnLogout = new RoundedButton
+            {
+                Text = "Đăng xuất",
+                Size = new Size(104, 38),
+                Margin = new Padding(8, 0, 0, 0),
+                NormalColor = CafeTheme.DangerRed,
+                HoverColor = Color.FromArgb(175, 48, 48)
+            };
+            btnLogout.Click += BtnLogout_Click;
+
+            var btnLeaveTable = new RoundedButton
+            {
+                Text = "Đổi bàn",
+                Size = new Size(96, 38),
+                Margin = new Padding(8, 0, 0, 0),
+                NormalColor = CafeTheme.EspressoMid,
+                HoverColor = CafeTheme.CoffeePrimary,
+                BorderColor = CafeTheme.CaramelAccent,
+                BorderThickness = 1f
+            };
+            btnLeaveTable.Click += BtnLeaveTable_Click;
+
+            var btnPay = new RoundedButton
+            {
+                Text = "Thanh toán",
+                Size = new Size(128, 38),
+                Margin = new Padding(8, 0, 0, 0),
+                NormalColor = CafeTheme.InfoBlue,
+                HoverColor = Color.FromArgb(32, 86, 145)
+            };
+            btnPay.Click += BtnRequestPayment_Click;
+
             var btnSupport = new RoundedButton
             {
                 Text = "Gọi phục vụ",
-                Size = new Size(128, 38),
+                Size = new Size(124, 38),
+                Margin = new Padding(0),
                 NormalColor = CafeTheme.WarningAmber,
-                HoverColor = Color.FromArgb(185, 108, 32),
-                Anchor = AnchorStyles.Top | AnchorStyles.Right,
-                Location = new Point(718, 17)
+                HoverColor = Color.FromArgb(185, 108, 32)
             };
             btnSupport.Click += (s, e) =>
             {
@@ -91,42 +142,8 @@ namespace CafeManagementSystem.Forms.Customer
                 dlg.ShowDialog(this);
             };
 
-            var btnPay = new RoundedButton
-            {
-                Text = "Gọi thanh toán",
-                Size = new Size(140, 38),
-                NormalColor = CafeTheme.InfoBlue,
-                HoverColor = Color.FromArgb(32, 86, 145),
-                Anchor = AnchorStyles.Top | AnchorStyles.Right,
-                Location = new Point(856, 17)
-            };
-            btnPay.Click += BtnRequestPayment_Click;
-
-            var btnLeaveTable = new RoundedButton
-            {
-                Text = "Đổi bàn",
-                Size = new Size(96, 38),
-                NormalColor = CafeTheme.EspressoMid,
-                HoverColor = CafeTheme.CoffeePrimary,
-                BorderColor = CafeTheme.CaramelAccent,
-                BorderThickness = 1f,
-                Anchor = AnchorStyles.Top | AnchorStyles.Right,
-                Location = new Point(1006, 17)
-            };
-            btnLeaveTable.Click += BtnLeaveTable_Click;
-
-            var btnLogout = new RoundedButton
-            {
-                Text = "Đăng xuất",
-                Size = new Size(104, 38),
-                NormalColor = CafeTheme.DangerRed,
-                HoverColor = Color.FromArgb(175, 48, 48),
-                Anchor = AnchorStyles.Top | AnchorStyles.Right,
-                Location = new Point(1112, 17)
-            };
-            btnLogout.Click += BtnLogout_Click;
-
-            header.Controls.AddRange(new Control[] { lblBrand, lblSub, btnSupport, btnPay, btnLeaveTable, btnLogout });
+            hdrRight.Controls.AddRange(new Control[] { btnLogout, btnLeaveTable, btnPay, btnSupport });
+            header.Controls.AddRange(new Control[] { lblBrand, lblUserSub, hdrRight });
 
             // ================= 2. TAB NAVIGATION BAR =================
             var tabBar = new Panel { Dock = DockStyle.Top, Height = 54, BackColor = Color.White };
@@ -158,7 +175,18 @@ namespace CafeManagementSystem.Forms.Customer
                 await LoadMyOrdersAsync();
             };
 
-            tabBar.Controls.AddRange(new Control[] { btnTabMenu, btnTabTrack });
+            badgeConn = new PillBadge
+            {
+                Text = SignalRService.IsConnected ? "● SignalR Online" : "● Offline",
+                FillColor = SignalRService.IsConnected ? CafeTheme.SuccessGreen : CafeTheme.WarningAmber,
+                Size = new Size(138, 28),
+                Dock = DockStyle.Right,
+                Margin = new Padding(0, 13, 22, 13)
+            };
+            var connHost = new Panel { Dock = DockStyle.Right, Width = 164, Padding = new Padding(0, 13, 22, 13), BackColor = Color.Transparent };
+            connHost.Controls.Add(badgeConn);
+
+            tabBar.Controls.AddRange(new Control[] { btnTabMenu, btnTabTrack, connHost });
 
             // ================= 3. VIEW 1: THỰC ĐƠN + GIỎ HÀNG =================
             pnlMenuView = new Panel { Dock = DockStyle.Fill, BackColor = CafeTheme.CreamBg };
@@ -182,13 +210,13 @@ namespace CafeManagementSystem.Forms.Customer
                 Font = CafeTheme.FontSmall(9f),
                 ForeColor = CafeTheme.TextSecondary,
                 TextAlign = ContentAlignment.MiddleRight,
-                Anchor = AnchorStyles.Top | AnchorStyles.Right,
-                Location = new Point(220, 16),
-                Size = new Size(105, 22)
+                Dock = DockStyle.Right,
+                Width = 110,
+                Padding = new Padding(0, 0, 14, 0)
             };
             cartHeader.Controls.Add(lblCartCount);
 
-            var cartFooter = new Panel { Dock = DockStyle.Bottom, Height = 112, BackColor = Color.Transparent, Padding = new Padding(14) };
+            var cartFooter = new Panel { Dock = DockStyle.Bottom, Height = 112, BackColor = Color.Transparent, Padding = new Padding(14, 12, 14, 14) };
             cartFooter.Paint += (s, e) =>
             {
                 using var p = new Pen(CafeTheme.BorderNormal);
@@ -197,23 +225,25 @@ namespace CafeManagementSystem.Forms.Customer
             lblCartTotal = new Label
             {
                 Text = "Tổng cộng: 0 đ",
-                Font = CafeTheme.FontHeading(13.5f),
+                Font = CafeTheme.FontHeading(13f),
                 ForeColor = CafeTheme.CoffeePrimary,
-                Location = new Point(16, 12),
-                Size = new Size(310, 30)
+                Dock = DockStyle.Top,
+                Height = 34,
+                TextAlign = ContentAlignment.MiddleLeft
             };
             btnPlaceOrder = new RoundedButton
             {
                 Text = "GỬI ĐƠN ĐẶT MÓN",
-                Location = new Point(16, 52),
-                Size = new Size(310, 46),
+                Dock = DockStyle.Bottom,
+                Height = 46,
+                BorderRadius = 10,
                 NormalColor = CafeTheme.SuccessGreen,
                 HoverColor = CafeTheme.SuccessHover,
-                Font = new Font("Segoe UI", 10.5f, FontStyle.Bold),
-                Anchor = AnchorStyles.Left | AnchorStyles.Right | AnchorStyles.Bottom
+                Font = new Font("Segoe UI", 10.5f, FontStyle.Bold)
             };
             btnPlaceOrder.Click += BtnPlaceOrder_Click;
-            cartFooter.Controls.AddRange(new Control[] { lblCartTotal, btnPlaceOrder });
+            cartFooter.Controls.Add(btnPlaceOrder);
+            cartFooter.Controls.Add(lblCartTotal);
 
             flpCart = new FlowLayoutPanel
             {
@@ -223,6 +253,10 @@ namespace CafeManagementSystem.Forms.Customer
                 WrapContents = false,
                 Padding = new Padding(10, 4, 10, 4),
                 BackColor = Color.White
+            };
+            flpCart.SizeChanged += (s, e) =>
+            {
+                if (IsHandleCreated && _cart.Count > 0) RenderCart();
             };
 
             cartCard.Controls.Add(flpCart);
@@ -257,9 +291,11 @@ namespace CafeManagementSystem.Forms.Customer
             flpCategories = new FlowLayoutPanel
             {
                 Location = new Point(0, 48),
-                Size = new Size(820, 42),
+                Size = new Size(820, 46),
                 Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right,
-                BackColor = Color.Transparent
+                BackColor = Color.Transparent,
+                AutoScroll = true,
+                WrapContents = false
             };
 
             filterBar.Controls.AddRange(new Control[] { searchBox, flpCategories });
@@ -293,14 +329,16 @@ namespace CafeManagementSystem.Forms.Customer
             var btnRefreshTrack = new RoundedButton
             {
                 Text = "Tải lại đơn",
-                Size = new Size(115, 34),
+                Dock = DockStyle.Right,
+                Width = 118,
+                Margin = new Padding(0, 4, 0, 6),
                 NormalColor = CafeTheme.CoffeePrimary,
-                HoverColor = CafeTheme.CoffeeHover,
-                Anchor = AnchorStyles.Top | AnchorStyles.Right,
-                Location = new Point(1080, 3)
+                HoverColor = CafeTheme.CoffeeHover
             };
             btnRefreshTrack.Click += async (s, e) => await LoadMyOrdersAsync();
-            trackTop.Controls.AddRange(new Control[] { lblOrderSummary, btnRefreshTrack });
+            trackTop.Padding = new Padding(0, 4, 0, 6);
+            trackTop.Controls.Add(btnRefreshTrack);
+            trackTop.Controls.Add(lblOrderSummary);
 
             flpOrders = new FlowLayoutPanel
             {
@@ -320,7 +358,7 @@ namespace CafeManagementSystem.Forms.Customer
             Controls.Add(tabBar);
             Controls.Add(header);
 
-            SwitchTab(true);
+            SwitchTab(!_startOnTrackingTab);
             RenderCart();
 
             AutoScaleDimensions = new SizeF(96F, 96F);
@@ -372,18 +410,23 @@ namespace CafeManagementSystem.Forms.Customer
         private RoundedButton CreateCatButton(int id, string name)
         {
             bool active = _selectedCategoryId == id;
+            var font = CafeTheme.FontBodyBold(9.2f);
+            int textW = TextRenderer.MeasureText(name, font).Width;
+            int btnW = Math.Max(CafeTheme.Scale(this, 88), textW + CafeTheme.Scale(this, 32));
+            int btnH = CafeTheme.Scale(this, 34);
+
             var btn = new RoundedButton
             {
                 Text = name,
-                Size = new Size(Math.Max(92, name.Length * 9 + 28), 34),
-                Margin = new Padding(0, 0, 8, 0),
-                BorderRadius = 17,
+                Size = new Size(btnW, btnH),
+                Margin = new Padding(0, 0, CafeTheme.Scale(this, 8), 0),
+                BorderRadius = btnH / 2,
                 NormalColor = active ? CafeTheme.EspressoDark : Color.White,
                 HoverColor = active ? CafeTheme.EspressoMid : CafeTheme.BorderNormal,
                 ForeColor = active ? Color.White : CafeTheme.TextPrimary,
                 BorderColor = CafeTheme.BorderNormal,
                 BorderThickness = active ? 0f : 1f,
-                Font = CafeTheme.FontBodyBold(9.2f)
+                Font = font
             };
             btn.Click += (s, e) =>
             {
@@ -427,57 +470,66 @@ namespace CafeManagementSystem.Forms.Customer
 
         private Panel CreateMenuCard(MenuItemDto item)
         {
-            Color catColor = (item.MaDM % 4) switch
+            int S(int px) => CafeTheme.Scale(this, px);
+
+            Color catColor = item.TenDM switch
             {
-                1 => CafeTheme.EspressoMid,
-                2 => CafeTheme.CaramelAccent,
-                3 => CafeTheme.SuccessGreen,
+                var d when d.Contains("Cà phê", StringComparison.OrdinalIgnoreCase) => CafeTheme.EspressoMid,
+                var d when d.Contains("Trà sữa", StringComparison.OrdinalIgnoreCase) => CafeTheme.CaramelAccent,
+                var d when d.Contains("Trà trái cây", StringComparison.OrdinalIgnoreCase) => CafeTheme.SuccessGreen,
+                var d when d.Contains("Đá xay", StringComparison.OrdinalIgnoreCase) => CafeTheme.InfoBlue,
                 _ => CafeTheme.WarningAmber
             };
 
+            int cardW = S(204);
+            int cardH = S(214);
+            int accentH = S(70);
+
             var card = new RoundedPanel
             {
-                Size = new Size(192, 198),
-                Margin = new Padding(0, 0, 14, 14),
-                BorderRadius = 14,
+                Size = new Size(cardW, cardH),
+                Margin = new Padding(0, 0, S(14), S(14)),
+                BorderRadius = S(14),
                 FillColor = Color.White,
-                BorderColor = CafeTheme.BorderNormal
+                BorderColor = CafeTheme.BorderNormal,
+                TopAccentColor = catColor,
+                TopAccentHeight = accentH
             };
 
-            // Banner minh họa món theo danh mục
-            var banner = new Panel { Location = new Point(10, 10), Size = new Size(172, 62), BackColor = catColor };
-            banner.Controls.Add(new Label
+            card.Controls.Add(new Label
             {
                 Text = item.TenDM.ToUpper(),
                 Font = new Font("Segoe UI Semibold", 8f, FontStyle.Bold),
                 ForeColor = Color.FromArgb(245, 240, 235),
-                Location = new Point(10, 8),
-                AutoSize = true
+                BackColor = catColor,
+                Location = new Point(S(14), S(11)),
+                Size = new Size(cardW - S(28), S(20))
             });
-            banner.Controls.Add(new Label
+            card.Controls.Add(new Label
             {
                 Text = $"{item.DonGia:N0} đ",
-                Font = CafeTheme.FontHeading(12f),
+                Font = CafeTheme.FontHeading(13f),
                 ForeColor = Color.White,
-                Location = new Point(10, 30),
-                AutoSize = true
+                BackColor = catColor,
+                Location = new Point(S(14), S(34)),
+                Size = new Size(cardW - S(28), S(28))
             });
 
             var lblName = new Label
             {
                 Text = item.TenMon,
-                Font = CafeTheme.FontBodyBold(10.2f),
+                Font = CafeTheme.FontBodyBold(10f),
                 ForeColor = CafeTheme.TextPrimary,
-                Location = new Point(12, 82),
-                Size = new Size(168, 48)
+                Location = new Point(S(14), S(82)),
+                Size = new Size(cardW - S(28), S(60))
             };
 
             var btnChoose = new RoundedButton
             {
-                Text = "+ Chọn & Topping",
-                Location = new Point(12, 144),
-                Size = new Size(168, 38),
-                BorderRadius = 9,
+                Text = item.TenDM.Contains("Bánh", StringComparison.OrdinalIgnoreCase) ? "+ Chọn món" : "+ Chọn & Topping",
+                Location = new Point(S(14), cardH - S(52)),
+                Size = new Size(cardW - S(28), S(38)),
+                BorderRadius = S(9),
                 NormalColor = CafeTheme.CoffeePrimary,
                 HoverColor = CafeTheme.CoffeeHover,
                 Font = CafeTheme.FontBodyBold(9.2f)
@@ -492,14 +544,18 @@ namespace CafeManagementSystem.Forms.Customer
                 }
             };
 
-            card.Controls.AddRange(new Control[] { banner, lblName, btnChoose });
+            card.Controls.AddRange(new Control[] { lblName, btnChoose });
             return card;
         }
 
         private void RenderCart()
         {
+            int S(int px) => CafeTheme.Scale(this, px);
+
             flpCart.SuspendLayout();
             flpCart.Controls.Clear();
+
+            int availW = Math.Max(S(260), flpCart.ClientSize.Width - SystemInformation.VerticalScrollBarWidth - S(20));
 
             if (_cart.Count == 0)
             {
@@ -508,63 +564,123 @@ namespace CafeManagementSystem.Forms.Customer
                     Text = "Chưa có món nào trong giỏ.\nHãy chọn đồ uống ở thực đơn bên trái!",
                     Font = CafeTheme.FontBody(9.5f),
                     ForeColor = CafeTheme.TextSecondary,
-                    Size = new Size(310, 60),
-                    Padding = new Padding(8, 18, 8, 8)
+                    Size = new Size(availW, S(64)),
+                    Padding = new Padding(S(8), S(18), S(8), S(8))
                 });
             }
             else
             {
+                var summaryFont = CafeTheme.FontSmall(8.4f);
                 for (int i = 0; i < _cart.Count; i++)
                 {
                     int idx = i;
                     var line = _cart[idx];
 
+                    int pad = S(12);
+                    int innerW = availW - pad * 2;
+                    int priceW = S(112);
+                    int nameW = Math.Max(S(120), innerW - priceW - S(6));
+
+                    int summaryH = Math.Max(
+                        S(22),
+                        TextRenderer.MeasureText(line.SummaryText, summaryFont, new Size(innerW, 0), TextFormatFlags.WordBreak).Height + S(4));
+
+                    int rowH = S(82) + summaryH;
+
                     var row = new RoundedPanel
                     {
-                        Size = new Size(314, 92),
-                        Margin = new Padding(0, 0, 0, 8),
-                        BorderRadius = 10,
+                        Size = new Size(availW, rowH),
+                        Margin = new Padding(0, 0, 0, S(10)),
+                        BorderRadius = S(11),
                         FillColor = CafeTheme.SoftInputBg,
                         BorderColor = CafeTheme.BorderNormal
                     };
 
                     row.Controls.Add(new Label
                     {
-                        Text = $"{line.TenMon}  x{line.SoLuong}",
+                        Text = line.TenMon,
                         Font = CafeTheme.FontBodyBold(9.6f),
                         ForeColor = CafeTheme.TextPrimary,
-                        Location = new Point(10, 8),
-                        Size = new Size(215, 22)
+                        Location = new Point(pad, S(10)),
+                        Size = new Size(nameW, S(24)),
+                        AutoEllipsis = true
                     });
 
                     row.Controls.Add(new Label
                     {
                         Text = $"{line.LineTotal:N0} đ",
-                        Font = CafeTheme.FontBodyBold(9.4f),
+                        Font = CafeTheme.FontBodyBold(9.6f),
                         ForeColor = CafeTheme.CoffeePrimary,
                         TextAlign = ContentAlignment.MiddleRight,
-                        Location = new Point(220, 8),
-                        Size = new Size(84, 22)
+                        Location = new Point(availW - pad - priceW, S(10)),
+                        Size = new Size(priceW, S(24))
                     });
 
                     row.Controls.Add(new Label
                     {
                         Text = line.SummaryText,
-                        Font = CafeTheme.FontSmall(8.2f),
+                        Font = summaryFont,
                         ForeColor = CafeTheme.TextSecondary,
-                        Location = new Point(10, 32),
-                        Size = new Size(294, 26)
+                        Location = new Point(pad, S(36)),
+                        Size = new Size(innerW, summaryH)
                     });
 
-                    var btnDec = new Button { Text = "-", Location = new Point(10, 60), Size = new Size(28, 24), FlatStyle = FlatStyle.Flat };
-                    var btnInc = new Button { Text = "+", Location = new Point(42, 60), Size = new Size(28, 24), FlatStyle = FlatStyle.Flat };
-                    var btnDel = new LinkLabel { Text = "Xóa", Location = new Point(268, 63), AutoSize = true, LinkColor = CafeTheme.DangerRed };
+                    int ctrlY = rowH - S(40);
+                    var btnDec = new RoundedButton
+                    {
+                        Text = "−",
+                        Location = new Point(pad, ctrlY),
+                        Size = new Size(S(32), S(30)),
+                        BorderRadius = S(7),
+                        NormalColor = Color.White,
+                        HoverColor = CafeTheme.BorderNormal,
+                        ForeColor = CafeTheme.EspressoDark,
+                        BorderColor = CafeTheme.BorderNormal,
+                        BorderThickness = 1f,
+                        Font = new Font("Segoe UI", 11f, FontStyle.Bold)
+                    };
+
+                    var lblQtyItem = new Label
+                    {
+                        Text = line.SoLuong.ToString(),
+                        Font = CafeTheme.FontBodyBold(10f),
+                        ForeColor = CafeTheme.EspressoDark,
+                        TextAlign = ContentAlignment.MiddleCenter,
+                        Location = new Point(pad + S(34), ctrlY),
+                        Size = new Size(S(34), S(30))
+                    };
+
+                    var btnInc = new RoundedButton
+                    {
+                        Text = "+",
+                        Location = new Point(pad + S(70), ctrlY),
+                        Size = new Size(S(32), S(30)),
+                        BorderRadius = S(7),
+                        NormalColor = Color.White,
+                        HoverColor = CafeTheme.BorderNormal,
+                        ForeColor = CafeTheme.EspressoDark,
+                        BorderColor = CafeTheme.BorderNormal,
+                        BorderThickness = 1f,
+                        Font = new Font("Segoe UI", 11f, FontStyle.Bold)
+                    };
+
+                    var btnDel = new RoundedButton
+                    {
+                        Text = "Xóa",
+                        Location = new Point(availW - pad - S(58), ctrlY),
+                        Size = new Size(S(58), S(30)),
+                        BorderRadius = S(7),
+                        NormalColor = Color.FromArgb(254, 236, 236),
+                        HoverColor = Color.FromArgb(252, 210, 210),
+                        ForeColor = CafeTheme.DangerRed,
+                        Font = CafeTheme.FontSmall(8.8f)
+                    };
 
                     btnDec.Click += (s, e) => { if (line.SoLuong > 1) line.SoLuong--; else _cart.RemoveAt(idx); RenderCart(); };
-                    btnInc.Click += (s, e) => { line.SoLuong++; RenderCart(); };
+                    btnInc.Click += (s, e) => { if (line.SoLuong < 50) line.SoLuong++; RenderCart(); };
                     btnDel.Click += (s, e) => { _cart.RemoveAt(idx); RenderCart(); };
 
-                    row.Controls.AddRange(new Control[] { btnDec, btnInc, btnDel });
+                    row.Controls.AddRange(new Control[] { btnDec, lblQtyItem, btnInc, btnDel });
                     flpCart.Controls.Add(row);
                 }
             }
@@ -658,6 +774,8 @@ namespace CafeManagementSystem.Forms.Customer
 
         private Panel CreateOrderTrackCard(OrderDto order)
         {
+            int S(int px) => CafeTheme.Scale(this, px);
+
             var (statusLabel, badgeColor, stepIndex) = order.TrangThaiDon switch
             {
                 OrderStatus.ChoXacNhan => ("CHỜ QUẦY XÁC NHẬN", CafeTheme.WarningAmber, 1),
@@ -667,14 +785,17 @@ namespace CafeManagementSystem.Forms.Customer
                 _ => (order.TrangThaiDon, CafeTheme.TextSecondary, 0)
             };
 
-            int cardH = 128 + order.Items.Count * 36;
+            int cardW = Math.Max(S(760), flpOrders.ClientSize.Width - SystemInformation.VerticalScrollBarWidth - S(24));
+            int cardH = S(142) + order.Items.Count * S(38);
             var card = new RoundedPanel
             {
-                Size = new Size(1160, cardH),
-                Margin = new Padding(0, 0, 0, 14),
-                BorderRadius = 14,
+                Size = new Size(cardW, cardH),
+                Margin = new Padding(0, 0, 0, S(14)),
+                BorderRadius = S(14),
                 FillColor = Color.White,
-                BorderColor = CafeTheme.BorderNormal
+                BorderColor = CafeTheme.BorderNormal,
+                TopAccentColor = badgeColor,
+                TopAccentHeight = S(6)
             };
 
             card.Controls.Add(new Label
@@ -682,19 +803,17 @@ namespace CafeManagementSystem.Forms.Customer
                 Text = $"Đơn hàng #{order.MaHD}  •  Đặt lúc {order.NgayLap:HH:mm:ss dd/MM/yyyy}",
                 Font = CafeTheme.FontHeading(11.5f),
                 ForeColor = CafeTheme.TextPrimary,
-                Location = new Point(20, 16),
+                Location = new Point(S(20), S(18)),
                 AutoSize = true
             });
 
-            var badge = new Label
+            var badge = new PillBadge
             {
                 Text = statusLabel,
-                Font = new Font("Segoe UI Semibold", 9f, FontStyle.Bold),
-                ForeColor = Color.White,
-                BackColor = badgeColor,
-                TextAlign = ContentAlignment.MiddleCenter,
-                Location = new Point(840, 14),
-                Size = new Size(300, 28)
+                Font = new Font("Segoe UI Semibold", 8.8f, FontStyle.Bold),
+                FillColor = badgeColor,
+                Location = new Point(cardW - S(320), S(15)),
+                Size = new Size(S(300), S(30))
             };
             card.Controls.Add(badge);
 
@@ -703,21 +822,20 @@ namespace CafeManagementSystem.Forms.Customer
             for (int i = 0; i < 3; i++)
             {
                 bool reached = stepIndex >= (i + 1);
-                var lblStep = new Label
+                var lblStep = new PillBadge
                 {
                     Text = steps[i],
-                    Font = CafeTheme.FontBodyBold(9f),
+                    Font = CafeTheme.FontBodyBold(8.8f),
                     ForeColor = reached ? Color.White : CafeTheme.TextSecondary,
-                    BackColor = reached ? CafeTheme.SuccessGreen : CafeTheme.CreamBg,
-                    TextAlign = ContentAlignment.MiddleCenter,
-                    Location = new Point(20 + i * 210, 50),
-                    Size = new Size(195, 28)
+                    FillColor = reached ? CafeTheme.SuccessGreen : CafeTheme.CreamBg,
+                    Location = new Point(S(20) + i * S(215), S(54)),
+                    Size = new Size(S(200), S(30))
                 };
                 card.Controls.Add(lblStep);
             }
 
             // Chi tiết từng món
-            int iy = 88;
+            int iy = S(96);
             foreach (var item in order.Items)
             {
                 card.Controls.Add(new Label
@@ -725,8 +843,9 @@ namespace CafeManagementSystem.Forms.Customer
                     Text = $"• {item.TenMon}  x{item.SoLuong}   ({item.GhiChu})",
                     Font = CafeTheme.FontBody(9.5f),
                     ForeColor = CafeTheme.TextPrimary,
-                    Location = new Point(24, iy),
-                    Size = new Size(920, 26)
+                    Location = new Point(S(24), iy),
+                    Size = new Size(cardW - S(230), S(28)),
+                    AutoEllipsis = true
                 });
                 card.Controls.Add(new Label
                 {
@@ -734,10 +853,10 @@ namespace CafeManagementSystem.Forms.Customer
                     Font = CafeTheme.FontBodyBold(9.5f),
                     ForeColor = CafeTheme.CoffeePrimary,
                     TextAlign = ContentAlignment.MiddleRight,
-                    Location = new Point(960, iy),
-                    Size = new Size(180, 26)
+                    Location = new Point(cardW - S(200), iy),
+                    Size = new Size(S(180), S(28))
                 });
-                iy += 34;
+                iy += S(36);
             }
 
             // Tổng tiền + Nút Yêu cầu hủy món (UC08)
@@ -746,7 +865,7 @@ namespace CafeManagementSystem.Forms.Customer
                 Text = $"Tổng đơn: {order.TongTien:N0} đ",
                 Font = CafeTheme.FontHeading(11.5f),
                 ForeColor = CafeTheme.EspressoDark,
-                Location = new Point(20, cardH - 36),
+                Location = new Point(S(20), cardH - S(42)),
                 AutoSize = true
             });
 
@@ -755,8 +874,8 @@ namespace CafeManagementSystem.Forms.Customer
                 var btnCancel = new RoundedButton
                 {
                     Text = "Yêu cầu hủy đơn",
-                    Location = new Point(980, cardH - 42),
-                    Size = new Size(160, 34),
+                    Location = new Point(cardW - S(186), cardH - S(46)),
+                    Size = new Size(S(166), S(36)),
                     NormalColor = CafeTheme.DangerRed,
                     HoverColor = Color.FromArgb(175, 48, 48),
                     Font = CafeTheme.FontBodyBold(9f)
@@ -791,11 +910,70 @@ namespace CafeManagementSystem.Forms.Customer
             BeginInvoke(async () => await InitializeDataAsync());
         }
 
-        private async void BtnRequestPayment_Click(object? sender, EventArgs e)
+        private void HandleConnectionChanged(bool connected, string msg)
         {
-            var res = await ApiService.PostAsync<object, string>($"api/tables/request-payment/{AppSession.CurrentTableId}", new { });
-            MessageBox.Show(res.Message, res.Success ? "Yêu cầu thanh toán" : "Thông báo",
-                MessageBoxButtons.OK, res.Success ? MessageBoxIcon.Information : MessageBoxIcon.Warning);
+            if (!IsHandleCreated || IsDisposed) return;
+            BeginInvoke(() =>
+            {
+                badgeConn.Text = $"● {msg}";
+                badgeConn.FillColor = connected ? CafeTheme.SuccessGreen : CafeTheme.WarningAmber;
+                badgeConn.Invalidate();
+            });
+        }
+
+        private void HandlePaymentSuccess(PaymentSuccessEvent evt)
+        {
+            if (!IsHandleCreated || IsDisposed) return;
+            if (evt.MaBan != AppSession.CurrentTableId) return;
+
+            BeginInvoke(() =>
+            {
+                if (evt.Receipt != null && AppSession.CurrentUser != null)
+                {
+                    AppSession.CurrentUser.DiemTichLuy = evt.Receipt.TongDiemMoi;
+                    AppSession.CurrentUser.HangThanhVien = evt.Receipt.HangThanhVienMoi ?? AppSession.CurrentUser.HangThanhVien;
+                    lblUserSub.Text = $"{AppSession.CurrentTableName}  •  {AppSession.CurrentUser.FullName} ({AppSession.CurrentUser.DiemTichLuy} điểm • {AppSession.CurrentUser.HangThanhVien})";
+                }
+
+                // Nếu hộp thoại thanh toán tại bàn đang mở -> để hộp thoại tự hiển thị màn hình Thành công, tránh trùng hộp thoại
+                if (_isInPaymentDialog) return;
+
+                string pts = evt.Receipt != null && evt.Receipt.DiemCongThem > 0
+                    ? $"\nĐiểm thưởng cộng thêm: +{evt.Receipt.DiemCongThem} điểm (Tổng: {evt.Receipt.TongDiemMoi} điểm • {evt.Receipt.HangThanhVienMoi})."
+                    : "";
+
+                MessageBox.Show(
+                    $"Cảm ơn Quý khách đã thanh toán {evt.TongThanhToan:N0} đ ({evt.PhuongThucTT})!{pts}\nHẹn gặp lại Quý khách tại The UIT Coffee!",
+                    "Thanh toán hoàn tất",
+                    MessageBoxButtons.OK,
+                    MessageBoxIcon.Information);
+
+                if (evt.TableReleased)
+                {
+                    DialogResult = DialogResult.OK;
+                    Close();
+                }
+            });
+        }
+
+        private void BtnRequestPayment_Click(object? sender, EventArgs e)
+        {
+            if (!AppSession.CurrentTableId.HasValue) return;
+            _isInPaymentDialog = true;
+            try
+            {
+                using var dlg = new FrmCustomerPaymentDialog(AppSession.CurrentTableId.Value, AppSession.CurrentTableName ?? "Bàn");
+                dlg.ShowDialog(this);
+                if (dlg.PaidSuccessfully)
+                {
+                    DialogResult = DialogResult.OK;
+                    Close();
+                }
+            }
+            finally
+            {
+                _isInPaymentDialog = false;
+            }
         }
 
         private async void BtnLeaveTable_Click(object? sender, EventArgs e)

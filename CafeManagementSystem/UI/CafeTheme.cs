@@ -28,6 +28,13 @@ namespace CafeManagementSystem.UI
         public static Font FontBodyBold(float size = 10f) => new("Segoe UI Semibold", size, FontStyle.Bold);
         public static Font FontSmall(float size = 9f) => new("Segoe UI", size, FontStyle.Regular);
 
+        // Chuẩn hóa kích thước pixel theo DPI màn hình hiện tại (100% / 125% / 150%) cho các control tạo động sau Load
+        public static int Scale(Control? control, int px)
+        {
+            float factor = (control?.DeviceDpi ?? 96) / 96f;
+            return (int)Math.Round(px * factor);
+        }
+
         public static GraphicsPath CreateRoundedPath(Rectangle rect, int radius)
         {
             var path = new GraphicsPath();

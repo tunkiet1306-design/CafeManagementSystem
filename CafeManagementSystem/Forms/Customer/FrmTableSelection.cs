@@ -11,14 +11,34 @@ namespace CafeManagementSystem.Forms.Customer
         private FlowLayoutPanel flpTables = null!;
         private Label lblStatusCount = null!;
         private List<TableDto> _tables = new();
+        private bool _autoResumeChecked;
 
         public FrmTableSelection()
         {
             DoubleBuffered = true;
             BuildUI();
-            Load += async (s, e) => await LoadTablesAsync();
+            Load += async (s, e) => await OnFormLoadedAsync();
             SignalRService.OnTableStatusChanged += HandleTableChanged;
             FormClosed += (s, e) => SignalRService.OnTableStatusChanged -= HandleTableChanged;
+        }
+
+        private async Task OnFormLoadedAsync()
+        {
+            await LoadTablesAsync();
+
+            // Nếu khách hàng vừa đăng nhập lại mà đã có bàn đang phục vụ/chờ thanh toán -> tự động quay lại bàn đó ở tab Theo dõi đơn
+            if (!_autoResumeChecked && AppSession.CurrentUser != null)
+            {
+                _autoResumeChecked = true;
+                var ownTable = _tables.FirstOrDefault(t =>
+                    t.TrangThai != TableStatus.Trong &&
+                    t.ActiveCustomerId == AppSession.CurrentUser.UserId);
+
+                if (ownTable != null)
+                {
+                    await EnterTableAsync(ownTable, startOnTrackingTab: true);
+                }
+            }
         }
 
         private void BuildUI()
@@ -54,31 +74,40 @@ namespace CafeManagementSystem.Forms.Customer
                 AutoSize = true
             };
 
-            var btnRefresh = new RoundedButton
+            var hdrRight = new FlowLayoutPanel
             {
-                Text = "Làm mới",
-                Size = new Size(105, 38),
-                NormalColor = CafeTheme.EspressoMid,
-                HoverColor = CafeTheme.CoffeePrimary,
-                BorderColor = CafeTheme.CaramelAccent,
-                BorderThickness = 1f,
-                Anchor = AnchorStyles.Top | AnchorStyles.Right,
-                Location = new Point(730, 19)
+                Dock = DockStyle.Right,
+                Width = 250,
+                FlowDirection = FlowDirection.RightToLeft,
+                Padding = new Padding(0, 19, 22, 0),
+                BackColor = Color.Transparent,
+                WrapContents = false
             };
-            btnRefresh.Click += async (s, e) => await LoadTablesAsync();
 
             var btnLogout = new RoundedButton
             {
                 Text = "Đăng xuất",
                 Size = new Size(105, 38),
+                Margin = new Padding(10, 0, 0, 0),
                 NormalColor = CafeTheme.DangerRed,
-                HoverColor = Color.FromArgb(175, 48, 48),
-                Anchor = AnchorStyles.Top | AnchorStyles.Right,
-                Location = new Point(848, 19)
+                HoverColor = Color.FromArgb(175, 48, 48)
             };
             btnLogout.Click += (s, e) => Close();
 
-            header.Controls.AddRange(new Control[] { lblTitle, lblUser, btnRefresh, btnLogout });
+            var btnRefresh = new RoundedButton
+            {
+                Text = "Làm mới",
+                Size = new Size(105, 38),
+                Margin = new Padding(0),
+                NormalColor = CafeTheme.EspressoMid,
+                HoverColor = CafeTheme.CoffeePrimary,
+                BorderColor = CafeTheme.CaramelAccent,
+                BorderThickness = 1f
+            };
+            btnRefresh.Click += async (s, e) => await LoadTablesAsync();
+
+            hdrRight.Controls.AddRange(new Control[] { btnLogout, btnRefresh });
+            header.Controls.AddRange(new Control[] { lblTitle, lblUser, hdrRight });
 
             // Legend bar (Chú thích trạng thái bàn)
             var legendBar = new Panel { Dock = DockStyle.Top, Height = 52, BackColor = Color.White };
@@ -96,6 +125,7 @@ namespace CafeManagementSystem.Forms.Customer
                 WrapContents = false
             };
             flpLegend.Controls.Add(CreateLegendDot("Bàn trống (Nhấn để chọn)", CafeTheme.SuccessGreen));
+            flpLegend.Controls.Add(CreateLegendDot("Bàn của bạn (Quay lại)", CafeTheme.InfoBlue));
             flpLegend.Controls.Add(CreateLegendDot("Đang phục vụ", CafeTheme.DangerRed));
             flpLegend.Controls.Add(CreateLegendDot("Chờ thanh toán", CafeTheme.WarningAmber));
             legendBar.Controls.Add(flpLegend);
@@ -106,9 +136,9 @@ namespace CafeManagementSystem.Forms.Customer
                 Font = CafeTheme.FontBodyBold(9.5f),
                 ForeColor = CafeTheme.TextSecondary,
                 TextAlign = ContentAlignment.MiddleRight,
-                Anchor = AnchorStyles.Top | AnchorStyles.Right,
-                Location = new Point(620, 14),
-                Size = new Size(330, 24)
+                Dock = DockStyle.Right,
+                Width = 310,
+                Padding = new Padding(0, 0, 24, 0)
             };
             legendBar.Controls.Add(lblStatusCount);
 
@@ -168,6 +198,8 @@ namespace CafeManagementSystem.Forms.Customer
                 if (found != null)
                 {
                     found.TrangThai = evt.TrangThai;
+                    if (evt.TrangThai == TableStatus.Trong)
+                        found.ActiveCustomerId = null;
                     RenderTables();
                 }
             });
@@ -190,33 +222,44 @@ namespace CafeManagementSystem.Forms.Customer
 
         private Panel CreateTableCard(TableDto tb)
         {
-            bool isFree = tb.TrangThai == TableStatus.Trong;
-            Color accent = tb.TrangThai switch
-            {
-                TableStatus.Trong => CafeTheme.SuccessGreen,
-                TableStatus.ChoThanhToan => CafeTheme.WarningAmber,
-                _ => CafeTheme.DangerRed
-            };
-            string statusText = tb.TrangThai switch
-            {
-                TableStatus.Trong => "BÀN TRỐNG",
-                TableStatus.ChoThanhToan => "CHỜ THANH TOÁN",
-                _ => "ĐANG PHỤC VỤ"
-            };
+            int S(int px) => CafeTheme.Scale(this, px);
 
+            int currentUserId = AppSession.CurrentUser?.UserId ?? -1;
+            bool isFree = tb.TrangThai == TableStatus.Trong;
+            bool isOwnTable = !isFree && tb.ActiveCustomerId == currentUserId;
+            bool canClick = isFree || isOwnTable;
+
+            Color accent = isOwnTable
+                ? CafeTheme.InfoBlue
+                : tb.TrangThai switch
+                {
+                    TableStatus.Trong => CafeTheme.SuccessGreen,
+                    TableStatus.ChoThanhToan => CafeTheme.WarningAmber,
+                    _ => CafeTheme.DangerRed
+                };
+            string statusText = isOwnTable
+                ? "BÀN CỦA BẠN"
+                : tb.TrangThai switch
+                {
+                    TableStatus.Trong => "BÀN TRỐNG",
+                    TableStatus.ChoThanhToan => "CHỜ THANH TOÁN",
+                    _ => "ĐANG PHỤC VỤ"
+                };
+
+            int cw = S(188);
+            int ch = S(148);
             var card = new RoundedPanel
             {
-                Size = new Size(184, 142),
-                Margin = new Padding(10),
-                BorderRadius = 14,
-                FillColor = Color.White,
-                BorderColor = isFree ? accent : CafeTheme.BorderNormal,
-                BorderThickness = isFree ? 2f : 1.2f,
-                Cursor = isFree ? Cursors.Hand : Cursors.No
+                Size = new Size(cw, ch),
+                Margin = new Padding(S(10)),
+                BorderRadius = S(14),
+                FillColor = isOwnTable ? Color.FromArgb(240, 247, 255) : Color.White,
+                BorderColor = canClick ? accent : CafeTheme.BorderNormal,
+                BorderThickness = canClick ? 2f : 1.2f,
+                TopAccentColor = accent,
+                TopAccentHeight = S(8),
+                Cursor = canClick ? Cursors.Hand : Cursors.No
             };
-
-            // Dải màu trên cùng của thẻ bàn
-            var strip = new Panel { Location = new Point(12, 12), Size = new Size(160, 6), BackColor = accent };
 
             var lblName = new Label
             {
@@ -224,32 +267,30 @@ namespace CafeManagementSystem.Forms.Customer
                 Font = CafeTheme.FontHeading(14f),
                 ForeColor = CafeTheme.TextPrimary,
                 TextAlign = ContentAlignment.MiddleCenter,
-                Location = new Point(8, 30),
-                Size = new Size(168, 34),
+                Location = new Point(S(8), S(26)),
+                Size = new Size(cw - S(16), S(36)),
                 BackColor = Color.Transparent,
                 Cursor = card.Cursor
             };
 
-            var lblBadge = new Label
+            var lblBadge = new PillBadge
             {
                 Text = statusText,
                 Font = new Font("Segoe UI Semibold", 8.2f, FontStyle.Bold),
-                ForeColor = Color.White,
-                BackColor = accent,
-                TextAlign = ContentAlignment.MiddleCenter,
-                Location = new Point(12, 74),
-                Size = new Size(160, 28),
+                FillColor = accent,
+                Location = new Point(S(16), S(72)),
+                Size = new Size(cw - S(32), S(30)),
                 Cursor = card.Cursor
             };
 
             var lblHint = new Label
             {
-                Text = isFree ? "Nhấn để ngồi bàn này" : "Không khả dụng",
+                Text = isOwnTable ? "Nhấn để quay lại đơn" : (isFree ? "Nhấn để ngồi bàn này" : "Không khả dụng"),
                 Font = CafeTheme.FontSmall(8.2f),
-                ForeColor = CafeTheme.TextSecondary,
+                ForeColor = isOwnTable ? CafeTheme.InfoBlue : CafeTheme.TextSecondary,
                 TextAlign = ContentAlignment.MiddleCenter,
-                Location = new Point(8, 110),
-                Size = new Size(168, 20),
+                Location = new Point(S(8), S(112)),
+                Size = new Size(cw - S(16), S(22)),
                 BackColor = Color.Transparent,
                 Cursor = card.Cursor
             };
@@ -260,27 +301,33 @@ namespace CafeManagementSystem.Forms.Customer
             lblBadge.Click += onClick;
             lblHint.Click += onClick;
 
-            card.Controls.AddRange(new Control[] { strip, lblName, lblBadge, lblHint });
+            card.Controls.AddRange(new Control[] { lblName, lblBadge, lblHint });
             return card;
         }
 
         private async Task OnTableClickedAsync(TableDto tb)
         {
-            if (tb.TrangThai != TableStatus.Trong)
+            int currentUserId = AppSession.CurrentUser?.UserId ?? -1;
+            bool isOwnTable = tb.TrangThai != TableStatus.Trong && tb.ActiveCustomerId == currentUserId;
+
+            if (tb.TrangThai != TableStatus.Trong && !isOwnTable)
             {
-                MessageBox.Show($"{tb.TenBan} hiện đang có khách hoặc chờ thanh toán. Vui lòng chọn bàn màu xanh!",
+                MessageBox.Show($"{tb.TenBan} hiện đang có khách khác hoặc chờ thanh toán. Vui lòng chọn bàn màu xanh!",
                     "Bàn không trống", MessageBoxButtons.OK, MessageBoxIcon.Information);
                 return;
             }
 
-            var confirm = MessageBox.Show($"Bạn xác nhận ngồi tại {tb.TenBan} để bắt đầu gọi món?",
-                "Xác nhận chọn bàn", MessageBoxButtons.YesNo, MessageBoxIcon.Question);
-            if (confirm != DialogResult.Yes) return;
+            if (!isOwnTable)
+            {
+                var confirm = MessageBox.Show($"Bạn xác nhận ngồi tại {tb.TenBan} để bắt đầu gọi món?",
+                    "Xác nhận chọn bàn", MessageBoxButtons.YesNo, MessageBoxIcon.Question);
+                if (confirm != DialogResult.Yes) return;
+            }
 
             var res = await ApiService.PostAsync<SelectTableRequest, TableDto>("api/tables/select", new SelectTableRequest
             {
                 MaBan = tb.MaBan,
-                MaKH = AppSession.CurrentUser!.UserId
+                MaKH = currentUserId
             });
 
             if (!res.Success || res.Data == null)
@@ -291,15 +338,20 @@ namespace CafeManagementSystem.Forms.Customer
                 return;
             }
 
-            AppSession.CurrentTableId = res.Data.MaBan;
-            AppSession.CurrentTableName = res.Data.TenBan;
-            await SignalRService.JoinTableGroupAsync(res.Data.MaBan);
+            await EnterTableAsync(res.Data, startOnTrackingTab: isOwnTable);
+        }
+
+        private async Task EnterTableAsync(TableDto table, bool startOnTrackingTab)
+        {
+            AppSession.CurrentTableId = table.MaBan;
+            AppSession.CurrentTableName = table.TenBan;
+            await SignalRService.JoinTableGroupAsync(table.MaBan);
 
             Hide();
-            using var mainForm = new FrmCustomerMain();
+            using var mainForm = new FrmCustomerMain(startOnTrackingTab);
             var result = mainForm.ShowDialog();
 
-            await SignalRService.LeaveTableGroupAsync(res.Data.MaBan);
+            await SignalRService.LeaveTableGroupAsync(table.MaBan);
             AppSession.CurrentTableId = null;
             AppSession.CurrentTableName = null;
 

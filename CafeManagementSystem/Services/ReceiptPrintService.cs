@@ -143,7 +143,12 @@ namespace CafeManagementSystem.Services
             g.DrawString($"{r.TongThanhToan:N0} đ", fTotal, brush, new RectangleF(left, y, width, 22), rightFmt);
             y += 24;
 
-            string methodText = r.PhuongThucTT == "VNPAY" ? "Chuyển khoản VNPAY QR" : "Tiền mặt";
+            string methodText = r.PhuongThucTT switch
+            {
+                "VietQR" => "Chuyển khoản VietQR (Sacombank)",
+                "VNPAY" => "Chuyển khoản VNPAY QR",
+                _ => "Tiền mặt"
+            };
             DrawKeyValue(g, left, width, ref y, fBody, fBold, brush, "Phương thức:", methodText);
 
             if (r.PhuongThucTT == "TienMat")
