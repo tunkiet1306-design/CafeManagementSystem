@@ -151,8 +151,8 @@ app.UseRateLimiter();
 app.UseAuthentication();
 app.UseAuthorization();
 
-// Endpoint trang chủ & Health check cho Cloud PaaS (Render / Railway / UptimeRobot)
-app.MapGet("/", () => Results.Ok(new
+// Endpoint trang chủ & Health check cho Cloud PaaS (Render / Railway / UptimeRobot hỗ trợ cả GET và HEAD)
+app.MapMethods("/", new[] { "GET", "HEAD" }, () => Results.Ok(new
 {
     Service = "The UIT Coffee API Server",
     Status = "Running",
@@ -160,7 +160,7 @@ app.MapGet("/", () => Results.Ok(new
     ServerTimeUtc = DateTime.UtcNow
 })).AllowAnonymous();
 
-app.MapGet("/health", async (CafeDbContext db) =>
+app.MapMethods("/health", new[] { "GET", "HEAD" }, async (CafeDbContext db) =>
 {
     try
     {
