@@ -1,12 +1,14 @@
 using CafeServer.Data;
 using CafeServer.Models;
 using CafeShared.DTOs;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 
 namespace CafeServer.Controllers
 {
     [ApiController]
+    [Authorize(Roles = "1")]
     [Route("api/admin/promos")]
     public class AdminPromoController : ControllerBase
     {

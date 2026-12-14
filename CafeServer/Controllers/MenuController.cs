@@ -1,11 +1,13 @@
 ﻿using CafeServer.Data;
 using CafeShared.DTOs;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 
 namespace CafeServer.Controllers
 {
     [ApiController]
+    [Authorize]
     [Route("api/[controller]")]
     public class MenuController : ControllerBase
     {
@@ -62,17 +64,26 @@ namespace CafeServer.Controllers
         }
 
         [HttpGet("toppings")]
-        public async Task<IActionResult> GetToppings()
+        public async Task<IActionResult> GetToppings([FromQuery] int? categoryId = null)
         {
-            var list = await _db.Toppings
-                .OrderBy(t => t.MaTopping)
+            var links = await _db.DanhMucToppings.ToListAsync();
+            var catMap = links
+                .GroupBy(x => x.MaTopping)
+                .ToDictionary(g => g.Key, g => g.Select(x => x.MaDM).ToList());
+
+            var query = _db.Toppings.OrderBy(t => t.MaTopping).AsQueryable();
+            var raw = await query.ToListAsync();
+
+            var list = raw
                 .Select(t => new ToppingDto
                 {
                     MaTopping = t.MaTopping,
                     TenTopping = t.TenTopping,
-                    DonGia = t.DonGia
+                    DonGia = t.DonGia,
+                    CategoryIds = catMap.GetValueOrDefault(t.MaTopping, new List<int>())
                 })
-                .ToListAsync();
+                .Where(t => !categoryId.HasValue || categoryId.Value <= 0 || t.CategoryIds.Contains(categoryId.Value))
+                .ToList();
 
             return Ok(ApiResponse<List<ToppingDto>>.Ok(list));
         }

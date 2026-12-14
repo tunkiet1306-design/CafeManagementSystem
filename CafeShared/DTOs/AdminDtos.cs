@@ -26,6 +26,7 @@ namespace CafeShared.DTOs
     {
         public string TenTopping { get; set; } = string.Empty;
         public decimal DonGia { get; set; }
+        public List<int>? CategoryIds { get; set; }
     }
 
     public class RecipeItemDto
@@ -181,6 +182,7 @@ namespace CafeShared.DTOs
         public decimal TongTienGiam { get; set; }
         public List<DailyRevenuePoint> DailyRevenues { get; set; } = new();
         public List<TopSellingItemDto> TopSellingItems { get; set; } = new();
+        public List<PaidInvoiceRowDto> PaidInvoices { get; set; } = new();
     }
 }
 

@@ -118,8 +118,21 @@ namespace CafeShared.DTOs
         public string TxnRef { get; set; } = string.Empty;
         public string PaymentUrl { get; set; } = string.Empty;
         public string QrContent { get; set; } = string.Empty;
+        public string? QrImageUrl { get; set; }
+        public string BankName { get; set; } = string.Empty;
+        public string AccountNumber { get; set; } = string.Empty;
+        public string AccountName { get; set; } = string.Empty;
         public decimal SoTienThanhToan { get; set; }
         public string OrderInfo { get; set; } = string.Empty;
+        public bool AutoCheckEnabled { get; set; }
+    }
+
+    public class PaymentStatusCheckDto
+    {
+        public string TxnRef { get; set; } = string.Empty;
+        public bool IsPaid { get; set; }
+        public string StatusMessage { get; set; } = string.Empty;
+        public CheckoutResultDto? Receipt { get; set; }
     }
 
     public class ConfirmVnPayDemoRequest

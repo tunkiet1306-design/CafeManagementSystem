@@ -24,6 +24,7 @@ namespace CafeShared.DTOs
         public int MaBan { get; set; }
         public string TenBan { get; set; } = string.Empty;
         public string TrangThai { get; set; } = string.Empty;
+        public int? ActiveCustomerId { get; set; }
     }
     public class CategoryDto
     {
@@ -45,5 +46,6 @@ namespace CafeShared.DTOs
         public int MaTopping { get; set; }
         public string TenTopping { get; set; } = string.Empty;
         public decimal DonGia { get; set; }
+        public List<int> CategoryIds { get; set; } = new();
     }
 }

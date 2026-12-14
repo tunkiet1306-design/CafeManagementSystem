@@ -3,26 +3,32 @@ using CafeServer.Models;
 using CafeServer.Services;
 using CafeShared.Constants;
 using CafeShared.DTOs;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.EntityFrameworkCore;
 using System.Text.RegularExpressions;
 
 namespace CafeServer.Controllers
 {
     [ApiController]
+    [AllowAnonymous]
     [Route("api/[controller]")]
     public class AuthController : ControllerBase
     {
         private readonly CafeDbContext _db;
         private readonly EmailService _emailService;
+        private readonly JwtTokenService _jwt;
 
-        public AuthController(CafeDbContext db, EmailService emailService)
+        public AuthController(CafeDbContext db, EmailService emailService, JwtTokenService jwt)
         {
             _db = db;
             _emailService = emailService;
+            _jwt = jwt;
         }
 
         [HttpPost("login")]
+        [EnableRateLimiting("AuthStrict")]
         public async Task<IActionResult> Login([FromBody] LoginRequest req)
         {
             if (string.IsNullOrWhiteSpace(req.Identifier) || string.IsNullOrWhiteSpace(req.Password))
@@ -39,6 +45,7 @@ namespace CafeServer.Controllers
 
                 if (kh != null)
                 {
+                    var (token, exp) = _jwt.GenerateToken(kh.MaKH, kh.TenKH, 0, DeviceModes.ClientKhachHang);
                     return Ok(ApiResponse<LoginResponse>.Ok(new LoginResponse
                     {
                         UserId = kh.MaKH,
@@ -49,7 +56,9 @@ namespace CafeServer.Controllers
                         Email = kh.Email,
                         DiemTichLuy = kh.DiemTichLuy,
                         HangThanhVien = kh.HangThanhVien,
-                        SignalRGroup = SignalREvents.GroupKhachHang
+                        SignalRGroup = SignalREvents.GroupKhachHang,
+                        AccessToken = token,
+                        TokenExpiresAt = exp
                     }, "Đăng nhập Khách hàng thành công!"));
                 }
 
@@ -82,6 +91,7 @@ namespace CafeServer.Controllers
                 if (nv.RoleID != 1 && nv.RoleID != 2)
                     return BadRequest(ApiResponse<LoginResponse>.Fail("Tài khoản Pha chế không có quyền truy cập máy Quản lý/Thu ngân!"));
 
+                var (token, exp) = _jwt.GenerateToken(nv.MaNV, nv.HoTen, nv.RoleID, DeviceModes.ClientQuanLy);
                 return Ok(ApiResponse<LoginResponse>.Ok(new LoginResponse
                 {
                     UserId = nv.MaNV,
@@ -89,7 +99,9 @@ namespace CafeServer.Controllers
                     RoleId = nv.RoleID,
                     RoleName = nv.RoleID == 1 ? "Quản lý" : "Thu ngân",
                     SDT = nv.SDT,
-                    SignalRGroup = SignalREvents.GroupQuanLy
+                    SignalRGroup = SignalREvents.GroupQuanLy,
+                    AccessToken = token,
+                    TokenExpiresAt = exp
                 }, $"Đăng nhập {nv.ChucVu} thành công!"));
             }
 
@@ -98,6 +110,7 @@ namespace CafeServer.Controllers
                 if (nv.RoleID != 3 && nv.RoleID != 1)
                     return BadRequest(ApiResponse<LoginResponse>.Fail("Tài khoản này không có quyền truy cập màn hình Pha chế (KDS)!"));
 
+                var (token, exp) = _jwt.GenerateToken(nv.MaNV, nv.HoTen, nv.RoleID, DeviceModes.ClientKDS);
                 return Ok(ApiResponse<LoginResponse>.Ok(new LoginResponse
                 {
                     UserId = nv.MaNV,
@@ -105,7 +118,9 @@ namespace CafeServer.Controllers
                     RoleId = nv.RoleID,
                     RoleName = nv.ChucVu,
                     SDT = nv.SDT,
-                    SignalRGroup = SignalREvents.GroupKDS
+                    SignalRGroup = SignalREvents.GroupKDS,
+                    AccessToken = token,
+                    TokenExpiresAt = exp
                 }, "Đăng nhập màn hình Pha chế (KDS) thành công!"));
             }
 
@@ -113,6 +128,7 @@ namespace CafeServer.Controllers
         }
 
         [HttpPost("send-otp")]
+        [EnableRateLimiting("AuthStrict")]
         public async Task<IActionResult> SendOtp([FromBody] SendOtpRequest req)
         {
             string email = req.Email.Trim();
@@ -160,6 +176,7 @@ namespace CafeServer.Controllers
         }
 
         [HttpPost("register")]
+        [EnableRateLimiting("AuthStrict")]
         public async Task<IActionResult> Register([FromBody] RegisterRequest req)
         {
             if (string.IsNullOrWhiteSpace(req.TenKH) || string.IsNullOrWhiteSpace(req.SDT) ||
@@ -203,6 +220,7 @@ namespace CafeServer.Controllers
         }
 
         [HttpPost("reset-password")]
+        [EnableRateLimiting("AuthStrict")]
         public async Task<IActionResult> ResetPassword([FromBody] ResetPasswordRequest req)
         {
             if (string.IsNullOrWhiteSpace(req.Email) || string.IsNullOrWhiteSpace(req.MaOTP) || string.IsNullOrWhiteSpace(req.MatKhauMoi))

@@ -104,6 +104,23 @@ namespace CafeServer.Services
             return a.Length == b.Length && CryptographicOperations.FixedTimeEquals(a, b);
         }
 
+        public void RegisterPendingSession(VnPayPendingSession session)
+        {
+            CleanupExpiredSessions();
+            _pendingSessions[session.TxnRef] = session;
+        }
+
+        public List<VnPayPendingSession> GetAllPendingSessions()
+        {
+            CleanupExpiredSessions();
+            return _pendingSessions.Values.ToList();
+        }
+
+        public bool HasPendingSessions => !_pendingSessions.IsEmpty;
+
+        public bool TryGetPendingSession(string txnRef, out VnPayPendingSession? session)
+            => _pendingSessions.TryGetValue(txnRef, out session);
+
         public bool TryTakePendingSession(string txnRef, out VnPayPendingSession? session)
             => _pendingSessions.TryRemove(txnRef, out session);
 

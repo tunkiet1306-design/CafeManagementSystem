@@ -1,0 +1,74 @@
+services:
+  sqlserver:
+    image: mcr.microsoft.com/mssql/server:2022-latest
+    container_name: cafe-sqlserver
+    restart: unless-stopped
+    environment:
+      ACCEPT_EULA: "Y"
+      MSSQL_PID: "Express"
+      MSSQL_SA_PASSWORD: "${SQL_SA_PASSWORD:-StrongCafePass@2026!}"
+      TZ: "Asia/Ho_Chi_Minh"
+    ports:
+      - "1433:1433"
+    volumes:
+      - cafe_sql_data:/var/opt/mssql
+    healthcheck:
+      test: ["CMD-SHELL", "/opt/mssql-tools18/bin/sqlcmd -S localhost -U sa -P \"$$MSSQL_SA_PASSWORD\" -C -Q \"SELECT 1\" || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 20s
+
+  sqlinit:
+    image: mcr.microsoft.com/mssql/server:2022-latest
+    container_name: cafe-sqlinit
+    depends_on:
+      sqlserver:
+        condition: service_healthy
+    environment:
+      MSSQL_SA_PASSWORD: "${SQL_SA_PASSWORD:-StrongCafePass@2026!}"
+    entrypoint:
+      - /bin/bash
+      - -c
+      - "/opt/mssql-tools18/bin/sqlcmd -S sqlserver -U sa -P \"$$MSSQL_SA_PASSWORD\" -C -Q \"IF DB_ID(N'CafeManagementDB') IS NULL CREATE DATABASE [CafeManagementDB];\""
+    restart: "no"
+
+  cafeserver:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: cafe-server
+    restart: unless-stopped
+    depends_on:
+      sqlinit:
+        condition: service_completed_successfully
+    ports:
+      - "${PORT:-5000}:8080"
+    environment:
+      ASPNETCORE_ENVIRONMENT: "Production"
+      PORT: "8080"
+      TZ: "Asia/Ho_Chi_Minh"
+      ConnectionStrings__DefaultConnection: "Server=sqlserver,1433;Database=CafeManagementDB;User Id=sa;Password=${SQL_SA_PASSWORD:-StrongCafePass@2026!};TrustServerCertificate=True;Encrypt=True;"
+      DatabaseSettings__AutoInitialize: "true"
+      EnableApiDocs: "${EnableApiDocs:-false}"
+      JwtSettings__SecretKey: "${JwtSettings__SecretKey:-CHANGE-THIS-TO-A-LONG-RANDOM-64-CHAR-SECRET-KEY-IN-PRODUCTION}"
+      JwtSettings__Issuer: "TheUitCoffeeServer"
+      JwtSettings__Audience: "TheUitCoffeeClients"
+      JwtSettings__ExpiryHours: "12"
+      SmtpSettings__EnableRealEmail: "${SmtpSettings__EnableRealEmail:-false}"
+      SmtpSettings__Host: "smtp.gmail.com"
+      SmtpSettings__Port: "587"
+      SmtpSettings__SenderName: "The UIT Coffee"
+      SmtpSettings__SenderEmail: "${SmtpSettings__SenderEmail:-}"
+      SmtpSettings__AppPassword: "${SmtpSettings__AppPassword:-}"
+      SePaySettings__Enabled: "${SePaySettings__Enabled:-false}"
+      SePaySettings__BankCode: "${SePaySettings__BankCode:-Sacombank}"
+      SePaySettings__BankBin: "${SePaySettings__BankBin:-970403}"
+      SePaySettings__AccountNumber: "${SePaySettings__AccountNumber:-}"
+      SePaySettings__AccountName: "${SePaySettings__AccountName:-}"
+      SePaySettings__ApiToken: "${SePaySettings__ApiToken:-}"
+      SePaySettings__WebhookApiKey: "${SePaySettings__WebhookApiKey:-}"
+      SePaySettings__PollIntervalSeconds: "${SePaySettings__PollIntervalSeconds:-3}"
+
+volumes:
+  cafe_sql_data:

@@ -1,12 +1,14 @@
 ﻿using CafeServer.Data;
 using CafeShared.Constants;
 using CafeShared.DTOs;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.SignalR;
 using Microsoft.EntityFrameworkCore;
 using System.Collections.Concurrent;
 
 namespace CafeServer.Hubs
 {
+    [Authorize]
     public class CafeHub : Hub
     {
         // Lưu ánh xạ ConnectionId -> MaBan để phát hiện Client 1 tắt ngang hoặc rớt mạng
@@ -20,6 +22,12 @@ namespace CafeServer.Hubs
 
         public async Task JoinRoleGroup(string groupName)
         {
+            if (groupName == SignalREvents.GroupQuanLy && !(Context.User?.IsInRole("1") == true || Context.User?.IsInRole("2") == true))
+                throw new HubException("Bạn không có quyền tham gia kênh Quản lý/Thu ngân.");
+
+            if (groupName == SignalREvents.GroupKDS && !(Context.User?.IsInRole("1") == true || Context.User?.IsInRole("3") == true))
+                throw new HubException("Bạn không có quyền tham gia kênh Pha chế (KDS).");
+
             await Groups.AddToGroupAsync(Context.ConnectionId, groupName);
             Console.WriteLine($"[SignalR] Connection {Context.ConnectionId} đã vào nhóm {groupName}");
         }
@@ -57,31 +65,38 @@ namespace CafeServer.Hubs
                 // Chỉ giải phóng nếu không còn kết nối nào khác ở bàn này và bàn chưa đặt món
                 if (!_connectionTables.Values.Contains(maBan))
                 {
-                    using var scope = _scopeFactory.CreateScope();
-                    var db = scope.ServiceProvider.GetRequiredService<CafeDbContext>();
-
-                    var table = await db.Bans.FindAsync(maBan);
-                    if (table != null && table.TrangThai == TableStatus.DangPhucVu)
+                    try
                     {
-                        bool hasActiveOrder = await db.HoaDons.AnyAsync(h =>
-                            h.MaBan == maBan &&
-                            h.TrangThaiDon != OrderStatus.DaThanhToan &&
-                            h.TrangThaiDon != OrderStatus.DaHuy);
+                        using var scope = _scopeFactory.CreateScope();
+                        var db = scope.ServiceProvider.GetRequiredService<CafeDbContext>();
 
-                        if (!hasActiveOrder)
+                        var table = await db.Bans.FindAsync(maBan);
+                        if (table != null && table.TrangThai == TableStatus.DangPhucVu)
                         {
-                            table.TrangThai = TableStatus.Trong;
-                            await db.SaveChangesAsync();
+                            bool hasActiveOrder = await db.HoaDons.AnyAsync(h =>
+                                h.MaBan == maBan &&
+                                h.TrangThaiDon != OrderStatus.DaThanhToan &&
+                                h.TrangThaiDon != OrderStatus.DaHuy);
 
-                            await Clients.All.SendAsync(SignalREvents.UpdateTableStatus, new TableStatusChangedEvent
+                            if (!hasActiveOrder)
                             {
-                                MaBan = table.MaBan,
-                                TenBan = table.TenBan,
-                                TrangThai = table.TrangThai
-                            });
+                                table.TrangThai = TableStatus.Trong;
+                                await db.SaveChangesAsync();
 
-                            Console.WriteLine($"[SignalR] Tự động giải phóng {table.TenBan} (chưa có đơn) do Client ngắt kết nối.");
+                                await Clients.All.SendAsync(SignalREvents.UpdateTableStatus, new TableStatusChangedEvent
+                                {
+                                    MaBan = table.MaBan,
+                                    TenBan = table.TenBan,
+                                    TrangThai = table.TrangThai
+                                });
+
+                                Console.WriteLine($"[SignalR] Tự động giải phóng {table.TenBan} (chưa có đơn) do Client ngắt kết nối.");
+                            }
                         }
+                    }
+                    catch (Exception ex)
+                    {
+                        Console.WriteLine($"[SignalR] Lỗi tự động giải phóng bàn {maBan}: {ex.Message}");
                     }
                 }
             }

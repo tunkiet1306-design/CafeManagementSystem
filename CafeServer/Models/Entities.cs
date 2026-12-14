@@ -109,6 +109,15 @@ namespace CafeServer.Models
         [ForeignKey("MaTopping")] public Topping? Topping { get; set; }
     }
 
+    [Table("DANHMUC_TOPPING")]
+    public class DanhMucTopping
+    {
+        public int MaDM { get; set; }
+        public int MaTopping { get; set; }
+        [ForeignKey("MaDM")] public DanhMucMon? DanhMuc { get; set; }
+        [ForeignKey("MaTopping")] public Topping? Topping { get; set; }
+    }
+
     [Table("PHIEUKHO")]
     public class PhieuKho
     {

@@ -1,0 +1,518 @@
+using CafeServer.Models;
+using CafeServer.Services;
+using CafeShared.Constants;
+using Microsoft.EntityFrameworkCore;
+
+namespace CafeServer.Data
+{
+    public static class DatabaseInitializer
+    {
+        public static async Task InitializeAndSeedAsync(CafeDbContext db)
+        {
+            await EnsureSchemaAsync(db);
+            await SeedDataAsync(db);
+        }
+
+        private static async Task EnsureSchemaAsync(CafeDbContext db)
+        {
+            const string ddl = @"
+IF OBJECT_ID(N'[dbo].[BAN]', N'U') IS NULL
+BEGIN
+    CREATE TABLE [dbo].[BAN](
+        [MaBan] INT IDENTITY(1,1) NOT NULL PRIMARY KEY,
+        [TenBan] NVARCHAR(50) NOT NULL,
+        [TrangThai] NVARCHAR(30) NOT NULL DEFAULT N'Trong'
+    );
+END;
+
+IF OBJECT_ID(N'[dbo].[DANHMUCMON]', N'U') IS NULL
+BEGIN
+    CREATE TABLE [dbo].[DANHMUCMON](
+        [MaDM] INT IDENTITY(1,1) NOT NULL PRIMARY KEY,
+        [TenDM] NVARCHAR(100) NOT NULL
+    );
+END;
+
+IF OBJECT_ID(N'[dbo].[NGUYENLIEU]', N'U') IS NULL
+BEGIN
+    CREATE TABLE [dbo].[NGUYENLIEU](
+        [MaNL] INT IDENTITY(1,1) NOT NULL PRIMARY KEY,
+        [TenNL] NVARCHAR(100) NOT NULL,
+        [DonViTinh] NVARCHAR(30) NOT NULL,
+        [SoLuongTon] DECIMAL(18,2) NOT NULL DEFAULT 0,
+        [MucToiThieu] DECIMAL(18,2) NOT NULL DEFAULT 0
+    );
+END;
+
+IF OBJECT_ID(N'[dbo].[MONAN]', N'U') IS NULL
+BEGIN
+    CREATE TABLE [dbo].[MONAN](
+        [MaMon] INT IDENTITY(1,1) NOT NULL PRIMARY KEY,
+        [TenMon] NVARCHAR(120) NOT NULL,
+        [DonGia] DECIMAL(18,2) NOT NULL,
+        [MaDM] INT NOT NULL,
+        [HinhAnh] NVARCHAR(255) NULL,
+        [TrangThai] NVARCHAR(30) NOT NULL DEFAULT N'ConHang',
+        CONSTRAINT [FK_MONAN_DANHMUCMON] FOREIGN KEY ([MaDM]) REFERENCES [dbo].[DANHMUCMON]([MaDM])
+    );
+END;
+
+IF OBJECT_ID(N'[dbo].[TOPPING]', N'U') IS NULL
+BEGIN
+    CREATE TABLE [dbo].[TOPPING](
+        [MaTopping] INT IDENTITY(1,1) NOT NULL PRIMARY KEY,
+        [TenTopping] NVARCHAR(100) NOT NULL,
+        [DonGia] DECIMAL(18,2) NOT NULL
+    );
+END;
+
+IF OBJECT_ID(N'[dbo].[DANHMUC_TOPPING]', N'U') IS NULL
+BEGIN
+    CREATE TABLE [dbo].[DANHMUC_TOPPING](
+        [MaDM] INT NOT NULL,
+        [MaTopping] INT NOT NULL,
+        CONSTRAINT [PK_DANHMUC_TOPPING] PRIMARY KEY CLUSTERED ([MaDM] ASC, [MaTopping] ASC),
+        CONSTRAINT [FK_DANHMUC_TOPPING_DANHMUC] FOREIGN KEY ([MaDM]) REFERENCES [dbo].[DANHMUCMON]([MaDM]) ON DELETE CASCADE,
+        CONSTRAINT [FK_DANHMUC_TOPPING_TOPPING] FOREIGN KEY ([MaTopping]) REFERENCES [dbo].[TOPPING]([MaTopping]) ON DELETE CASCADE
+    );
+END;
+
+IF OBJECT_ID(N'[dbo].[CONGTHUCDINHLUONG]', N'U') IS NULL
+BEGIN
+    CREATE TABLE [dbo].[CONGTHUCDINHLUONG](
+        [MaMon] INT NOT NULL,
+        [MaNL] INT NOT NULL,
+        [SoLuongCan] DECIMAL(18,2) NOT NULL,
+        CONSTRAINT [PK_CONGTHUCDINHLUONG] PRIMARY KEY CLUSTERED ([MaMon] ASC, [MaNL] ASC),
+        CONSTRAINT [FK_CTDL_MONAN] FOREIGN KEY ([MaMon]) REFERENCES [dbo].[MONAN]([MaMon]) ON DELETE CASCADE,
+        CONSTRAINT [FK_CTDL_NGUYENLIEU] FOREIGN KEY ([MaNL]) REFERENCES [dbo].[NGUYENLIEU]([MaNL])
+    );
+END;
+
+IF OBJECT_ID(N'[dbo].[NGUYENLIEU_TOPPING]', N'U') IS NULL
+BEGIN
+    CREATE TABLE [dbo].[NGUYENLIEU_TOPPING](
+        [MaNL] INT NOT NULL,
+        [MaTopping] INT NOT NULL,
+        [SoLuongCan] DECIMAL(18,2) NOT NULL,
+        CONSTRAINT [PK_NGUYENLIEU_TOPPING] PRIMARY KEY CLUSTERED ([MaNL] ASC, [MaTopping] ASC),
+        CONSTRAINT [FK_NLT_NGUYENLIEU] FOREIGN KEY ([MaNL]) REFERENCES [dbo].[NGUYENLIEU]([MaNL]),
+        CONSTRAINT [FK_NLT_TOPPING] FOREIGN KEY ([MaTopping]) REFERENCES [dbo].[TOPPING]([MaTopping]) ON DELETE CASCADE
+    );
+END;
+
+IF OBJECT_ID(N'[dbo].[NHANVIEN]', N'U') IS NULL
+BEGIN
+    CREATE TABLE [dbo].[NHANVIEN](
+        [MaNV] INT IDENTITY(1,1) NOT NULL PRIMARY KEY,
+        [HoTen] NVARCHAR(100) NOT NULL,
+        [SDT] NVARCHAR(20) NOT NULL,
+        [ChucVu] NVARCHAR(50) NOT NULL,
+        [RoleID] INT NOT NULL DEFAULT 2,
+        [Username] NVARCHAR(50) NOT NULL UNIQUE,
+        [Password] NVARCHAR(255) NOT NULL,
+        [CaLamViec] NVARCHAR(50) NULL,
+        [TrangThai] BIT NOT NULL DEFAULT 1
+    );
+END;
+
+IF OBJECT_ID(N'[dbo].[KHACHHANG]', N'U') IS NULL
+BEGIN
+    CREATE TABLE [dbo].[KHACHHANG](
+        [MaKH] INT IDENTITY(1,1) NOT NULL PRIMARY KEY,
+        [TenKH] NVARCHAR(100) NOT NULL,
+        [SDT] NVARCHAR(20) NOT NULL UNIQUE,
+        [DiemTichLuy] INT NOT NULL DEFAULT 0,
+        [Email] NVARCHAR(120) NOT NULL UNIQUE,
+        [MatKhau] NVARCHAR(255) NOT NULL,
+        [HangThanhVien] NVARCHAR(50) NOT NULL DEFAULT N'Thành viên'
+    );
+END;
+
+IF OBJECT_ID(N'[dbo].[DATBAN]', N'U') IS NULL
+BEGIN
+    CREATE TABLE [dbo].[DATBAN](
+        [MaDatBan] INT IDENTITY(1,1) NOT NULL PRIMARY KEY,
+        [GioDat] NVARCHAR(20) NOT NULL,
+        [NgayDat] DATETIME NOT NULL DEFAULT GETDATE(),
+        [MaKH] INT NOT NULL,
+        [MaBan] INT NOT NULL,
+        CONSTRAINT [FK_DATBAN_KHACHHANG] FOREIGN KEY ([MaKH]) REFERENCES [dbo].[KHACHHANG]([MaKH]),
+        CONSTRAINT [FK_DATBAN_BAN] FOREIGN KEY ([MaBan]) REFERENCES [dbo].[BAN]([MaBan])
+    );
+END;
+
+IF OBJECT_ID(N'[dbo].[KHUYENMAI]', N'U') IS NULL
+BEGIN
+    CREATE TABLE [dbo].[KHUYENMAI](
+        [MaKM] NVARCHAR(30) NOT NULL PRIMARY KEY,
+        [TenKM] NVARCHAR(150) NOT NULL,
+        [PhanTramGiam] INT NOT NULL,
+        [DonToiThieu] DECIMAL(18,2) NOT NULL DEFAULT 0,
+        [SoLuongConLai] INT NOT NULL DEFAULT 0,
+        [NgayBatDau] DATETIME NOT NULL,
+        [NgayKetThuc] DATETIME NOT NULL
+    );
+END;
+
+IF OBJECT_ID(N'[dbo].[HOADON]', N'U') IS NULL
+BEGIN
+    CREATE TABLE [dbo].[HOADON](
+        [MaHD] INT IDENTITY(1,1) NOT NULL PRIMARY KEY,
+        [NgayLap] DATETIME NOT NULL DEFAULT GETDATE(),
+        [TongTien] DECIMAL(18,2) NOT NULL DEFAULT 0,
+        [MaNV] INT NULL,
+        [MaKH] INT NULL,
+        [MaBan] INT NOT NULL,
+        [MaKM] NVARCHAR(30) NULL,
+        [TienGiam] DECIMAL(18,2) NOT NULL DEFAULT 0,
+        [TrangThaiDon] NVARCHAR(30) NOT NULL DEFAULT N'ChoXacNhan',
+        [PhuongThucTT] NVARCHAR(30) NULL,
+        [MaGiaoDich] NVARCHAR(100) NULL,
+        CONSTRAINT [FK_HOADON_BAN] FOREIGN KEY ([MaBan]) REFERENCES [dbo].[BAN]([MaBan]),
+        CONSTRAINT [FK_HOADON_KHACHHANG] FOREIGN KEY ([MaKH]) REFERENCES [dbo].[KHACHHANG]([MaKH]),
+        CONSTRAINT [FK_HOADON_NHANVIEN] FOREIGN KEY ([MaNV]) REFERENCES [dbo].[NHANVIEN]([MaNV]),
+        CONSTRAINT [FK_HOADON_KHUYENMAI] FOREIGN KEY ([MaKM]) REFERENCES [dbo].[KHUYENMAI]([MaKM])
+    );
+END;
+
+IF OBJECT_ID(N'[dbo].[CHITIETHOADON]', N'U') IS NULL
+BEGIN
+    CREATE TABLE [dbo].[CHITIETHOADON](
+        [MaCTHD] INT IDENTITY(1,1) NOT NULL PRIMARY KEY,
+        [MaHD] INT NOT NULL,
+        [MaMon] INT NOT NULL,
+        [SoLuong] INT NOT NULL,
+        [DonGia] DECIMAL(18,2) NOT NULL,
+        [GiaTopping] DECIMAL(18,2) NOT NULL DEFAULT 0,
+        [GhiChu] NVARCHAR(500) NULL,
+        CONSTRAINT [FK_CTHD_HOADON] FOREIGN KEY ([MaHD]) REFERENCES [dbo].[HOADON]([MaHD]) ON DELETE CASCADE,
+        CONSTRAINT [FK_CTHD_MONAN] FOREIGN KEY ([MaMon]) REFERENCES [dbo].[MONAN]([MaMon])
+    );
+END;
+
+IF OBJECT_ID(N'[dbo].[PHIEUKHO]', N'U') IS NULL
+BEGIN
+    CREATE TABLE [dbo].[PHIEUKHO](
+        [MaPhieu] INT IDENTITY(1,1) NOT NULL PRIMARY KEY,
+        [NgayLap] DATETIME NOT NULL DEFAULT GETDATE(),
+        [LoaiPhieu] NVARCHAR(20) NOT NULL,
+        [SoLuong] DECIMAL(18,2) NOT NULL,
+        [GhiChu] NVARCHAR(300) NULL,
+        [MaNV] INT NOT NULL,
+        [MaNL] INT NOT NULL,
+        CONSTRAINT [FK_PHIEUKHO_NHANVIEN] FOREIGN KEY ([MaNV]) REFERENCES [dbo].[NHANVIEN]([MaNV]),
+        CONSTRAINT [FK_PHIEUKHO_NGUYENLIEU] FOREIGN KEY ([MaNL]) REFERENCES [dbo].[NGUYENLIEU]([MaNL])
+    );
+END;
+
+IF OBJECT_ID(N'[dbo].[YEUCAUHOTRO]', N'U') IS NULL
+BEGIN
+    CREATE TABLE [dbo].[YEUCAUHOTRO](
+        [MaYC] INT IDENTITY(1,1) NOT NULL PRIMARY KEY,
+        [NoiDungYeuCau] NVARCHAR(300) NOT NULL,
+        [ThoiGianGui] DATETIME NOT NULL DEFAULT GETDATE(),
+        [TrangThai] NVARCHAR(30) NOT NULL DEFAULT N'ChoXuLy',
+        [MaBan] INT NOT NULL,
+        CONSTRAINT [FK_YEUCAUHOTRO_BAN] FOREIGN KEY ([MaBan]) REFERENCES [dbo].[BAN]([MaBan])
+    );
+END;
+
+IF OBJECT_ID(N'[dbo].[OTP_XACTHUC]', N'U') IS NULL
+BEGIN
+    CREATE TABLE [dbo].[OTP_XACTHUC](
+        [Id] INT IDENTITY(1,1) NOT NULL PRIMARY KEY,
+        [Email] NVARCHAR(120) NOT NULL,
+        [MaOTP] NVARCHAR(10) NOT NULL,
+        [LoaiOTP] NVARCHAR(30) NOT NULL,
+        [ThoiGianHetHan] DATETIME NOT NULL,
+        [DaSuDung] BIT NOT NULL DEFAULT 0
+    );
+END;";
+
+            await db.Database.ExecuteSqlRawAsync(ddl);
+        }
+
+        private static async Task SeedDataAsync(CafeDbContext db)
+        {
+            string defaultPassHash = PasswordHelper.HashSha256("123456");
+
+            // 1. Bàn (10 bàn)
+            if (!await db.Bans.AnyAsync())
+            {
+                for (int i = 1; i <= 10; i++)
+                {
+                    db.Bans.Add(new Ban { TenBan = $"Bàn {i:D2}", TrangThai = TableStatus.Trong });
+                }
+                await db.SaveChangesAsync();
+            }
+
+            // 2. Nhân viên mặc định
+            if (!await db.NhanViens.AnyAsync())
+            {
+                db.NhanViens.AddRange(
+                    new NhanVien { HoTen = "Nguyễn Văn Quản Lý", SDT = "0901000001", ChucVu = "Quản lý", RoleID = 1, Username = "admin", Password = defaultPassHash, CaLamViec = "Full-time", TrangThai = true },
+                    new NhanVien { HoTen = "Trần Thị Thu Ngân", SDT = "0901000002", ChucVu = "Thu ngân", RoleID = 2, Username = "thungan", Password = defaultPassHash, CaLamViec = "Ca Sáng", TrangThai = true },
+                    new NhanVien { HoTen = "Lê Văn Pha Chế", SDT = "0901000003", ChucVu = "Pha chế", RoleID = 3, Username = "barista", Password = defaultPassHash, CaLamViec = "Ca Sáng", TrangThai = true }
+                );
+                await db.SaveChangesAsync();
+            }
+
+            // 3. Khách hàng mẫu
+            if (!await db.KhachHangs.AnyAsync())
+            {
+                db.KhachHangs.AddRange(
+                    new KhachHang { TenKH = "Nguyễn Minh Anh", SDT = "0912345678", Email = "minhanh@uit.edu.vn", MatKhau = defaultPassHash, DiemTichLuy = 120, HangThanhVien = "Vàng" },
+                    new KhachHang { TenKH = "Trần Quốc Bảo", SDT = "0987654321", Email = "quocbao@uit.edu.vn", MatKhau = defaultPassHash, DiemTichLuy = 30, HangThanhVien = "Thành viên" }
+                );
+                await db.SaveChangesAsync();
+            }
+
+            // 4. Khuyến mãi mẫu
+            if (!await db.KhuyenMais.AnyAsync())
+            {
+                db.KhuyenMais.AddRange(
+                    new KhuyenMai { MaKM = "WELCOME10", TenKM = "Giảm 10% chào bạn mới", PhanTramGiam = 10, DonToiThieu = 30000m, SoLuongConLai = 100, NgayBatDau = DateTime.Today.AddDays(-7), NgayKetThuc = DateTime.Today.AddYears(1) },
+                    new KhuyenMai { MaKM = "VIP20", TenKM = "Giảm 20% đơn từ 100k", PhanTramGiam = 20, DonToiThieu = 100000m, SoLuongConLai = 50, NgayBatDau = DateTime.Today.AddDays(-7), NgayKetThuc = DateTime.Today.AddYears(1) }
+                );
+                await db.SaveChangesAsync();
+            }
+
+            // 5. Danh mục món (5 nhóm)
+            var requiredCategories = new[] { "Cà phê", "Trà sữa", "Trà trái cây", "Bánh ngọt", "Đá xay (Freeze)" };
+            var existingCategories = await db.DanhMucMons.ToListAsync();
+            foreach (var catName in requiredCategories)
+            {
+                if (!existingCategories.Any(c => c.TenDM == catName))
+                {
+                    var cat = new DanhMucMon { TenDM = catName };
+                    db.DanhMucMons.Add(cat);
+                    existingCategories.Add(cat);
+                }
+            }
+            await db.SaveChangesAsync();
+            var catMap = (await db.DanhMucMons.ToListAsync()).ToDictionary(c => c.TenDM, c => c.MaDM);
+
+            // 6. Nguyên liệu (25 loại)
+            if (!await db.NguyenLieus.AnyAsync())
+            {
+                db.NguyenLieus.AddRange(
+                    new NguyenLieu { TenNL = "Bột cà phê Robusta", DonViTinh = "g", SoLuongTon = 5000, MucToiThieu = 500 },
+                    new NguyenLieu { TenNL = "Sữa đặc", DonViTinh = "ml", SoLuongTon = 4000, MucToiThieu = 400 },
+                    new NguyenLieu { TenNL = "Sữa tươi không đường", DonViTinh = "ml", SoLuongTon = 8000, MucToiThieu = 1000 },
+                    new NguyenLieu { TenNL = "Trà đen", DonViTinh = "g", SoLuongTon = 2000, MucToiThieu = 200 },
+                    new NguyenLieu { TenNL = "Đường nước", DonViTinh = "ml", SoLuongTon = 5000, MucToiThieu = 500 },
+                    new NguyenLieu { TenNL = "Trân châu đen", DonViTinh = "g", SoLuongTon = 2000, MucToiThieu = 300 },
+                    new NguyenLieu { TenNL = "Thạch dừa", DonViTinh = "g", SoLuongTon = 2000, MucToiThieu = 300 },
+                    new NguyenLieu { TenNL = "Bánh Tiramisu", DonViTinh = "cái", SoLuongTon = 25, MucToiThieu = 5 },
+                    new NguyenLieu { TenNL = "Bột Matcha Nhật", DonViTinh = "g", SoLuongTon = 800, MucToiThieu = 150 },
+                    new NguyenLieu { TenNL = "Bột Cacao / Sô-cô-la", DonViTinh = "g", SoLuongTon = 1000, MucToiThieu = 200 },
+                    new NguyenLieu { TenNL = "Trà Ô Long", DonViTinh = "g", SoLuongTon = 1000, MucToiThieu = 150 },
+                    new NguyenLieu { TenNL = "Kem béo Rich / Whipping", DonViTinh = "ml", SoLuongTon = 2500, MucToiThieu = 400 },
+                    new NguyenLieu { TenNL = "Bột phô mai (Cheese Foam)", DonViTinh = "g", SoLuongTon = 800, MucToiThieu = 150 },
+                    new NguyenLieu { TenNL = "Sốt Caramel", DonViTinh = "ml", SoLuongTon = 1200, MucToiThieu = 200 },
+                    new NguyenLieu { TenNL = "Sốt Sô-cô-la", DonViTinh = "ml", SoLuongTon = 1200, MucToiThieu = 200 },
+                    new NguyenLieu { TenNL = "Sữa yến mạch (Oat Milk)", DonViTinh = "ml", SoLuongTon = 2000, MucToiThieu = 300 },
+                    new NguyenLieu { TenNL = "Trân châu trắng 3Q", DonViTinh = "g", SoLuongTon = 1200, MucToiThieu = 200 },
+                    new NguyenLieu { TenNL = "Pudding trứng", DonViTinh = "phần", SoLuongTon = 60, MucToiThieu = 10 },
+                    new NguyenLieu { TenNL = "Củ năng giòn", DonViTinh = "g", SoLuongTon = 1000, MucToiThieu = 200 },
+                    new NguyenLieu { TenNL = "Thạch đào / Nha đam", DonViTinh = "g", SoLuongTon = 1000, MucToiThieu = 200 },
+                    new NguyenLieu { TenNL = "Bánh Oreo nghiền", DonViTinh = "g", SoLuongTon = 800, MucToiThieu = 150 },
+                    new NguyenLieu { TenNL = "Siro Đào / Vải / Dâu", DonViTinh = "ml", SoLuongTon = 2000, MucToiThieu = 300 },
+                    new NguyenLieu { TenNL = "Bánh Croissant Bơ Pháp", DonViTinh = "cái", SoLuongTon = 25, MucToiThieu = 5 },
+                    new NguyenLieu { TenNL = "Bánh Mousse Chanh Dây", DonViTinh = "cái", SoLuongTon = 20, MucToiThieu = 5 },
+                    new NguyenLieu { TenNL = "Bánh Phô Mai Cháy", DonViTinh = "cái", SoLuongTon = 20, MucToiThieu = 5 }
+                );
+                await db.SaveChangesAsync();
+            }
+
+            // 7. Thực đơn (27 món chuẩn quán cafe Việt Nam)
+            if (!await db.MonAns.AnyAsync())
+            {
+                db.MonAns.AddRange(
+                    // Cà phê
+                    new MonAn { TenMon = "Cà phê đen đá", DonGia = 25000, MaDM = catMap["Cà phê"], HinhAnh = "capheden.jpg", TrangThai = "ConHang" },
+                    new MonAn { TenMon = "Cà phê sữa đá", DonGia = 29000, MaDM = catMap["Cà phê"], HinhAnh = "caphesua.jpg", TrangThai = "ConHang" },
+                    new MonAn { TenMon = "Bạc xỉu đá", DonGia = 32000, MaDM = catMap["Cà phê"], HinhAnh = "bacxiu.jpg", TrangThai = "ConHang" },
+                    new MonAn { TenMon = "Cà phê muối", DonGia = 35000, MaDM = catMap["Cà phê"], HinhAnh = "caphemuoi.jpg", TrangThai = "ConHang" },
+                    new MonAn { TenMon = "Americano đá", DonGia = 35000, MaDM = catMap["Cà phê"], HinhAnh = "americano.jpg", TrangThai = "ConHang" },
+                    new MonAn { TenMon = "Latte nghệ thuật", DonGia = 45000, MaDM = catMap["Cà phê"], HinhAnh = "latte.jpg", TrangThai = "ConHang" },
+                    new MonAn { TenMon = "Cappuccino Ý", DonGia = 45000, MaDM = catMap["Cà phê"], HinhAnh = "cappuccino.jpg", TrangThai = "ConHang" },
+                    new MonAn { TenMon = "Caramel Macchiato", DonGia = 49000, MaDM = catMap["Cà phê"], HinhAnh = "caramel_macchiato.jpg", TrangThai = "ConHang" },
+                    new MonAn { TenMon = "Cold Brew Cam Sả", DonGia = 45000, MaDM = catMap["Cà phê"], HinhAnh = "coldbrew_camsa.jpg", TrangThai = "ConHang" },
+                    // Trà sữa
+                    new MonAn { TenMon = "Trà sữa truyền thống", DonGia = 38000, MaDM = catMap["Trà sữa"], HinhAnh = "trasua.jpg", TrangThai = "ConHang" },
+                    new MonAn { TenMon = "Trà sữa Ô Long nướng", DonGia = 42000, MaDM = catMap["Trà sữa"], HinhAnh = "trasua_olong.jpg", TrangThai = "ConHang" },
+                    new MonAn { TenMon = "Trà sữa Matcha Nhật", DonGia = 45000, MaDM = catMap["Trà sữa"], HinhAnh = "trasua_matcha.jpg", TrangThai = "ConHang" },
+                    new MonAn { TenMon = "Sữa tươi trân châu đường đen", DonGia = 45000, MaDM = catMap["Trà sữa"], HinhAnh = "suatuoi_tcd.jpg", TrangThai = "ConHang" },
+                    new MonAn { TenMon = "Hồng trà sữa Kem Cheese", DonGia = 45000, MaDM = catMap["Trà sữa"], HinhAnh = "hongtra_cheese.jpg", TrangThai = "ConHang" },
+                    // Trà trái cây
+                    new MonAn { TenMon = "Trà đào cam sả", DonGia = 42000, MaDM = catMap["Trà trái cây"], HinhAnh = "tradao.jpg", TrangThai = "ConHang" },
+                    new MonAn { TenMon = "Trà sen vàng củ năng", DonGia = 45000, MaDM = catMap["Trà trái cây"], HinhAnh = "trasenvang.jpg", TrangThai = "ConHang" },
+                    new MonAn { TenMon = "Trà vải hoa hồng", DonGia = 42000, MaDM = catMap["Trà trái cây"], HinhAnh = "travai.jpg", TrangThai = "ConHang" },
+                    new MonAn { TenMon = "Trà dâu tằm pha lê tuyết", DonGia = 45000, MaDM = catMap["Trà trái cây"], HinhAnh = "tradautam.jpg", TrangThai = "ConHang" },
+                    new MonAn { TenMon = "Trà ổi hồng hạt chia", DonGia = 42000, MaDM = catMap["Trà trái cây"], HinhAnh = "traoihong.jpg", TrangThai = "ConHang" },
+                    // Đá xay (Freeze)
+                    new MonAn { TenMon = "Freeze Trà Xanh Matcha", DonGia = 55000, MaDM = catMap["Đá xay (Freeze)"], HinhAnh = "freeze_matcha.jpg", TrangThai = "ConHang" },
+                    new MonAn { TenMon = "Freeze Sô-cô-la Đá Xay", DonGia = 55000, MaDM = catMap["Đá xay (Freeze)"], HinhAnh = "freeze_choco.jpg", TrangThai = "ConHang" },
+                    new MonAn { TenMon = "Cookies & Cream Đá Xay", DonGia = 55000, MaDM = catMap["Đá xay (Freeze)"], HinhAnh = "cookies_cream.jpg", TrangThai = "ConHang" },
+                    new MonAn { TenMon = "Caramel Phin Freeze", DonGia = 52000, MaDM = catMap["Đá xay (Freeze)"], HinhAnh = "caramel_freeze.jpg", TrangThai = "ConHang" },
+                    // Bánh ngọt
+                    new MonAn { TenMon = "Bánh Tiramisu", DonGia = 39000, MaDM = catMap["Bánh ngọt"], HinhAnh = "tiramisu.jpg", TrangThai = "ConHang" },
+                    new MonAn { TenMon = "Bánh Croissant Bơ Pháp", DonGia = 32000, MaDM = catMap["Bánh ngọt"], HinhAnh = "croissant.jpg", TrangThai = "ConHang" },
+                    new MonAn { TenMon = "Bánh Mousse Chanh Dây", DonGia = 42000, MaDM = catMap["Bánh ngọt"], HinhAnh = "mousse_chanhday.jpg", TrangThai = "ConHang" },
+                    new MonAn { TenMon = "Bánh Phô Mai Cháy (Basque)", DonGia = 48000, MaDM = catMap["Bánh ngọt"], HinhAnh = "basque_cheesecake.jpg", TrangThai = "ConHang" }
+                );
+                await db.SaveChangesAsync();
+            }
+
+            // 8. Topping (15 loại)
+            if (!await db.Toppings.AnyAsync())
+            {
+                db.Toppings.AddRange(
+                    new Topping { TenTopping = "Thêm Shot Espresso", DonGia = 10000 },
+                    new Topping { TenTopping = "Trân châu đen", DonGia = 8000 },
+                    new Topping { TenTopping = "Thạch dừa", DonGia = 7000 },
+                    new Topping { TenTopping = "Kem muối (Salted Cream)", DonGia = 10000 },
+                    new Topping { TenTopping = "Kem trứng nướng (Brûlée)", DonGia = 12000 },
+                    new Topping { TenTopping = "Sốt Caramel", DonGia = 8000 },
+                    new Topping { TenTopping = "Đổi Sữa yến mạch (Oat Milk)", DonGia = 12000 },
+                    new Topping { TenTopping = "Trân châu trắng 3Q", DonGia = 8000 },
+                    new Topping { TenTopping = "Kem phô mai (Cheese Foam)", DonGia = 10000 },
+                    new Topping { TenTopping = "Pudding trứng", DonGia = 10000 },
+                    new Topping { TenTopping = "Củ năng giòn", DonGia = 10000 },
+                    new Topping { TenTopping = "Thạch đào / Nha đam", DonGia = 8000 },
+                    new Topping { TenTopping = "Kem tươi (Whipping Cream)", DonGia = 10000 },
+                    new Topping { TenTopping = "Bánh Oreo nghiền", DonGia = 8000 },
+                    new Topping { TenTopping = "Sốt Sô-cô-la", DonGia = 8000 }
+                );
+                await db.SaveChangesAsync();
+            }
+
+            // 9. Liên kết DANHMUC_TOPPING (chỉ hiển thị topping phù hợp từng nhóm)
+            if (!await db.DanhMucToppings.AnyAsync())
+            {
+                var topMap = (await db.Toppings.ToListAsync()).ToDictionary(t => t.TenTopping, t => t.MaTopping);
+                var links = new (string Cat, string Top)[]
+                {
+                    ("Cà phê", "Thêm Shot Espresso"),
+                    ("Cà phê", "Kem muối (Salted Cream)"),
+                    ("Cà phê", "Kem trứng nướng (Brûlée)"),
+                    ("Cà phê", "Sốt Caramel"),
+                    ("Cà phê", "Đổi Sữa yến mạch (Oat Milk)"),
+                    ("Trà sữa", "Trân châu đen"),
+                    ("Trà sữa", "Trân châu trắng 3Q"),
+                    ("Trà sữa", "Thạch dừa"),
+                    ("Trà sữa", "Pudding trứng"),
+                    ("Trà sữa", "Kem phô mai (Cheese Foam)"),
+                    ("Trà sữa", "Kem trứng nướng (Brûlée)"),
+                    ("Trà sữa", "Đổi Sữa yến mạch (Oat Milk)"),
+                    ("Trà trái cây", "Trân châu trắng 3Q"),
+                    ("Trà trái cây", "Thạch dừa"),
+                    ("Trà trái cây", "Củ năng giòn"),
+                    ("Trà trái cây", "Thạch đào / Nha đam"),
+                    ("Trà trái cây", "Kem phô mai (Cheese Foam)"),
+                    ("Đá xay (Freeze)", "Kem tươi (Whipping Cream)"),
+                    ("Đá xay (Freeze)", "Sốt Caramel"),
+                    ("Đá xay (Freeze)", "Sốt Sô-cô-la"),
+                    ("Đá xay (Freeze)", "Bánh Oreo nghiền"),
+                    ("Đá xay (Freeze)", "Thêm Shot Espresso"),
+                    ("Bánh ngọt", "Kem tươi (Whipping Cream)"),
+                    ("Bánh ngọt", "Sốt Caramel"),
+                    ("Bánh ngọt", "Sốt Sô-cô-la")
+                };
+
+                foreach (var (cat, top) in links)
+                {
+                    if (catMap.TryGetValue(cat, out int dmId) && topMap.TryGetValue(top, out int topId))
+                    {
+                        db.DanhMucToppings.Add(new DanhMucTopping { MaDM = dmId, MaTopping = topId });
+                    }
+                }
+                await db.SaveChangesAsync();
+            }
+
+            // 10. Công thức định lượng món (để tự động trừ kho khi duyệt đơn)
+            if (!await db.CongThucDinhLuongs.AnyAsync())
+            {
+                var monMap = (await db.MonAns.ToListAsync()).ToDictionary(m => m.TenMon, m => m.MaMon);
+                var ingMap = (await db.NguyenLieus.ToListAsync()).ToDictionary(n => n.TenNL, n => n.MaNL);
+
+                var recipes = new (string Mon, string NL, decimal Qty)[]
+                {
+                    ("Cà phê đen đá", "Bột cà phê Robusta", 25), ("Cà phê đen đá", "Đường nước", 15),
+                    ("Cà phê sữa đá", "Bột cà phê Robusta", 25), ("Cà phê sữa đá", "Sữa đặc", 35),
+                    ("Bạc xỉu đá", "Bột cà phê Robusta", 15), ("Bạc xỉu đá", "Sữa đặc", 30), ("Bạc xỉu đá", "Sữa tươi không đường", 100),
+                    ("Cà phê muối", "Bột cà phê Robusta", 20), ("Cà phê muối", "Sữa đặc", 25), ("Cà phê muối", "Kem béo Rich / Whipping", 35),
+                    ("Americano đá", "Bột cà phê Robusta", 20), ("Americano đá", "Đường nước", 10),
+                    ("Latte nghệ thuật", "Bột cà phê Robusta", 18), ("Latte nghệ thuật", "Sữa tươi không đường", 140),
+                    ("Cappuccino Ý", "Bột cà phê Robusta", 18), ("Cappuccino Ý", "Sữa tươi không đường", 120),
+                    ("Caramel Macchiato", "Bột cà phê Robusta", 18), ("Caramel Macchiato", "Sữa tươi không đường", 120), ("Caramel Macchiato", "Sốt Caramel", 20),
+                    ("Cold Brew Cam Sả", "Bột cà phê Robusta", 22), ("Cold Brew Cam Sả", "Siro Đào / Vải / Dâu", 25),
+                    ("Trà sữa truyền thống", "Trà đen", 15), ("Trà sữa truyền thống", "Sữa tươi không đường", 100), ("Trà sữa truyền thống", "Đường nước", 25),
+                    ("Trà sữa Ô Long nướng", "Trà Ô Long", 15), ("Trà sữa Ô Long nướng", "Sữa tươi không đường", 100), ("Trà sữa Ô Long nướng", "Đường nước", 25),
+                    ("Trà sữa Matcha Nhật", "Bột Matcha Nhật", 10), ("Trà sữa Matcha Nhật", "Sữa tươi không đường", 130), ("Trà sữa Matcha Nhật", "Đường nước", 20),
+                    ("Sữa tươi trân châu đường đen", "Sữa tươi không đường", 150), ("Sữa tươi trân châu đường đen", "Đường nước", 30),
+                    ("Hồng trà sữa Kem Cheese", "Trà đen", 15), ("Hồng trà sữa Kem Cheese", "Sữa tươi không đường", 100), ("Hồng trà sữa Kem Cheese", "Bột phô mai (Cheese Foam)", 15),
+                    ("Trà đào cam sả", "Trà đen", 15), ("Trà đào cam sả", "Siro Đào / Vải / Dâu", 30),
+                    ("Trà sen vàng củ năng", "Trà Ô Long", 15), ("Trà sen vàng củ năng", "Củ năng giòn", 30), ("Trà sen vàng củ năng", "Kem béo Rich / Whipping", 30),
+                    ("Trà vải hoa hồng", "Trà đen", 15), ("Trà vải hoa hồng", "Siro Đào / Vải / Dâu", 30),
+                    ("Trà dâu tằm pha lê tuyết", "Trà đen", 15), ("Trà dâu tằm pha lê tuyết", "Siro Đào / Vải / Dâu", 30), ("Trà dâu tằm pha lê tuyết", "Trân châu trắng 3Q", 25),
+                    ("Trà ổi hồng hạt chia", "Trà đen", 15), ("Trà ổi hồng hạt chia", "Siro Đào / Vải / Dâu", 30),
+                    ("Freeze Trà Xanh Matcha", "Bột Matcha Nhật", 12), ("Freeze Trà Xanh Matcha", "Sữa tươi không đường", 100), ("Freeze Trà Xanh Matcha", "Kem béo Rich / Whipping", 40),
+                    ("Freeze Sô-cô-la Đá Xay", "Bột Cacao / Sô-cô-la", 20), ("Freeze Sô-cô-la Đá Xay", "Sữa tươi không đường", 100), ("Freeze Sô-cô-la Đá Xay", "Kem béo Rich / Whipping", 40),
+                    ("Cookies & Cream Đá Xay", "Bánh Oreo nghiền", 30), ("Cookies & Cream Đá Xay", "Sữa tươi không đường", 100), ("Cookies & Cream Đá Xay", "Kem béo Rich / Whipping", 40),
+                    ("Caramel Phin Freeze", "Bột cà phê Robusta", 20), ("Caramel Phin Freeze", "Sốt Caramel", 25), ("Caramel Phin Freeze", "Kem béo Rich / Whipping", 40),
+                    ("Bánh Tiramisu", "Bánh Tiramisu", 1),
+                    ("Bánh Croissant Bơ Pháp", "Bánh Croissant Bơ Pháp", 1),
+                    ("Bánh Mousse Chanh Dây", "Bánh Mousse Chanh Dây", 1),
+                    ("Bánh Phô Mai Cháy (Basque)", "Bánh Phô Mai Cháy", 1)
+                };
+
+                foreach (var (mon, nl, qty) in recipes)
+                {
+                    if (monMap.TryGetValue(mon, out int monId) && ingMap.TryGetValue(nl, out int nlId))
+                    {
+                        db.CongThucDinhLuongs.Add(new CongThucDinhLuong { MaMon = monId, MaNL = nlId, SoLuongCan = qty });
+                    }
+                }
+                await db.SaveChangesAsync();
+            }
+
+            // 11. Nguyên liệu topping
+            if (!await db.NguyenLieuToppings.AnyAsync())
+            {
+                var topMap = (await db.Toppings.ToListAsync()).ToDictionary(t => t.TenTopping, t => t.MaTopping);
+                var ingMap = (await db.NguyenLieus.ToListAsync()).ToDictionary(n => n.TenNL, n => n.MaNL);
+
+                var topRecipes = new (string Top, string NL, decimal Qty)[]
+                {
+                    ("Thêm Shot Espresso", "Bột cà phê Robusta", 15),
+                    ("Trân châu đen", "Trân châu đen", 30),
+                    ("Thạch dừa", "Thạch dừa", 30),
+                    ("Kem muối (Salted Cream)", "Kem béo Rich / Whipping", 35),
+                    ("Kem trứng nướng (Brûlée)", "Kem béo Rich / Whipping", 40),
+                    ("Sốt Caramel", "Sốt Caramel", 20),
+                    ("Đổi Sữa yến mạch (Oat Milk)", "Sữa yến mạch (Oat Milk)", 100),
+                    ("Trân châu trắng 3Q", "Trân châu trắng 3Q", 30),
+                    ("Kem phô mai (Cheese Foam)", "Bột phô mai (Cheese Foam)", 20),
+                    ("Pudding trứng", "Pudding trứng", 1),
+                    ("Củ năng giòn", "Củ năng giòn", 30),
+                    ("Thạch đào / Nha đam", "Thạch đào / Nha đam", 30),
+                    ("Kem tươi (Whipping Cream)", "Kem béo Rich / Whipping", 35),
+                    ("Bánh Oreo nghiền", "Bánh Oreo nghiền", 20),
+                    ("Sốt Sô-cô-la", "Sốt Sô-cô-la", 20)
+                };
+
+                foreach (var (top, nl, qty) in topRecipes)
+                {
+                    if (topMap.TryGetValue(top, out int topId) && ingMap.TryGetValue(nl, out int nlId))
+                    {
+                        db.NguyenLieuToppings.Add(new NguyenLieuTopping { MaNL = nlId, MaTopping = topId, SoLuongCan = qty });
+                    }
+                }
+                await db.SaveChangesAsync();
+            }
+        }
+    }
+}

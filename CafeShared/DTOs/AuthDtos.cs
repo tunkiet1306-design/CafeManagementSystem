@@ -28,6 +28,8 @@ namespace CafeShared.DTOs
         public int DiemTichLuy { get; set; }
         public string? HangThanhVien { get; set; }
         public string SignalRGroup { get; set; } = string.Empty;
+        public string AccessToken { get; set; } = string.Empty;
+        public DateTime TokenExpiresAt { get; set; }
     }
 
     public class SendOtpRequest

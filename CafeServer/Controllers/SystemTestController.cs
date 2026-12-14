@@ -1,11 +1,13 @@
 ﻿using CafeServer.Data;
 using CafeShared.DTOs;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 
 namespace CafeServer.Controllers
 {
     [ApiController]
+    [Authorize]
     [Route("api/[controller]")]
     public class SystemTestController : ControllerBase
     {
@@ -17,6 +19,7 @@ namespace CafeServer.Controllers
         }
 
         [HttpGet("ping-db")]
+        [AllowAnonymous]
         public async Task<IActionResult> PingDb()
         {
             var canConnect = await _db.Database.CanConnectAsync();

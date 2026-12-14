@@ -24,6 +24,7 @@ namespace CafeShared.Constants
         public const string LowStockWarning = "LowStockWarning";
         public const string RefreshMenu = "RefreshMenu";
         public const string NotifyItemOutOfStock = "NotifyItemOutOfStock";
+        public const string SupportRequestResolved = "SupportRequestResolved";
     }
     public static class TableStatus
     {

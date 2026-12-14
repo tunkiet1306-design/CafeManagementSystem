@@ -1,12 +1,14 @@
 using CafeServer.Data;
 using CafeShared.Constants;
 using CafeShared.DTOs;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 
 namespace CafeServer.Controllers
 {
     [ApiController]
+    [Authorize(Roles = "1")]
     [Route("api/reports")]
     public class ReportsController : ControllerBase
     {
@@ -28,16 +30,28 @@ namespace CafeServer.Controllers
 
             DateTime nextDay = toDate.AddDays(1);
 
-            var rawOrders = await _db.HoaDons
-                .Where(h => h.TrangThaiDon == OrderStatus.DaThanhToan
-                         && h.NgayLap >= fromDate
-                         && h.NgayLap < nextDay)
-                .Select(h => new
+            var rawOrders = await (
+                from h in _db.HoaDons
+                join b in _db.Bans on h.MaBan equals b.MaBan
+                join kh in _db.KhachHangs on h.MaKH equals kh.MaKH into khJoin
+                from kh in khJoin.DefaultIfEmpty()
+                join nv in _db.NhanViens on h.MaNV equals nv.MaNV into nvJoin
+                from nv in nvJoin.DefaultIfEmpty()
+                where h.TrangThaiDon == OrderStatus.DaThanhToan
+                   && h.NgayLap >= fromDate
+                   && h.NgayLap < nextDay
+                orderby h.NgayLap descending
+                select new
                 {
                     h.MaHD,
                     h.NgayLap,
+                    b.TenBan,
+                    KhachHang = kh != null ? kh.TenKH : "Khách lẻ",
+                    ThuNgan = nv != null ? nv.HoTen : "Thu ngân",
                     h.TongTien,
-                    h.TienGiam
+                    h.TienGiam,
+                    PhuongThucTT = h.PhuongThucTT ?? "TienMat",
+                    h.MaKM
                 })
                 .ToListAsync();
 
@@ -46,8 +60,14 @@ namespace CafeServer.Controllers
                 {
                     h.MaHD,
                     h.NgayLap,
+                    h.TenBan,
+                    h.KhachHang,
+                    h.ThuNgan,
+                    h.TongTien,
                     NetRevenue = h.TongTien > h.TienGiam ? h.TongTien - h.TienGiam : 0m,
-                    h.TienGiam
+                    h.TienGiam,
+                    h.PhuongThucTT,
+                    h.MaKM
                 })
                 .ToList();
 
@@ -132,7 +152,20 @@ namespace CafeServer.Controllers
                 GiaTriTrungBinh = avgValue,
                 TongTienGiam = totalDiscount,
                 DailyRevenues = dailyRevenues,
-                TopSellingItems = topItems
+                TopSellingItems = topItems,
+                PaidInvoices = paidOrders.Select(o => new PaidInvoiceRowDto
+                {
+                    MaHD = o.MaHD,
+                    NgayLap = o.NgayLap,
+                    TenBan = o.TenBan,
+                    KhachHang = o.KhachHang,
+                    ThuNgan = o.ThuNgan,
+                    TongTien = o.TongTien,
+                    TienGiam = o.TienGiam,
+                    ThucThu = o.NetRevenue,
+                    PhuongThucTT = o.PhuongThucTT,
+                    MaKM = o.MaKM
+                }).ToList()
             };
 
             return Ok(ApiResponse<RevenueReportDto>.Ok(report));

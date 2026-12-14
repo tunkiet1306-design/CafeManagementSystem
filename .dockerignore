@@ -1,0 +1,22 @@
+# Git & IDE
+.git/
+.github/
+.vs/
+*.user
+*.suo
+
+# Build artifacts
+**/bin/
+**/obj/
+dist/
+
+# WinForms Desktop Client (không cần trong Docker image của CafeServer)
+CafeManagementSystem/
+
+# Local secrets & database dump files
+**/appsettings.Local.json
+.env
+.env.*
+*.sql
+*.md
+*.ps1

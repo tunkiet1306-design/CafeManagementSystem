@@ -3,6 +3,7 @@ using CafeServer.Hubs;
 using CafeServer.Models;
 using CafeShared.Constants;
 using CafeShared.DTOs;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.SignalR;
 using Microsoft.EntityFrameworkCore;
@@ -10,6 +11,7 @@ using Microsoft.EntityFrameworkCore;
 namespace CafeServer.Controllers
 {
     [ApiController]
+    [Authorize(Roles = "1")]
     [Route("api/admin/menu")]
     public class AdminMenuController : ControllerBase
     {
@@ -150,6 +152,10 @@ namespace CafeServer.Controllers
             if (req.DonGia <= 0)
                 return BadRequest(ApiResponse<MenuItemDto>.Fail("Đơn giá món phải lớn hơn 0."));
 
+            bool nameExists = await _db.MonAns.AnyAsync(m => m.TenMon.ToLower() == name.ToLower());
+            if (nameExists)
+                return Conflict(ApiResponse<MenuItemDto>.Fail($"Tên món '{name}' đã tồn tại trong thực đơn."));
+
             var category = await _db.DanhMucMons.FindAsync(req.MaDM);
             if (category == null)
                 return BadRequest(ApiResponse<MenuItemDto>.Fail("Danh mục được chọn không tồn tại."));
@@ -196,6 +202,10 @@ namespace CafeServer.Controllers
 
             if (req.DonGia <= 0)
                 return BadRequest(ApiResponse<MenuItemDto>.Fail("Đơn giá món phải lớn hơn 0."));
+
+            bool nameDuplicate = await _db.MonAns.AnyAsync(m => m.MaMon != maMon && m.TenMon.ToLower() == name.ToLower());
+            if (nameDuplicate)
+                return Conflict(ApiResponse<MenuItemDto>.Fail($"Tên món '{name}' đã tồn tại trong thực đơn."));
 
             var category = await _db.DanhMucMons.FindAsync(req.MaDM);
             if (category == null)
@@ -275,15 +285,19 @@ namespace CafeServer.Controllers
         [HttpGet("toppings")]
         public async Task<IActionResult> GetToppings()
         {
-            var list = await _db.Toppings
-                .OrderBy(t => t.MaTopping)
-                .Select(t => new ToppingDto
-                {
-                    MaTopping = t.MaTopping,
-                    TenTopping = t.TenTopping,
-                    DonGia = t.DonGia
-                })
-                .ToListAsync();
+            var links = await _db.DanhMucToppings.ToListAsync();
+            var catMap = links
+                .GroupBy(x => x.MaTopping)
+                .ToDictionary(g => g.Key, g => g.Select(x => x.MaDM).ToList());
+
+            var raw = await _db.Toppings.OrderBy(t => t.MaTopping).ToListAsync();
+            var list = raw.Select(t => new ToppingDto
+            {
+                MaTopping = t.MaTopping,
+                TenTopping = t.TenTopping,
+                DonGia = t.DonGia,
+                CategoryIds = catMap.GetValueOrDefault(t.MaTopping, new List<int>())
+            }).ToList();
 
             return Ok(ApiResponse<List<ToppingDto>>.Ok(list));
         }
@@ -305,10 +319,17 @@ namespace CafeServer.Controllers
             var entity = new Topping { TenTopping = name, DonGia = req.DonGia };
             _db.Toppings.Add(entity);
             await _db.SaveChangesAsync();
+
+            var catIds = req.CategoryIds?.Distinct().ToList() ?? new List<int>();
+            foreach (int dm in catIds)
+                _db.DanhMucToppings.Add(new DanhMucTopping { MaDM = dm, MaTopping = entity.MaTopping });
+            if (catIds.Count > 0)
+                await _db.SaveChangesAsync();
+
             await BroadcastRefreshMenuAsync();
 
             return Ok(ApiResponse<ToppingDto>.Ok(
-                new ToppingDto { MaTopping = entity.MaTopping, TenTopping = entity.TenTopping, DonGia = entity.DonGia },
+                new ToppingDto { MaTopping = entity.MaTopping, TenTopping = entity.TenTopping, DonGia = entity.DonGia, CategoryIds = catIds },
                 "Thêm topping thành công."));
         }
 
@@ -332,11 +353,26 @@ namespace CafeServer.Controllers
 
             entity.TenTopping = name;
             entity.DonGia = req.DonGia;
+
+            List<int> catIds;
+            if (req.CategoryIds != null)
+            {
+                var oldCats = await _db.DanhMucToppings.Where(x => x.MaTopping == maTopping).ToListAsync();
+                _db.DanhMucToppings.RemoveRange(oldCats);
+                catIds = req.CategoryIds.Distinct().ToList();
+                foreach (int dm in catIds)
+                    _db.DanhMucToppings.Add(new DanhMucTopping { MaDM = dm, MaTopping = maTopping });
+            }
+            else
+            {
+                catIds = await _db.DanhMucToppings.Where(x => x.MaTopping == maTopping).Select(x => x.MaDM).ToListAsync();
+            }
+
             await _db.SaveChangesAsync();
             await BroadcastRefreshMenuAsync();
 
             return Ok(ApiResponse<ToppingDto>.Ok(
-                new ToppingDto { MaTopping = entity.MaTopping, TenTopping = entity.TenTopping, DonGia = entity.DonGia },
+                new ToppingDto { MaTopping = entity.MaTopping, TenTopping = entity.TenTopping, DonGia = entity.DonGia, CategoryIds = catIds },
                 "Cập nhật topping thành công."));
         }
 
@@ -353,6 +389,10 @@ namespace CafeServer.Controllers
                 var links = await _db.NguyenLieuToppings.Where(x => x.MaTopping == maTopping).ToListAsync();
                 if (links.Count > 0)
                     _db.NguyenLieuToppings.RemoveRange(links);
+
+                var catLinks = await _db.DanhMucToppings.Where(x => x.MaTopping == maTopping).ToListAsync();
+                if (catLinks.Count > 0)
+                    _db.DanhMucToppings.RemoveRange(catLinks);
 
                 _db.Toppings.Remove(entity);
                 await _db.SaveChangesAsync();

@@ -2,6 +2,7 @@ using CafeServer.Data;
 using CafeServer.Hubs;
 using CafeShared.Constants;
 using CafeShared.DTOs;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.SignalR;
 using Microsoft.EntityFrameworkCore;
@@ -9,6 +10,7 @@ using Microsoft.EntityFrameworkCore;
 namespace CafeServer.Controllers
 {
     [ApiController]
+    [Authorize(Roles = "1,3")]
     [Route("api/[controller]")]
     public class KdsController : ControllerBase
     {

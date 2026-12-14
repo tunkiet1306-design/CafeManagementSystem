@@ -3,6 +3,7 @@ using CafeServer.Hubs;
 using CafeServer.Models;
 using CafeShared.Constants;
 using CafeShared.DTOs;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.SignalR;
 using Microsoft.EntityFrameworkCore;
@@ -10,6 +11,7 @@ using Microsoft.EntityFrameworkCore;
 namespace CafeServer.Controllers
 {
     [ApiController]
+    [Authorize(Roles = "1")]
     [Route("api/admin/inventory")]
     public class AdminInventoryController : ControllerBase
     {
@@ -280,13 +282,13 @@ namespace CafeServer.Controllers
 
         private Task NotifyLowStockAsync(NguyenLieu nl)
         {
-            return _hub.Clients.Group(SignalREvents.GroupQuanLy).SendAsync(SignalREvents.LowStockWarning, new
+            return _hub.Clients.Group(SignalREvents.GroupQuanLy).SendAsync(SignalREvents.LowStockWarning, new LowStockAlertDto
             {
-                nl.MaNL,
-                nl.TenNL,
-                nl.DonViTinh,
-                nl.SoLuongTon,
-                nl.MucToiThieu,
+                MaNL = nl.MaNL,
+                TenNL = nl.TenNL,
+                DonViTinh = nl.DonViTinh,
+                SoLuongTon = nl.SoLuongTon,
+                MucToiThieu = nl.MucToiThieu,
                 Message = $"Cảnh báo tồn kho thấp: {nl.TenNL} chỉ còn {nl.SoLuongTon:0.##} {nl.DonViTinh} (ngưỡng tối thiểu {nl.MucToiThieu:0.##} {nl.DonViTinh})."
             });
         }

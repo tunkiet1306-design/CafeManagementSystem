@@ -17,6 +17,7 @@ namespace CafeServer.Data
         public DbSet<Topping> Toppings => Set<Topping>();
         public DbSet<CongThucDinhLuong> CongThucDinhLuongs => Set<CongThucDinhLuong>();
         public DbSet<NguyenLieuTopping> NguyenLieuToppings => Set<NguyenLieuTopping>();
+        public DbSet<DanhMucTopping> DanhMucToppings => Set<DanhMucTopping>();
         public DbSet<PhieuKho> PhieuKhos => Set<PhieuKho>();
         public DbSet<KhuyenMai> KhuyenMais => Set<KhuyenMai>();
         public DbSet<HoaDon> HoaDons => Set<HoaDon>();
@@ -30,6 +31,9 @@ namespace CafeServer.Data
 
             modelBuilder.Entity<NguyenLieuTopping>()
                 .HasKey(x => new { x.MaNL, x.MaTopping });
+
+            modelBuilder.Entity<DanhMucTopping>()
+                .HasKey(x => new { x.MaDM, x.MaTopping });
 
             base.OnModelCreating(modelBuilder);
         }

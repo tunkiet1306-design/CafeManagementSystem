@@ -2,12 +2,14 @@ using CafeServer.Data;
 using CafeServer.Models;
 using CafeServer.Services;
 using CafeShared.DTOs;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 
 namespace CafeServer.Controllers
 {
     [ApiController]
+    [Authorize(Roles = "1")]
     [Route("api/admin/staff")]
     public class AdminStaffController : ControllerBase
     {
@@ -89,6 +91,10 @@ namespace CafeServer.Controllers
             if (usernameExists)
                 return Conflict(ApiResponse<StaffDto>.Fail($"Tên đăng nhập '{username}' đã tồn tại."));
 
+            bool sdtExists = await _db.NhanViens.AnyAsync(nv => nv.SDT == sdt);
+            if (sdtExists)
+                return Conflict(ApiResponse<StaffDto>.Fail($"Số điện thoại '{sdt}' đã được sử dụng cho nhân viên khác."));
+
             var entity = new NhanVien
             {
                 HoTen = hoTen,
@@ -135,6 +141,10 @@ namespace CafeServer.Controllers
             bool duplicate = await _db.NhanViens.AnyAsync(nv => nv.MaNV != maNV && nv.Username.ToLower() == username.ToLower());
             if (duplicate)
                 return Conflict(ApiResponse<StaffDto>.Fail($"Tên đăng nhập '{username}' đã tồn tại."));
+
+            bool sdtDuplicate = await _db.NhanViens.AnyAsync(nv => nv.MaNV != maNV && nv.SDT == sdt);
+            if (sdtDuplicate)
+                return Conflict(ApiResponse<StaffDto>.Fail($"Số điện thoại '{sdt}' đã được sử dụng cho nhân viên khác."));
 
             entity.HoTen = hoTen;
             entity.SDT = sdt;

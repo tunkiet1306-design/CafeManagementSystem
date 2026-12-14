@@ -1,0 +1,57 @@
+services:
+  - type: web
+    name: the-uit-coffee-server
+    runtime: docker
+    dockerfilePath: ./Dockerfile
+    dockerContext: .
+    region: singapore
+    plan: free
+    healthCheckPath: /health
+    autoDeploy: true
+    envVars:
+      - key: ASPNETCORE_ENVIRONMENT
+        value: Production
+      - key: TZ
+        value: Asia/Ho_Chi_Minh
+      - key: DatabaseSettings__AutoInitialize
+        value: "true"
+      - key: EnableApiDocs
+        value: "false"
+      - key: ConnectionStrings__DefaultConnection
+        sync: false
+      - key: JwtSettings__SecretKey
+        generateValue: true
+      - key: JwtSettings__Issuer
+        value: TheUitCoffeeServer
+      - key: JwtSettings__Audience
+        value: TheUitCoffeeClients
+      - key: JwtSettings__ExpiryHours
+        value: "12"
+      - key: SmtpSettings__EnableRealEmail
+        value: "true"
+      - key: SmtpSettings__Host
+        value: smtp.gmail.com
+      - key: SmtpSettings__Port
+        value: "587"
+      - key: SmtpSettings__SenderName
+        value: The UIT Coffee
+      - key: SmtpSettings__SenderEmail
+        sync: false
+      - key: SmtpSettings__AppPassword
+        sync: false
+      - key: SePaySettings__Enabled
+        value: "true"
+      - key: SePaySettings__BankCode
+        value: Sacombank
+      - key: SePaySettings__BankBin
+        value: "970403"
+      - key: SePaySettings__AccountNumber
+        sync: false
+      - key: SePaySettings__AccountName
+        sync: false
+      - key: SePaySettings__ApiToken
+        sync: false
+      - key: SePaySettings__WebhookApiKey
+        generateValue: true
+      - key: SePaySettings__PollIntervalSeconds
+        value: "3"
