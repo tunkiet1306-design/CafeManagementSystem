@@ -194,52 +194,67 @@ namespace CafeServer.Controllers
             if (staff == null)
                 return BadRequest(ApiResponse<StockSlipDto>.Fail("Không tìm thấy nhân viên lập phiếu."));
 
-            await using var tx = await _db.Database.BeginTransactionAsync();
-            NguyenLieu? ingredient;
-            PhieuKho slip;
+            NguyenLieu? ingredient = null;
+            PhieuKho? slip = null;
+            IActionResult? earlyResult = null;
 
-            try
+            var strategy = _db.Database.CreateExecutionStrategy();
+            await strategy.ExecuteAsync(async () =>
             {
-                ingredient = await _db.NguyenLieus
-                    .FromSqlInterpolated($"SELECT * FROM NGUYENLIEU WITH (UPDLOCK, ROWLOCK) WHERE MaNL = {req.MaNL}")
-                    .FirstOrDefaultAsync();
+                _db.ChangeTracker.Clear();
+                earlyResult = null;
+                await using var tx = await _db.Database.BeginTransactionAsync();
+                try
+                {
+                    ingredient = await _db.NguyenLieus
+                        .FromSqlInterpolated($"SELECT * FROM NGUYENLIEU WITH (UPDLOCK, ROWLOCK) WHERE MaNL = {req.MaNL}")
+                        .FirstOrDefaultAsync();
 
-                if (ingredient == null)
+                    if (ingredient == null)
+                    {
+                        await tx.RollbackAsync();
+                        earlyResult = NotFound(ApiResponse<StockSlipDto>.Fail("Không tìm thấy nguyên liệu."));
+                        return;
+                    }
+
+                    if (loai == "Xuat" && req.SoLuong > ingredient.SoLuongTon)
+                    {
+                        await tx.RollbackAsync();
+                        earlyResult = Conflict(ApiResponse<StockSlipDto>.Fail(
+                            $"Không thể xuất vượt tồn kho! '{ingredient.TenNL}' hiện chỉ còn {ingredient.SoLuongTon:0.##} {ingredient.DonViTinh}."));
+                        return;
+                    }
+
+                    ingredient.SoLuongTon = loai == "Nhap"
+                        ? ingredient.SoLuongTon + req.SoLuong
+                        : ingredient.SoLuongTon - req.SoLuong;
+
+                    slip = new PhieuKho
+                    {
+                        NgayLap = DateTime.Now,
+                        LoaiPhieu = loai,
+                        SoLuong = req.SoLuong,
+                        GhiChu = string.IsNullOrWhiteSpace(req.GhiChu) ? null : req.GhiChu.Trim(),
+                        MaNV = req.MaNV,
+                        MaNL = req.MaNL
+                    };
+
+                    _db.PhieuKhos.Add(slip);
+                    await _db.SaveChangesAsync();
+                    await tx.CommitAsync();
+                }
+                catch
                 {
                     await tx.RollbackAsync();
-                    return NotFound(ApiResponse<StockSlipDto>.Fail("Không tìm thấy nguyên liệu."));
+                    throw;
                 }
+            });
 
-                if (loai == "Xuat" && req.SoLuong > ingredient.SoLuongTon)
-                {
-                    await tx.RollbackAsync();
-                    return Conflict(ApiResponse<StockSlipDto>.Fail(
-                        $"Không thể xuất vượt tồn kho! '{ingredient.TenNL}' hiện chỉ còn {ingredient.SoLuongTon:0.##} {ingredient.DonViTinh}."));
-                }
+            if (earlyResult != null)
+                return earlyResult;
 
-                ingredient.SoLuongTon = loai == "Nhap"
-                    ? ingredient.SoLuongTon + req.SoLuong
-                    : ingredient.SoLuongTon - req.SoLuong;
-
-                slip = new PhieuKho
-                {
-                    NgayLap = DateTime.Now,
-                    LoaiPhieu = loai,
-                    SoLuong = req.SoLuong,
-                    GhiChu = string.IsNullOrWhiteSpace(req.GhiChu) ? null : req.GhiChu.Trim(),
-                    MaNV = req.MaNV,
-                    MaNL = req.MaNL
-                };
-
-                _db.PhieuKhos.Add(slip);
-                await _db.SaveChangesAsync();
-                await tx.CommitAsync();
-            }
-            catch
-            {
-                await tx.RollbackAsync();
-                throw;
-            }
+            if (ingredient == null || slip == null)
+                return StatusCode(500, ApiResponse<StockSlipDto>.Fail("Không thể lập phiếu kho."));
 
             if (ingredient.SoLuongTon <= ingredient.MucToiThieu)
             {

@@ -256,28 +256,37 @@ namespace CafeServer.Controllers
                     $"Món '{entity.TenMon}' đã phát sinh trong hóa đơn nên được chuyển sang 'Ngừng kinh doanh' (Soft Delete)."));
             }
 
-            await using var tx = await _db.Database.BeginTransactionAsync();
-            try
+            string deletedName = entity.TenMon;
+            var strategy = _db.Database.CreateExecutionStrategy();
+            await strategy.ExecuteAsync(async () =>
             {
-                var recipes = await _db.CongThucDinhLuongs.Where(r => r.MaMon == maMon).ToListAsync();
-                if (recipes.Count > 0)
-                    _db.CongThucDinhLuongs.RemoveRange(recipes);
+                _db.ChangeTracker.Clear();
+                await using var tx = await _db.Database.BeginTransactionAsync();
+                try
+                {
+                    var recipes = await _db.CongThucDinhLuongs.Where(r => r.MaMon == maMon).ToListAsync();
+                    if (recipes.Count > 0)
+                        _db.CongThucDinhLuongs.RemoveRange(recipes);
 
-                _db.MonAns.Remove(entity);
-                await _db.SaveChangesAsync();
-                await tx.CommitAsync();
-            }
-            catch
-            {
-                await tx.RollbackAsync();
-                throw;
-            }
+                    var itemToDelete = await _db.MonAns.FindAsync(maMon);
+                    if (itemToDelete != null)
+                        _db.MonAns.Remove(itemToDelete);
+
+                    await _db.SaveChangesAsync();
+                    await tx.CommitAsync();
+                }
+                catch
+                {
+                    await tx.RollbackAsync();
+                    throw;
+                }
+            });
 
             await BroadcastRefreshMenuAsync();
 
             return Ok(ApiResponse<DeleteMenuItemResult>.Ok(
                 new DeleteMenuItemResult { IsSoftDeleted = false, TrangThaiMoi = "DaXoa" },
-                $"Đã xóa vĩnh viễn món '{entity.TenMon}' khỏi thực đơn."));
+                $"Đã xóa vĩnh viễn món '{deletedName}' khỏi thực đơn."));
         }
 
         // ==================== TOPPING ====================
@@ -383,26 +392,34 @@ namespace CafeServer.Controllers
             if (entity == null)
                 return NotFound(ApiResponse<bool>.Fail("Không tìm thấy topping."));
 
-            await using var tx = await _db.Database.BeginTransactionAsync();
-            try
+            var strategy = _db.Database.CreateExecutionStrategy();
+            await strategy.ExecuteAsync(async () =>
             {
-                var links = await _db.NguyenLieuToppings.Where(x => x.MaTopping == maTopping).ToListAsync();
-                if (links.Count > 0)
-                    _db.NguyenLieuToppings.RemoveRange(links);
+                _db.ChangeTracker.Clear();
+                await using var tx = await _db.Database.BeginTransactionAsync();
+                try
+                {
+                    var links = await _db.NguyenLieuToppings.Where(x => x.MaTopping == maTopping).ToListAsync();
+                    if (links.Count > 0)
+                        _db.NguyenLieuToppings.RemoveRange(links);
 
-                var catLinks = await _db.DanhMucToppings.Where(x => x.MaTopping == maTopping).ToListAsync();
-                if (catLinks.Count > 0)
-                    _db.DanhMucToppings.RemoveRange(catLinks);
+                    var catLinks = await _db.DanhMucToppings.Where(x => x.MaTopping == maTopping).ToListAsync();
+                    if (catLinks.Count > 0)
+                        _db.DanhMucToppings.RemoveRange(catLinks);
 
-                _db.Toppings.Remove(entity);
-                await _db.SaveChangesAsync();
-                await tx.CommitAsync();
-            }
-            catch
-            {
-                await tx.RollbackAsync();
-                throw;
-            }
+                    var toppingToDelete = await _db.Toppings.FindAsync(maTopping);
+                    if (toppingToDelete != null)
+                        _db.Toppings.Remove(toppingToDelete);
+
+                    await _db.SaveChangesAsync();
+                    await tx.CommitAsync();
+                }
+                catch
+                {
+                    await tx.RollbackAsync();
+                    throw;
+                }
+            });
 
             await BroadcastRefreshMenuAsync();
             return Ok(ApiResponse<bool>.Ok(true, "Đã xóa topping."));
@@ -443,31 +460,36 @@ namespace CafeServer.Controllers
             if (validationError != null)
                 return BadRequest(ApiResponse<List<RecipeItemDto>>.Fail(validationError));
 
-            await using var tx = await _db.Database.BeginTransactionAsync();
-            try
+            var strategy = _db.Database.CreateExecutionStrategy();
+            await strategy.ExecuteAsync(async () =>
             {
-                var existing = await _db.CongThucDinhLuongs.Where(r => r.MaMon == maMon).ToListAsync();
-                if (existing.Count > 0)
-                    _db.CongThucDinhLuongs.RemoveRange(existing);
-
-                foreach (var item in items)
+                _db.ChangeTracker.Clear();
+                await using var tx = await _db.Database.BeginTransactionAsync();
+                try
                 {
-                    _db.CongThucDinhLuongs.Add(new CongThucDinhLuong
-                    {
-                        MaMon = maMon,
-                        MaNL = item.MaNL,
-                        SoLuongCan = item.SoLuongCan
-                    });
-                }
+                    var existing = await _db.CongThucDinhLuongs.Where(r => r.MaMon == maMon).ToListAsync();
+                    if (existing.Count > 0)
+                        _db.CongThucDinhLuongs.RemoveRange(existing);
 
-                await _db.SaveChangesAsync();
-                await tx.CommitAsync();
-            }
-            catch
-            {
-                await tx.RollbackAsync();
-                throw;
-            }
+                    foreach (var item in items)
+                    {
+                        _db.CongThucDinhLuongs.Add(new CongThucDinhLuong
+                        {
+                            MaMon = maMon,
+                            MaNL = item.MaNL,
+                            SoLuongCan = item.SoLuongCan
+                        });
+                    }
+
+                    await _db.SaveChangesAsync();
+                    await tx.CommitAsync();
+                }
+                catch
+                {
+                    await tx.RollbackAsync();
+                    throw;
+                }
+            });
 
             await BroadcastRefreshMenuAsync();
             return await GetRecipe(maMon);
@@ -508,31 +530,36 @@ namespace CafeServer.Controllers
             if (validationError != null)
                 return BadRequest(ApiResponse<List<RecipeItemDto>>.Fail(validationError));
 
-            await using var tx = await _db.Database.BeginTransactionAsync();
-            try
+            var strategy = _db.Database.CreateExecutionStrategy();
+            await strategy.ExecuteAsync(async () =>
             {
-                var existing = await _db.NguyenLieuToppings.Where(r => r.MaTopping == maTopping).ToListAsync();
-                if (existing.Count > 0)
-                    _db.NguyenLieuToppings.RemoveRange(existing);
-
-                foreach (var item in items)
+                _db.ChangeTracker.Clear();
+                await using var tx = await _db.Database.BeginTransactionAsync();
+                try
                 {
-                    _db.NguyenLieuToppings.Add(new NguyenLieuTopping
-                    {
-                        MaTopping = maTopping,
-                        MaNL = item.MaNL,
-                        SoLuongCan = item.SoLuongCan
-                    });
-                }
+                    var existing = await _db.NguyenLieuToppings.Where(r => r.MaTopping == maTopping).ToListAsync();
+                    if (existing.Count > 0)
+                        _db.NguyenLieuToppings.RemoveRange(existing);
 
-                await _db.SaveChangesAsync();
-                await tx.CommitAsync();
-            }
-            catch
-            {
-                await tx.RollbackAsync();
-                throw;
-            }
+                    foreach (var item in items)
+                    {
+                        _db.NguyenLieuToppings.Add(new NguyenLieuTopping
+                        {
+                            MaTopping = maTopping,
+                            MaNL = item.MaNL,
+                            SoLuongCan = item.SoLuongCan
+                        });
+                    }
+
+                    await _db.SaveChangesAsync();
+                    await tx.CommitAsync();
+                }
+                catch
+                {
+                    await tx.RollbackAsync();
+                    throw;
+                }
+            });
 
             await BroadcastRefreshMenuAsync();
             return await GetToppingRecipe(maTopping);

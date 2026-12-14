@@ -218,131 +218,143 @@ namespace CafeServer.Controllers
         [Authorize(Roles = "1,2")]
         public async Task<IActionResult> ApproveOrder(int maHD, [FromBody] ApproveOrderRequest? req = null)
         {
-            await using var tx = await _db.Database.BeginTransactionAsync(IsolationLevel.ReadCommitted);
+            var strategy = _db.Database.CreateExecutionStrategy();
             try
             {
-                var hd = await _db.HoaDons
-                    .Include(h => h.Ban)
-                    .Include(h => h.KhachHang)
-                    .Include(h => h.ChiTietHoaDons).ThenInclude(c => c.MonAn)
-                    .FirstOrDefaultAsync(h => h.MaHD == maHD);
-
-                if (hd == null)
+                return await strategy.ExecuteAsync<IActionResult>(async () =>
                 {
-                    await tx.RollbackAsync();
-                    return NotFound(ApiResponse<OrderApprovalResultDto>.Fail("Không tìm thấy đơn hàng."));
-                }
-
-                if (hd.TrangThaiDon != OrderStatus.ChoXacNhan)
-                {
-                    await tx.RollbackAsync();
-                    return BadRequest(ApiResponse<OrderApprovalResultDto>.Fail(
-                        $"Đơn #{maHD} hiện đang ở trạng thái '{hd.TrangThaiDon}', không thể duyệt."));
-                }
-
-                // Tính tổng nguyên liệu tiêu hao (Món + Topping)
-                var neededIngredients = await ComputeOrderIngredientsAsync(hd.ChiTietHoaDons);
-                var lowStockAlerts = new List<LowStockAlertDto>();
-
-                if (neededIngredients.Count > 0)
-                {
-                    // Khóa bản ghi nguyên liệu theo thứ tự MaNL tăng dần tránh deadlock
-                    var lockedStocks = new Dictionary<int, NguyenLieu>();
-                    foreach (int maNL in neededIngredients.Keys.OrderBy(id => id))
+                    _db.ChangeTracker.Clear();
+                    await using var tx = await _db.Database.BeginTransactionAsync(IsolationLevel.ReadCommitted);
+                    try
                     {
-                        var nl = await _db.NguyenLieus
-                            .FromSqlInterpolated($"SELECT * FROM NGUYENLIEU WITH (UPDLOCK, ROWLOCK) WHERE MaNL = {maNL}")
-                            .FirstOrDefaultAsync();
-                        if (nl != null)
-                            lockedStocks[maNL] = nl;
-                    }
+                        var hd = await _db.HoaDons
+                            .Include(h => h.Ban)
+                            .Include(h => h.KhachHang)
+                            .Include(h => h.ChiTietHoaDons).ThenInclude(c => c.MonAn)
+                            .FirstOrDefaultAsync(h => h.MaHD == maHD);
 
-                    // Kiểm tra đủ tồn kho cho toàn bộ nguyên liệu trước khi trừ
-                    var shortages = new List<string>();
-                    foreach (var (maNL, requiredQty) in neededIngredients)
-                    {
-                        if (lockedStocks.TryGetValue(maNL, out var nl) && nl.SoLuongTon < requiredQty)
+                        if (hd == null)
                         {
-                            shortages.Add($"'{nl.TenNL}' (còn {nl.SoLuongTon:0.##} {nl.DonViTinh}, cần {requiredQty:0.##} {nl.DonViTinh})");
+                            await tx.RollbackAsync();
+                            return NotFound(ApiResponse<OrderApprovalResultDto>.Fail("Không tìm thấy đơn hàng."));
                         }
-                    }
 
-                    if (shortages.Count > 0)
+                        if (hd.TrangThaiDon != OrderStatus.ChoXacNhan)
+                        {
+                            await tx.RollbackAsync();
+                            return BadRequest(ApiResponse<OrderApprovalResultDto>.Fail(
+                                $"Đơn #{maHD} hiện đang ở trạng thái '{hd.TrangThaiDon}', không thể duyệt."));
+                        }
+
+                        // Tính tổng nguyên liệu tiêu hao (Món + Topping)
+                        var neededIngredients = await ComputeOrderIngredientsAsync(hd.ChiTietHoaDons);
+                        var lowStockAlerts = new List<LowStockAlertDto>();
+
+                        if (neededIngredients.Count > 0)
+                        {
+                            // Khóa bản ghi nguyên liệu theo thứ tự MaNL tăng dần tránh deadlock
+                            var lockedStocks = new Dictionary<int, NguyenLieu>();
+                            foreach (int maNL in neededIngredients.Keys.OrderBy(id => id))
+                            {
+                                var nl = await _db.NguyenLieus
+                                    .FromSqlInterpolated($"SELECT * FROM NGUYENLIEU WITH (UPDLOCK, ROWLOCK) WHERE MaNL = {maNL}")
+                                    .FirstOrDefaultAsync();
+                                if (nl != null)
+                                    lockedStocks[maNL] = nl;
+                            }
+
+                            // Kiểm tra đủ tồn kho cho toàn bộ nguyên liệu trước khi trừ
+                            var shortages = new List<string>();
+                            foreach (var (maNL, requiredQty) in neededIngredients)
+                            {
+                                if (lockedStocks.TryGetValue(maNL, out var nl) && nl.SoLuongTon < requiredQty)
+                                {
+                                    shortages.Add($"'{nl.TenNL}' (còn {nl.SoLuongTon:0.##} {nl.DonViTinh}, cần {requiredQty:0.##} {nl.DonViTinh})");
+                                }
+                            }
+
+                            if (shortages.Count > 0)
+                            {
+                                await tx.RollbackAsync();
+                                return Conflict(ApiResponse<OrderApprovalResultDto>.Fail(
+                                    $"Kho nguyên liệu không đủ để duyệt đơn #{maHD}: {string.Join("; ", shortages)}."));
+                            }
+
+                            // Trừ kho tự động và kiểm tra ngưỡng cảnh báo MinStock
+                            foreach (var (maNL, requiredQty) in neededIngredients)
+                            {
+                                if (!lockedStocks.TryGetValue(maNL, out var nl)) continue;
+                                nl.SoLuongTon -= requiredQty;
+
+                                if (nl.SoLuongTon <= nl.MucToiThieu)
+                                {
+                                    lowStockAlerts.Add(new LowStockAlertDto
+                                    {
+                                        MaNL = nl.MaNL,
+                                        TenNL = nl.TenNL,
+                                        DonViTinh = nl.DonViTinh,
+                                        SoLuongTon = nl.SoLuongTon,
+                                        MucToiThieu = nl.MucToiThieu,
+                                        Message = $"Cảnh báo tồn kho thấp: {nl.TenNL} chỉ còn {nl.SoLuongTon:0.##} {nl.DonViTinh} (ngưỡng tối thiểu {nl.MucToiThieu:0.##} {nl.DonViTinh})."
+                                    });
+                                }
+                            }
+                        }
+
+                        hd.TrangThaiDon = OrderStatus.DangPhaChe;
+                        if (req?.MaNV.HasValue == true)
+                            hd.MaNV = req.MaNV.Value;
+
+                        await _db.SaveChangesAsync();
+                        await tx.CommitAsync();
+
+                        var dto = MapOrderDto(hd);
+
+                        // 1. Đẩy sang màn hình KDS (Pha chế)
+                        await _hub.Clients.Group(SignalREvents.GroupKDS)
+                            .SendAsync(SignalREvents.PushToKDS, dto);
+
+                        // 2. Báo tiến độ về Khách hàng tại bàn & đồng bộ Quầy
+                        var statusEvt = new OrderStatusChangedEvent
+                        {
+                            MaHD = hd.MaHD,
+                            MaBan = hd.MaBan,
+                            TrangThaiDon = hd.TrangThaiDon,
+                            Message = $"Quầy đã duyệt đơn #{hd.MaHD} ({dto.TenBan}) và chuyển sang Pha chế!"
+                        };
+                        await _hub.Clients.Group(SignalREvents.TableGroup(hd.MaBan))
+                            .SendAsync(SignalREvents.UpdateOrderStatus, statusEvt);
+                        await _hub.Clients.Group(SignalREvents.GroupQuanLy)
+                            .SendAsync(SignalREvents.UpdateOrderStatus, statusEvt);
+
+                        // 3. Bắn cảnh báo tồn kho thấp nếu có nguyên liệu chạm ngưỡng MinStock
+                        foreach (var alert in lowStockAlerts)
+                        {
+                            await _hub.Clients.Group(SignalREvents.GroupQuanLy)
+                                .SendAsync(SignalREvents.LowStockWarning, alert);
+                        }
+
+                        Console.WriteLine($"[APPROVE] Don #{hd.MaHD} ({dto.TenBan}) da duyet -> PushToKDS. LowStock={lowStockAlerts.Count}");
+
+                        string msg = lowStockAlerts.Count > 0
+                            ? $"Đã duyệt đơn #{hd.MaHD}, trừ kho & gửi sang KDS! (Có {lowStockAlerts.Count} nguyên liệu chạm ngưỡng tối thiểu)"
+                            : $"Đã duyệt đơn #{hd.MaHD}, tự động trừ kho & đẩy sang màn hình Pha chế (KDS)!";
+
+                        return Ok(ApiResponse<OrderApprovalResultDto>.Ok(new OrderApprovalResultDto
+                        {
+                            Order = dto,
+                            LowStockWarnings = lowStockAlerts
+                        }, msg));
+                    }
+                    catch
                     {
                         await tx.RollbackAsync();
-                        return Conflict(ApiResponse<OrderApprovalResultDto>.Fail(
-                            $"Kho nguyên liệu không đủ để duyệt đơn #{maHD}: {string.Join("; ", shortages)}."));
+                        throw;
                     }
-
-                    // Trừ kho tự động và kiểm tra ngưỡng cảnh báo MinStock
-                    foreach (var (maNL, requiredQty) in neededIngredients)
-                    {
-                        if (!lockedStocks.TryGetValue(maNL, out var nl)) continue;
-                        nl.SoLuongTon -= requiredQty;
-
-                        if (nl.SoLuongTon <= nl.MucToiThieu)
-                        {
-                            lowStockAlerts.Add(new LowStockAlertDto
-                            {
-                                MaNL = nl.MaNL,
-                                TenNL = nl.TenNL,
-                                DonViTinh = nl.DonViTinh,
-                                SoLuongTon = nl.SoLuongTon,
-                                MucToiThieu = nl.MucToiThieu,
-                                Message = $"Cảnh báo tồn kho thấp: {nl.TenNL} chỉ còn {nl.SoLuongTon:0.##} {nl.DonViTinh} (ngưỡng tối thiểu {nl.MucToiThieu:0.##} {nl.DonViTinh})."
-                            });
-                        }
-                    }
-                }
-
-                hd.TrangThaiDon = OrderStatus.DangPhaChe;
-                if (req?.MaNV.HasValue == true)
-                    hd.MaNV = req.MaNV.Value;
-
-                await _db.SaveChangesAsync();
-                await tx.CommitAsync();
-
-                var dto = MapOrderDto(hd);
-
-                // 1. Đẩy sang màn hình KDS (Pha chế)
-                await _hub.Clients.Group(SignalREvents.GroupKDS)
-                    .SendAsync(SignalREvents.PushToKDS, dto);
-
-                // 2. Báo tiến độ về Khách hàng tại bàn & đồng bộ Quầy
-                var statusEvt = new OrderStatusChangedEvent
-                {
-                    MaHD = hd.MaHD,
-                    MaBan = hd.MaBan,
-                    TrangThaiDon = hd.TrangThaiDon,
-                    Message = $"Quầy đã duyệt đơn #{hd.MaHD} ({dto.TenBan}) và chuyển sang Pha chế!"
-                };
-                await _hub.Clients.Group(SignalREvents.TableGroup(hd.MaBan))
-                    .SendAsync(SignalREvents.UpdateOrderStatus, statusEvt);
-                await _hub.Clients.Group(SignalREvents.GroupQuanLy)
-                    .SendAsync(SignalREvents.UpdateOrderStatus, statusEvt);
-
-                // 3. Bắn cảnh báo tồn kho thấp nếu có nguyên liệu chạm ngưỡng MinStock
-                foreach (var alert in lowStockAlerts)
-                {
-                    await _hub.Clients.Group(SignalREvents.GroupQuanLy)
-                        .SendAsync(SignalREvents.LowStockWarning, alert);
-                }
-
-                Console.WriteLine($"[APPROVE] Don #{hd.MaHD} ({dto.TenBan}) da duyet -> PushToKDS. LowStock={lowStockAlerts.Count}");
-
-                string msg = lowStockAlerts.Count > 0
-                    ? $"Đã duyệt đơn #{hd.MaHD}, trừ kho & gửi sang KDS! (Có {lowStockAlerts.Count} nguyên liệu chạm ngưỡng tối thiểu)"
-                    : $"Đã duyệt đơn #{hd.MaHD}, tự động trừ kho & đẩy sang màn hình Pha chế (KDS)!";
-
-                return Ok(ApiResponse<OrderApprovalResultDto>.Ok(new OrderApprovalResultDto
-                {
-                    Order = dto,
-                    LowStockWarnings = lowStockAlerts
-                }, msg));
+                });
             }
             catch (Exception ex)
             {
-                await tx.RollbackAsync();
                 return StatusCode(500, ApiResponse<OrderApprovalResultDto>.Fail($"Lỗi duyệt đơn: {ex.Message}"));
             }
         }
@@ -388,66 +400,78 @@ namespace CafeServer.Controllers
         [Authorize(Roles = "1,2")]
         public async Task<IActionResult> CancelApprovedOrder(int maHD, [FromBody] RejectOrderRequest? req = null)
         {
-            await using var tx = await _db.Database.BeginTransactionAsync(IsolationLevel.ReadCommitted);
+            var strategy = _db.Database.CreateExecutionStrategy();
             try
             {
-                var hd = await _db.HoaDons
-                    .Include(h => h.Ban)
-                    .Include(h => h.ChiTietHoaDons)
-                    .FirstOrDefaultAsync(h => h.MaHD == maHD);
-
-                if (hd == null)
+                return await strategy.ExecuteAsync<IActionResult>(async () =>
                 {
-                    await tx.RollbackAsync();
-                    return NotFound(ApiResponse<string>.Fail("Không tìm thấy đơn hàng."));
-                }
+                    _db.ChangeTracker.Clear();
+                    await using var tx = await _db.Database.BeginTransactionAsync(IsolationLevel.ReadCommitted);
+                    try
+                    {
+                        var hd = await _db.HoaDons
+                            .Include(h => h.Ban)
+                            .Include(h => h.ChiTietHoaDons)
+                            .FirstOrDefaultAsync(h => h.MaHD == maHD);
 
-                if (hd.TrangThaiDon != OrderStatus.DangPhaChe)
-                {
-                    await tx.RollbackAsync();
-                    return BadRequest(ApiResponse<string>.Fail(
-                        "Chỉ có thể hủy hoàn kho (Rollback) đối với đơn đang ở trạng thái Đang pha chế."));
-                }
+                        if (hd == null)
+                        {
+                            await tx.RollbackAsync();
+                            return NotFound(ApiResponse<string>.Fail("Không tìm thấy đơn hàng."));
+                        }
 
-                var refundIngredients = await ComputeOrderIngredientsAsync(hd.ChiTietHoaDons);
-                foreach (int maNL in refundIngredients.Keys.OrderBy(id => id))
-                {
-                    var nl = await _db.NguyenLieus
-                        .FromSqlInterpolated($"SELECT * FROM NGUYENLIEU WITH (UPDLOCK, ROWLOCK) WHERE MaNL = {maNL}")
-                        .FirstOrDefaultAsync();
-                    if (nl != null)
-                        nl.SoLuongTon += refundIngredients[maNL];
-                }
+                        if (hd.TrangThaiDon != OrderStatus.DangPhaChe)
+                        {
+                            await tx.RollbackAsync();
+                            return BadRequest(ApiResponse<string>.Fail(
+                                "Chỉ có thể hủy hoàn kho (Rollback) đối với đơn đang ở trạng thái Đang pha chế."));
+                        }
 
-                hd.TrangThaiDon = OrderStatus.DaHuy;
-                if (req?.MaNV.HasValue == true)
-                    hd.MaNV = req.MaNV.Value;
+                        var refundIngredients = await ComputeOrderIngredientsAsync(hd.ChiTietHoaDons);
+                        foreach (int maNL in refundIngredients.Keys.OrderBy(id => id))
+                        {
+                            var nl = await _db.NguyenLieus
+                                .FromSqlInterpolated($"SELECT * FROM NGUYENLIEU WITH (UPDLOCK, ROWLOCK) WHERE MaNL = {maNL}")
+                                .FirstOrDefaultAsync();
+                            if (nl != null)
+                                nl.SoLuongTon += refundIngredients[maNL];
+                        }
 
-                await _db.SaveChangesAsync();
-                await tx.CommitAsync();
+                        hd.TrangThaiDon = OrderStatus.DaHuy;
+                        if (req?.MaNV.HasValue == true)
+                            hd.MaNV = req.MaNV.Value;
 
-                string reason = string.IsNullOrWhiteSpace(req?.LyDo)
-                    ? $"Đơn #{hd.MaHD} đã được Quầy hủy và hoàn trả nguyên liệu vào kho."
-                    : $"Quầy đã hủy đơn #{hd.MaHD} (Lý do: {req.LyDo.Trim()}).";
+                        await _db.SaveChangesAsync();
+                        await tx.CommitAsync();
 
-                var evt = new OrderStatusChangedEvent
-                {
-                    MaHD = hd.MaHD,
-                    MaBan = hd.MaBan,
-                    TrangThaiDon = hd.TrangThaiDon,
-                    Message = reason
-                };
+                        string reason = string.IsNullOrWhiteSpace(req?.LyDo)
+                            ? $"Đơn #{hd.MaHD} đã được Quầy hủy và hoàn trả nguyên liệu vào kho."
+                            : $"Quầy đã hủy đơn #{hd.MaHD} (Lý do: {req.LyDo.Trim()}).";
 
-                await _hub.Clients.Group(SignalREvents.GroupKDS).SendAsync(SignalREvents.UpdateOrderStatus, evt);
-                await _hub.Clients.Group(SignalREvents.TableGroup(hd.MaBan)).SendAsync(SignalREvents.UpdateOrderStatus, evt);
-                await _hub.Clients.Group(SignalREvents.GroupQuanLy).SendAsync(SignalREvents.UpdateOrderStatus, evt);
+                        var evt = new OrderStatusChangedEvent
+                        {
+                            MaHD = hd.MaHD,
+                            MaBan = hd.MaBan,
+                            TrangThaiDon = hd.TrangThaiDon,
+                            Message = reason
+                        };
 
-                Console.WriteLine($"[ROLLBACK] Don #{hd.MaHD} da huy va hoan kho ({refundIngredients.Count} nguyen lieu).");
-                return Ok(ApiResponse<string>.Ok("OK", $"Đã hủy đơn #{hd.MaHD}, cộng hoàn trả nguyên liệu vào kho (Rollback) và gỡ khỏi KDS!"));
+                        await _hub.Clients.Group(SignalREvents.GroupKDS).SendAsync(SignalREvents.UpdateOrderStatus, evt);
+                        await _hub.Clients.Group(SignalREvents.TableGroup(hd.MaBan)).SendAsync(SignalREvents.UpdateOrderStatus, evt);
+                        await _hub.Clients.Group(SignalREvents.GroupQuanLy).SendAsync(SignalREvents.UpdateOrderStatus, evt);
+
+                        Console.WriteLine($"[ROLLBACK] Don #{hd.MaHD} da huy va hoan kho ({refundIngredients.Count} nguyen lieu).");
+                        return Ok(ApiResponse<string>.Ok("OK", $"Đã hủy đơn #{hd.MaHD}, cộng hoàn trả nguyên liệu vào kho (Rollback) và gỡ khỏi KDS!"));
+                    }
+                    catch
+                    {
+                        await tx.RollbackAsync();
+                        throw;
+                    }
+                });
             }
             catch (Exception ex)
             {
-                await tx.RollbackAsync();
                 return StatusCode(500, ApiResponse<string>.Fail($"Lỗi hủy đơn hoàn kho: {ex.Message}"));
             }
         }

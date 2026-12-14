@@ -66,157 +66,169 @@ namespace CafeServer.Services
             decimal? tienKhachDuaInput,
             string? txnRef = null)
         {
-            await using var tx = await _db.Database.BeginTransactionAsync(IsolationLevel.ReadCommitted);
+            var strategy = _db.Database.CreateExecutionStrategy();
             try
             {
-                var table = await _db.Bans
-                    .FromSqlRaw("SELECT * FROM BAN WITH (UPDLOCK, ROWLOCK) WHERE MaBan = {0}", maBan)
-                    .FirstOrDefaultAsync();
-
-                if (table == null)
+                return await strategy.ExecuteAsync<(int StatusCode, ApiResponse<CheckoutResultDto> Response)>(async () =>
                 {
-                    await tx.RollbackAsync();
-                    return (404, ApiResponse<CheckoutResultDto>.Fail("Không tìm thấy bàn."));
-                }
-
-                var activeOrders = await _db.HoaDons
-                    .Include(h => h.KhachHang)
-                    .Include(h => h.ChiTietHoaDons).ThenInclude(c => c.MonAn)
-                    .Where(h => h.MaBan == maBan
-                                && h.TrangThaiDon != OrderStatus.DaThanhToan
-                                && h.TrangThaiDon != OrderStatus.DaHuy)
-                    .OrderBy(h => h.NgayLap)
-                    .ToListAsync();
-
-                if (activeOrders.Count == 0)
-                {
-                    await tx.RollbackAsync();
-                    return (400, ApiResponse<CheckoutResultDto>.Fail($"{table.TenBan} không có đơn hàng cần thanh toán."));
-                }
-
-                if (activeOrders.Any(h => h.TrangThaiDon == OrderStatus.ChoXacNhan))
-                {
-                    await tx.RollbackAsync();
-                    return (409, ApiResponse<CheckoutResultDto>.Fail(
-                        $"{table.TenBan} vẫn còn đơn Chờ xác nhận. Vui lòng duyệt hoặc hủy đơn chờ trước khi thanh toán."));
-                }
-
-                var allItems = activeOrders
-                    .SelectMany(h => h.ChiTietHoaDons)
-                    .Select(c => new BillLineItemDto
+                    _db.ChangeTracker.Clear();
+                    await using var tx = await _db.Database.BeginTransactionAsync(IsolationLevel.ReadCommitted);
+                    try
                     {
-                        MaCTHD = c.MaCTHD,
-                        MaHD = c.MaHD,
-                        MaMon = c.MaMon,
-                        TenMon = c.MonAn?.TenMon ?? $"Món #{c.MaMon}",
-                        SoLuong = c.SoLuong,
-                        DonGia = c.DonGia,
-                        GiaTopping = c.GiaTopping,
-                        GhiChu = c.GhiChu
-                    })
-                    .ToList();
+                        var table = await _db.Bans
+                            .FromSqlRaw("SELECT * FROM BAN WITH (UPDLOCK, ROWLOCK) WHERE MaBan = {0}", maBan)
+                            .FirstOrDefaultAsync();
 
-                decimal tamTinh = allItems.Sum(i => i.ThanhTien);
-                var customer = activeOrders.Select(h => h.KhachHang).FirstOrDefault(k => k != null);
+                        if (table == null)
+                        {
+                            await tx.RollbackAsync();
+                            return (404, ApiResponse<CheckoutResultDto>.Fail("Không tìm thấy bàn."));
+                        }
 
-                var (calcOk, calcErr, km, giamVoucher, actualPointsUsed, giamDiem, tongThanhToan) =
-                    await CalculateDiscountsAsync(tamTinh, maKM, diemSuDung, customer);
+                        var activeOrders = await _db.HoaDons
+                            .Include(h => h.KhachHang)
+                            .Include(h => h.ChiTietHoaDons).ThenInclude(c => c.MonAn)
+                            .Where(h => h.MaBan == maBan
+                                        && h.TrangThaiDon != OrderStatus.DaThanhToan
+                                        && h.TrangThaiDon != OrderStatus.DaHuy)
+                            .OrderBy(h => h.NgayLap)
+                            .ToListAsync();
 
-                if (!calcOk)
-                {
-                    await tx.RollbackAsync();
-                    return (400, ApiResponse<CheckoutResultDto>.Fail(calcErr));
-                }
+                        if (activeOrders.Count == 0)
+                        {
+                            await tx.RollbackAsync();
+                            return (400, ApiResponse<CheckoutResultDto>.Fail($"{table.TenBan} không có đơn hàng cần thanh toán."));
+                        }
 
-                decimal tienKhachDua = phuongThucTT == "TienMat"
-                    ? (tienKhachDuaInput ?? tongThanhToan)
-                    : tongThanhToan;
+                        if (activeOrders.Any(h => h.TrangThaiDon == OrderStatus.ChoXacNhan))
+                        {
+                            await tx.RollbackAsync();
+                            return (409, ApiResponse<CheckoutResultDto>.Fail(
+                                $"{table.TenBan} vẫn còn đơn Chờ xác nhận. Vui lòng duyệt hoặc hủy đơn chờ trước khi thanh toán."));
+                        }
 
-                if (phuongThucTT == "TienMat" && tienKhachDua < tongThanhToan)
-                {
-                    await tx.RollbackAsync();
-                    return (400, ApiResponse<CheckoutResultDto>.Fail(
-                        $"Tiền khách đưa ({tienKhachDua:N0} đ) nhỏ hơn số tiền cần thanh toán ({tongThanhToan:N0} đ)."));
-                }
+                        var allItems = activeOrders
+                            .SelectMany(h => h.ChiTietHoaDons)
+                            .Select(c => new BillLineItemDto
+                            {
+                                MaCTHD = c.MaCTHD,
+                                MaHD = c.MaHD,
+                                MaMon = c.MaMon,
+                                TenMon = c.MonAn?.TenMon ?? $"Món #{c.MaMon}",
+                                SoLuong = c.SoLuong,
+                                DonGia = c.DonGia,
+                                GiaTopping = c.GiaTopping,
+                                GhiChu = c.GhiChu
+                            })
+                            .ToList();
 
-                decimal tienThoi = Math.Max(0m, tienKhachDua - tongThanhToan);
+                        decimal tamTinh = allItems.Sum(i => i.ThanhTien);
+                        var customer = activeOrders.Select(h => h.KhachHang).FirstOrDefault(k => k != null);
 
-                if (km != null)
-                    km.SoLuongConLai = Math.Max(0, km.SoLuongConLai - 1);
+                        var (calcOk, calcErr, km, giamVoucher, actualPointsUsed, giamDiem, tongThanhToan) =
+                            await CalculateDiscountsAsync(tamTinh, maKM, diemSuDung, customer);
 
-                int diemCongThem = 0;
-                if (customer != null)
-                {
-                    customer.DiemTichLuy -= actualPointsUsed;
-                    diemCongThem = (int)Math.Floor(tongThanhToan / 10000m);
-                    customer.DiemTichLuy += diemCongThem;
-                    customer.HangThanhVien = GetMembershipTier(customer.DiemTichLuy);
-                }
+                        if (!calcOk)
+                        {
+                            await tx.RollbackAsync();
+                            return (400, ApiResponse<CheckoutResultDto>.Fail(calcErr));
+                        }
 
-                decimal totalDiscount = giamVoucher + giamDiem;
-                DistributeDiscountAcrossOrders(activeOrders, tamTinh, totalDiscount);
+                        decimal tienKhachDua = phuongThucTT == "TienMat"
+                            ? (tienKhachDuaInput ?? tongThanhToan)
+                            : tongThanhToan;
 
-                foreach (var hd in activeOrders)
-                {
-                    hd.MaKM = km?.MaKM;
-                    hd.MaNV = maNV ?? hd.MaNV;
-                    hd.TrangThaiDon = OrderStatus.DaThanhToan;
-                    hd.PhuongThucTT = phuongThucTT;
-                    hd.MaGiaoDich = maGiaoDich;
-                }
+                        if (phuongThucTT == "TienMat" && tienKhachDua < tongThanhToan)
+                        {
+                            await tx.RollbackAsync();
+                            return (400, ApiResponse<CheckoutResultDto>.Fail(
+                                $"Tiền khách đưa ({tienKhachDua:N0} đ) nhỏ hơn số tiền cần thanh toán ({tongThanhToan:N0} đ)."));
+                        }
 
-                var pendingSupports = await _db.YeuCauHoTros
-                    .Where(y => y.MaBan == maBan && y.TrangThai == "ChoXuLy")
-                    .ToListAsync();
-                foreach (var s in pendingSupports)
-                    s.TrangThai = "DaXuLy";
+                        decimal tienThoi = Math.Max(0m, tienKhachDua - tongThanhToan);
 
-                table.TrangThai = TableStatus.Trong;
+                        if (km != null)
+                            km.SoLuongConLai = Math.Max(0, km.SoLuongConLai - 1);
 
-                await _db.SaveChangesAsync();
-                await tx.CommitAsync();
+                        int diemCongThem = 0;
+                        if (customer != null)
+                        {
+                            customer.DiemTichLuy -= actualPointsUsed;
+                            diemCongThem = (int)Math.Floor(tongThanhToan / 10000m);
+                            customer.DiemTichLuy += diemCongThem;
+                            customer.HangThanhVien = GetMembershipTier(customer.DiemTichLuy);
+                        }
 
-                var thuNgan = maNV.HasValue
-                    ? (await _db.NhanViens.FindAsync(maNV.Value))?.HoTen ?? "Thu ngân"
-                    : "Tự động (SePay VietQR)";
+                        decimal totalDiscount = giamVoucher + giamDiem;
+                        DistributeDiscountAcrossOrders(activeOrders, tamTinh, totalDiscount);
 
-                var paidIds = activeOrders.Select(o => o.MaHD).ToList();
-                var receipt = new CheckoutResultDto
-                {
-                    PrimaryOrderId = paidIds[0],
-                    PaidOrderIds = paidIds,
-                    MaBan = table.MaBan,
-                    TenBan = table.TenBan,
-                    NgayThanhToan = DateTime.Now,
-                    ThuNgan = thuNgan,
-                    KhachHang = customer?.TenKH ?? "Khách lẻ",
-                    TamTinh = tamTinh,
-                    MaKM = km?.MaKM,
-                    GiamVoucher = giamVoucher,
-                    DiemDaDung = actualPointsUsed,
-                    GiamDiem = giamDiem,
-                    TongThanhToan = tongThanhToan,
-                    TienKhachDua = tienKhachDua,
-                    TienThoi = tienThoi,
-                    PhuongThucTT = phuongThucTT,
-                    MaGiaoDich = maGiaoDich,
-                    DiemCongThem = diemCongThem,
-                    TongDiemMoi = customer?.DiemTichLuy ?? 0,
-                    HangThanhVienMoi = customer?.HangThanhVien,
-                    TableReleased = true,
-                    Items = allItems
-                };
+                        foreach (var hd in activeOrders)
+                        {
+                            hd.MaKM = km?.MaKM;
+                            hd.MaNV = maNV ?? hd.MaNV;
+                            hd.TrangThaiDon = OrderStatus.DaThanhToan;
+                            hd.PhuongThucTT = phuongThucTT;
+                            hd.MaGiaoDich = maGiaoDich;
+                        }
 
-                if (!string.IsNullOrWhiteSpace(txnRef))
-                    _sePay.RememberCompletedReceipt(txnRef, receipt);
+                        var pendingSupports = await _db.YeuCauHoTros
+                            .Where(y => y.MaBan == maBan && y.TrangThai == "ChoXuLy")
+                            .ToListAsync();
+                        foreach (var s in pendingSupports)
+                            s.TrangThai = "DaXuLy";
 
-                await BroadcastPaymentSignalsAsync(table, paidIds, tongThanhToan, phuongThucTT, maGiaoDich, txnRef, tableReleased: true, receipt: receipt);
+                        table.TrangThai = TableStatus.Trong;
 
-                return (200, ApiResponse<CheckoutResultDto>.Ok(receipt, $"Thanh toán thành công {table.TenBan} ({tongThanhToan:N0} đ)!"));
+                        await _db.SaveChangesAsync();
+                        await tx.CommitAsync();
+
+                        var thuNgan = maNV.HasValue
+                            ? (await _db.NhanViens.FindAsync(maNV.Value))?.HoTen ?? "Thu ngân"
+                            : "Tự động (SePay VietQR)";
+
+                        var paidIds = activeOrders.Select(o => o.MaHD).ToList();
+                        var receipt = new CheckoutResultDto
+                        {
+                            PrimaryOrderId = paidIds[0],
+                            PaidOrderIds = paidIds,
+                            MaBan = table.MaBan,
+                            TenBan = table.TenBan,
+                            NgayThanhToan = DateTime.Now,
+                            ThuNgan = thuNgan,
+                            KhachHang = customer?.TenKH ?? "Khách lẻ",
+                            TamTinh = tamTinh,
+                            MaKM = km?.MaKM,
+                            GiamVoucher = giamVoucher,
+                            DiemDaDung = actualPointsUsed,
+                            GiamDiem = giamDiem,
+                            TongThanhToan = tongThanhToan,
+                            TienKhachDua = tienKhachDua,
+                            TienThoi = tienThoi,
+                            PhuongThucTT = phuongThucTT,
+                            MaGiaoDich = maGiaoDich,
+                            DiemCongThem = diemCongThem,
+                            TongDiemMoi = customer?.DiemTichLuy ?? 0,
+                            HangThanhVienMoi = customer?.HangThanhVien,
+                            TableReleased = true,
+                            Items = allItems
+                        };
+
+                        if (!string.IsNullOrWhiteSpace(txnRef))
+                            _sePay.RememberCompletedReceipt(txnRef, receipt);
+
+                        await BroadcastPaymentSignalsAsync(table, paidIds, tongThanhToan, phuongThucTT, maGiaoDich, txnRef, tableReleased: true, receipt: receipt);
+
+                        return (200, ApiResponse<CheckoutResultDto>.Ok(receipt, $"Thanh toán thành công {table.TenBan} ({tongThanhToan:N0} đ)!"));
+                    }
+                    catch
+                    {
+                        await tx.RollbackAsync();
+                        throw;
+                    }
+                });
             }
             catch (Exception ex)
             {
-                await tx.RollbackAsync();
                 return (500, ApiResponse<CheckoutResultDto>.Fail($"Lỗi xử lý thanh toán: {ex.Message}"));
             }
         }
@@ -228,211 +240,223 @@ namespace CafeServer.Services
             if (req.Items == null || req.Items.Count == 0)
                 return (400, ApiResponse<CheckoutResultDto>.Fail("Vui lòng chọn ít nhất 1 món để tách thanh toán."));
 
-            await using var tx = await _db.Database.BeginTransactionAsync(IsolationLevel.ReadCommitted);
+            var strategy = _db.Database.CreateExecutionStrategy();
             try
             {
-                var table = await _db.Bans
-                    .FromSqlRaw("SELECT * FROM BAN WITH (UPDLOCK, ROWLOCK) WHERE MaBan = {0}", req.MaBan)
-                    .FirstOrDefaultAsync();
-
-                if (table == null)
+                return await strategy.ExecuteAsync<(int StatusCode, ApiResponse<CheckoutResultDto> Response)>(async () =>
                 {
-                    await tx.RollbackAsync();
-                    return (404, ApiResponse<CheckoutResultDto>.Fail("Không tìm thấy bàn."));
-                }
-
-                var activeOrders = await _db.HoaDons
-                    .Include(h => h.KhachHang)
-                    .Include(h => h.ChiTietHoaDons).ThenInclude(c => c.MonAn)
-                    .Where(h => h.MaBan == req.MaBan
-                                && h.TrangThaiDon != OrderStatus.DaThanhToan
-                                && h.TrangThaiDon != OrderStatus.DaHuy)
-                    .OrderBy(h => h.NgayLap)
-                    .ToListAsync();
-
-                if (activeOrders.Count == 0)
-                {
-                    await tx.RollbackAsync();
-                    return (400, ApiResponse<CheckoutResultDto>.Fail($"{table.TenBan} không còn đơn hàng chưa thanh toán."));
-                }
-
-                if (activeOrders.Any(h => h.TrangThaiDon == OrderStatus.ChoXacNhan))
-                {
-                    await tx.RollbackAsync();
-                    return (409, ApiResponse<CheckoutResultDto>.Fail(
-                        $"{table.TenBan} vẫn còn đơn Chờ xác nhận. Vui lòng duyệt hoặc hủy đơn chờ trước khi tách thanh toán."));
-                }
-
-                var (splitOk, splitErr, splitDetails, splitTamTinh) = ResolveSplitItems(table.TenBan, activeOrders, req.Items);
-                if (!splitOk)
-                {
-                    await tx.RollbackAsync();
-                    return (400, ApiResponse<CheckoutResultDto>.Fail(splitErr));
-                }
-
-                var customer = activeOrders.Select(h => h.KhachHang).FirstOrDefault(k => k != null);
-
-                var (calcOk, calcErr, km, giamVoucher, actualPointsUsed, giamDiem, tongThanhToan) =
-                    await CalculateDiscountsAsync(splitTamTinh, req.MaKM, req.DiemSuDung, customer);
-
-                if (!calcOk)
-                {
-                    await tx.RollbackAsync();
-                    return (400, ApiResponse<CheckoutResultDto>.Fail(calcErr));
-                }
-
-                string phuongThucTT = string.IsNullOrWhiteSpace(req.PhuongThucTT) ? "TienMat" : req.PhuongThucTT.Trim();
-                decimal tienKhachDua = phuongThucTT == "TienMat"
-                    ? (req.TienKhachDua ?? tongThanhToan)
-                    : tongThanhToan;
-
-                if (phuongThucTT == "TienMat" && tienKhachDua < tongThanhToan)
-                {
-                    await tx.RollbackAsync();
-                    return (400, ApiResponse<CheckoutResultDto>.Fail(
-                        $"Tiền khách đưa ({tienKhachDua:N0} đ) nhỏ hơn số tiền cần thanh toán ({tongThanhToan:N0} đ)."));
-                }
-
-                decimal tienThoi = Math.Max(0m, tienKhachDua - tongThanhToan);
-
-                if (km != null)
-                    km.SoLuongConLai = Math.Max(0, km.SoLuongConLai - 1);
-
-                int diemCongThem = 0;
-                if (customer != null)
-                {
-                    customer.DiemTichLuy -= actualPointsUsed;
-                    diemCongThem = (int)Math.Floor(tongThanhToan / 10000m);
-                    customer.DiemTichLuy += diemCongThem;
-                    customer.HangThanhVien = GetMembershipTier(customer.DiemTichLuy);
-                }
-
-                var splitOrder = new HoaDon
-                {
-                    NgayLap = DateTime.Now,
-                    TongTien = splitTamTinh,
-                    MaNV = req.MaNV,
-                    MaKH = customer?.MaKH,
-                    MaBan = req.MaBan,
-                    MaKM = km?.MaKM,
-                    TienGiam = giamVoucher + giamDiem,
-                    TrangThaiDon = OrderStatus.DaThanhToan,
-                    PhuongThucTT = phuongThucTT,
-                    MaGiaoDich = req.MaGiaoDich
-                };
-
-                var billItems = new List<BillLineItemDto>();
-                foreach (var (src, qty) in splitDetails)
-                {
-                    splitOrder.ChiTietHoaDons.Add(new ChiTietHoaDon
+                    _db.ChangeTracker.Clear();
+                    await using var tx = await _db.Database.BeginTransactionAsync(IsolationLevel.ReadCommitted);
+                    try
                     {
-                        MaMon = src.MaMon,
-                        SoLuong = qty,
-                        DonGia = src.DonGia,
-                        GiaTopping = src.GiaTopping,
-                        GhiChu = src.GhiChu
-                    });
+                        var table = await _db.Bans
+                            .FromSqlRaw("SELECT * FROM BAN WITH (UPDLOCK, ROWLOCK) WHERE MaBan = {0}", req.MaBan)
+                            .FirstOrDefaultAsync();
 
-                    billItems.Add(new BillLineItemDto
-                    {
-                        MaCTHD = src.MaCTHD,
-                        MaHD = src.MaHD,
-                        MaMon = src.MaMon,
-                        TenMon = src.MonAn?.TenMon ?? $"Món #{src.MaMon}",
-                        SoLuong = qty,
-                        DonGia = src.DonGia,
-                        GiaTopping = src.GiaTopping,
-                        GhiChu = src.GhiChu
-                    });
+                        if (table == null)
+                        {
+                            await tx.RollbackAsync();
+                            return (404, ApiResponse<CheckoutResultDto>.Fail("Không tìm thấy bàn."));
+                        }
 
-                    src.SoLuong -= qty;
-                    if (src.SoLuong <= 0)
-                        _db.ChiTietHoaDons.Remove(src);
-                }
+                        var activeOrders = await _db.HoaDons
+                            .Include(h => h.KhachHang)
+                            .Include(h => h.ChiTietHoaDons).ThenInclude(c => c.MonAn)
+                            .Where(h => h.MaBan == req.MaBan
+                                        && h.TrangThaiDon != OrderStatus.DaThanhToan
+                                        && h.TrangThaiDon != OrderStatus.DaHuy)
+                            .OrderBy(h => h.NgayLap)
+                            .ToListAsync();
 
-                _db.HoaDons.Add(splitOrder);
+                        if (activeOrders.Count == 0)
+                        {
+                            await tx.RollbackAsync();
+                            return (400, ApiResponse<CheckoutResultDto>.Fail($"{table.TenBan} không còn đơn hàng chưa thanh toán."));
+                        }
 
-                int remainingOrdersCount = 0;
-                var removedOrderIds = new List<int>();
-                foreach (var oldOrder in activeOrders)
-                {
-                    var remainingLines = oldOrder.ChiTietHoaDons.Where(c => c.SoLuong > 0).ToList();
-                    if (remainingLines.Count == 0)
-                    {
-                        removedOrderIds.Add(oldOrder.MaHD);
-                        _db.HoaDons.Remove(oldOrder);
+                        if (activeOrders.Any(h => h.TrangThaiDon == OrderStatus.ChoXacNhan))
+                        {
+                            await tx.RollbackAsync();
+                            return (409, ApiResponse<CheckoutResultDto>.Fail(
+                                $"{table.TenBan} vẫn còn đơn Chờ xác nhận. Vui lòng duyệt hoặc hủy đơn chờ trước khi tách thanh toán."));
+                        }
+
+                        var (splitOk, splitErr, splitDetails, splitTamTinh) = ResolveSplitItems(table.TenBan, activeOrders, req.Items);
+                        if (!splitOk)
+                        {
+                            await tx.RollbackAsync();
+                            return (400, ApiResponse<CheckoutResultDto>.Fail(splitErr));
+                        }
+
+                        var customer = activeOrders.Select(h => h.KhachHang).FirstOrDefault(k => k != null);
+
+                        var (calcOk, calcErr, km, giamVoucher, actualPointsUsed, giamDiem, tongThanhToan) =
+                            await CalculateDiscountsAsync(splitTamTinh, req.MaKM, req.DiemSuDung, customer);
+
+                        if (!calcOk)
+                        {
+                            await tx.RollbackAsync();
+                            return (400, ApiResponse<CheckoutResultDto>.Fail(calcErr));
+                        }
+
+                        string phuongThucTT = string.IsNullOrWhiteSpace(req.PhuongThucTT) ? "TienMat" : req.PhuongThucTT.Trim();
+                        decimal tienKhachDua = phuongThucTT == "TienMat"
+                            ? (req.TienKhachDua ?? tongThanhToan)
+                            : tongThanhToan;
+
+                        if (phuongThucTT == "TienMat" && tienKhachDua < tongThanhToan)
+                        {
+                            await tx.RollbackAsync();
+                            return (400, ApiResponse<CheckoutResultDto>.Fail(
+                                $"Tiền khách đưa ({tienKhachDua:N0} đ) nhỏ hơn số tiền cần thanh toán ({tongThanhToan:N0} đ)."));
+                        }
+
+                        decimal tienThoi = Math.Max(0m, tienKhachDua - tongThanhToan);
+
+                        if (km != null)
+                            km.SoLuongConLai = Math.Max(0, km.SoLuongConLai - 1);
+
+                        int diemCongThem = 0;
+                        if (customer != null)
+                        {
+                            customer.DiemTichLuy -= actualPointsUsed;
+                            diemCongThem = (int)Math.Floor(tongThanhToan / 10000m);
+                            customer.DiemTichLuy += diemCongThem;
+                            customer.HangThanhVien = GetMembershipTier(customer.DiemTichLuy);
+                        }
+
+                        var splitOrder = new HoaDon
+                        {
+                            NgayLap = DateTime.Now,
+                            TongTien = splitTamTinh,
+                            MaNV = req.MaNV,
+                            MaKH = customer?.MaKH,
+                            MaBan = req.MaBan,
+                            MaKM = km?.MaKM,
+                            TienGiam = giamVoucher + giamDiem,
+                            TrangThaiDon = OrderStatus.DaThanhToan,
+                            PhuongThucTT = phuongThucTT,
+                            MaGiaoDich = req.MaGiaoDich
+                        };
+
+                        var billItems = new List<BillLineItemDto>();
+                        foreach (var (src, qty) in splitDetails)
+                        {
+                            splitOrder.ChiTietHoaDons.Add(new ChiTietHoaDon
+                            {
+                                MaMon = src.MaMon,
+                                SoLuong = qty,
+                                DonGia = src.DonGia,
+                                GiaTopping = src.GiaTopping,
+                                GhiChu = src.GhiChu
+                            });
+
+                            billItems.Add(new BillLineItemDto
+                            {
+                                MaCTHD = src.MaCTHD,
+                                MaHD = src.MaHD,
+                                MaMon = src.MaMon,
+                                TenMon = src.MonAn?.TenMon ?? $"Món #{src.MaMon}",
+                                SoLuong = qty,
+                                DonGia = src.DonGia,
+                                GiaTopping = src.GiaTopping,
+                                GhiChu = src.GhiChu
+                            });
+
+                            src.SoLuong -= qty;
+                            if (src.SoLuong <= 0)
+                                _db.ChiTietHoaDons.Remove(src);
+                        }
+
+                        _db.HoaDons.Add(splitOrder);
+
+                        int remainingOrdersCount = 0;
+                        var removedOrderIds = new List<int>();
+                        foreach (var oldOrder in activeOrders)
+                        {
+                            var remainingLines = oldOrder.ChiTietHoaDons.Where(c => c.SoLuong > 0).ToList();
+                            if (remainingLines.Count == 0)
+                            {
+                                removedOrderIds.Add(oldOrder.MaHD);
+                                _db.HoaDons.Remove(oldOrder);
+                            }
+                            else
+                            {
+                                oldOrder.TongTien = remainingLines.Sum(c => (c.DonGia + c.GiaTopping) * c.SoLuong);
+                                remainingOrdersCount++;
+                            }
+                        }
+
+                        bool tableReleased = remainingOrdersCount == 0;
+                        if (tableReleased)
+                        {
+                            table.TrangThai = TableStatus.Trong;
+                            var pendingSupports = await _db.YeuCauHoTros
+                                .Where(y => y.MaBan == req.MaBan && y.TrangThai == "ChoXuLy")
+                                .ToListAsync();
+                            foreach (var s in pendingSupports)
+                                s.TrangThai = "DaXuLy";
+                        }
+
+                        await _db.SaveChangesAsync();
+                        await tx.CommitAsync();
+
+                        foreach (var bi in billItems)
+                            bi.MaHD = splitOrder.MaHD;
+
+                        var thuNgan = req.MaNV.HasValue
+                            ? (await _db.NhanViens.FindAsync(req.MaNV.Value))?.HoTen ?? "Thu ngân"
+                            : "Tự động (SePay VietQR)";
+
+                        var receipt = new CheckoutResultDto
+                        {
+                            PrimaryOrderId = splitOrder.MaHD,
+                            PaidOrderIds = new List<int> { splitOrder.MaHD },
+                            MaBan = table.MaBan,
+                            TenBan = table.TenBan,
+                            NgayThanhToan = DateTime.Now,
+                            ThuNgan = thuNgan,
+                            KhachHang = customer?.TenKH ?? "Khách lẻ",
+                            TamTinh = splitTamTinh,
+                            MaKM = km?.MaKM,
+                            GiamVoucher = giamVoucher,
+                            DiemDaDung = actualPointsUsed,
+                            GiamDiem = giamDiem,
+                            TongThanhToan = tongThanhToan,
+                            TienKhachDua = tienKhachDua,
+                            TienThoi = tienThoi,
+                            PhuongThucTT = phuongThucTT,
+                            MaGiaoDich = req.MaGiaoDich,
+                            DiemCongThem = diemCongThem,
+                            TongDiemMoi = customer?.DiemTichLuy ?? 0,
+                            HangThanhVienMoi = customer?.HangThanhVien,
+                            TableReleased = tableReleased,
+                            Items = billItems
+                        };
+
+                        if (!string.IsNullOrWhiteSpace(txnRef))
+                            _sePay.RememberCompletedReceipt(txnRef, receipt);
+
+                        var notifyOrderIds = new List<int> { splitOrder.MaHD };
+                        notifyOrderIds.AddRange(removedOrderIds);
+
+                        await BroadcastPaymentSignalsAsync(table, notifyOrderIds, tongThanhToan, phuongThucTT, req.MaGiaoDich, txnRef, tableReleased, receipt);
+
+                        string msg = tableReleased
+                            ? $"Đã thanh toán phần tách #{splitOrder.MaHD} ({tongThanhToan:N0} đ) và giải phóng {table.TenBan}."
+                            : $"Đã tách và thanh toán đơn #{splitOrder.MaHD} ({tongThanhToan:N0} đ). {table.TenBan} vẫn còn món chưa thanh toán.";
+
+                        return (200, ApiResponse<CheckoutResultDto>.Ok(receipt, msg));
                     }
-                    else
+                    catch
                     {
-                        oldOrder.TongTien = remainingLines.Sum(c => (c.DonGia + c.GiaTopping) * c.SoLuong);
-                        remainingOrdersCount++;
+                        await tx.RollbackAsync();
+                        throw;
                     }
-                }
-
-                bool tableReleased = remainingOrdersCount == 0;
-                if (tableReleased)
-                {
-                    table.TrangThai = TableStatus.Trong;
-                    var pendingSupports = await _db.YeuCauHoTros
-                        .Where(y => y.MaBan == req.MaBan && y.TrangThai == "ChoXuLy")
-                        .ToListAsync();
-                    foreach (var s in pendingSupports)
-                        s.TrangThai = "DaXuLy";
-                }
-
-                await _db.SaveChangesAsync();
-                await tx.CommitAsync();
-
-                foreach (var bi in billItems)
-                    bi.MaHD = splitOrder.MaHD;
-
-                var thuNgan = req.MaNV.HasValue
-                    ? (await _db.NhanViens.FindAsync(req.MaNV.Value))?.HoTen ?? "Thu ngân"
-                    : "Tự động (SePay VietQR)";
-
-                var receipt = new CheckoutResultDto
-                {
-                    PrimaryOrderId = splitOrder.MaHD,
-                    PaidOrderIds = new List<int> { splitOrder.MaHD },
-                    MaBan = table.MaBan,
-                    TenBan = table.TenBan,
-                    NgayThanhToan = DateTime.Now,
-                    ThuNgan = thuNgan,
-                    KhachHang = customer?.TenKH ?? "Khách lẻ",
-                    TamTinh = splitTamTinh,
-                    MaKM = km?.MaKM,
-                    GiamVoucher = giamVoucher,
-                    DiemDaDung = actualPointsUsed,
-                    GiamDiem = giamDiem,
-                    TongThanhToan = tongThanhToan,
-                    TienKhachDua = tienKhachDua,
-                    TienThoi = tienThoi,
-                    PhuongThucTT = phuongThucTT,
-                    MaGiaoDich = req.MaGiaoDich,
-                    DiemCongThem = diemCongThem,
-                    TongDiemMoi = customer?.DiemTichLuy ?? 0,
-                    HangThanhVienMoi = customer?.HangThanhVien,
-                    TableReleased = tableReleased,
-                    Items = billItems
-                };
-
-                if (!string.IsNullOrWhiteSpace(txnRef))
-                    _sePay.RememberCompletedReceipt(txnRef, receipt);
-
-                var notifyOrderIds = new List<int> { splitOrder.MaHD };
-                notifyOrderIds.AddRange(removedOrderIds);
-
-                await BroadcastPaymentSignalsAsync(table, notifyOrderIds, tongThanhToan, phuongThucTT, req.MaGiaoDich, txnRef, tableReleased, receipt);
-
-                string msg = tableReleased
-                    ? $"Đã thanh toán phần tách #{splitOrder.MaHD} ({tongThanhToan:N0} đ) và giải phóng {table.TenBan}."
-                    : $"Đã tách và thanh toán đơn #{splitOrder.MaHD} ({tongThanhToan:N0} đ). {table.TenBan} vẫn còn món chưa thanh toán.";
-
-                return (200, ApiResponse<CheckoutResultDto>.Ok(receipt, msg));
+                });
             }
             catch (Exception ex)
             {
-                await tx.RollbackAsync();
                 return (500, ApiResponse<CheckoutResultDto>.Fail($"Lỗi tách hóa đơn: {ex.Message}"));
             }
         }
