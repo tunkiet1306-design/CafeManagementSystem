@@ -22,6 +22,7 @@ namespace CafeManagementSystem.Forms.Admin
             var lblTitle = new Label
             {
                 Text = title,
+                UseMnemonic = false,
                 Font = CafeTheme.FontHeading(14f),
                 ForeColor = CafeTheme.EspressoDark,
                 Location = new Point(22, 10),
@@ -31,6 +32,7 @@ namespace CafeManagementSystem.Forms.Admin
             var lblSub = new Label
             {
                 Text = subtitle,
+                UseMnemonic = false,
                 Font = CafeTheme.FontSmall(9f),
                 ForeColor = CafeTheme.TextSecondary,
                 Location = new Point(22, 38),

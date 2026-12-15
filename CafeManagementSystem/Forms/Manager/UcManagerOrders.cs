@@ -31,7 +31,7 @@ namespace CafeManagementSystem.Forms.Manager
 
             var header = AdminUiHelper.CreatePageHeader(
                 "XỬ LÝ & DUYỆT ĐƠN HÀNG TẠI QUẦY",
-                "UC09 • Duyệt đơn tự động trừ kho định lượng & đẩy KDS — Hỗ trợ Từ chối đơn & Hủy hoàn kho (Rollback)");
+                "Tiếp nhận, xác nhận đơn đặt món và điều phối trực tiếp xuống quầy pha chế");
 
             var hdrRight = new FlowLayoutPanel
             {
@@ -133,7 +133,7 @@ namespace CafeManagementSystem.Forms.Manager
                 };
                 emptyCard.Controls.Add(new Label
                 {
-                    Text = "Hiện không có đơn hàng nào trong trạng thái này.\nĐơn mới từ Client Khách hàng sẽ tự động xuất hiện ngay lập tức qua SignalR!",
+                    Text = "Hiện không có đơn hàng nào trong trạng thái này.\nĐơn mới từ khách hàng tại bàn sẽ tự động hiển thị ngay tại đây.",
                     Font = CafeTheme.FontBody(10f),
                     ForeColor = CafeTheme.TextSecondary,
                     Location = new Point(22, 34),

@@ -70,7 +70,7 @@ namespace CafeManagementSystem.Forms.Admin
 
             var header = AdminUiHelper.CreatePageHeader(
                 "QUẢN LÝ THỰC ĐƠN & CÔNG THỨC",
-                "UC16 • Quản lý Danh mục, Món ăn (Soft Delete), Topping & Định lượng nguyên liệu — Tự động đồng bộ SignalR");
+                "Quản lý danh mục, đồ uống, topping và công thức định lượng pha chế");
 
             var hdrTabs = new FlowLayoutPanel
             {

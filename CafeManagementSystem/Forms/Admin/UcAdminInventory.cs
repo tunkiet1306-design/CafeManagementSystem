@@ -55,7 +55,7 @@ namespace CafeManagementSystem.Forms.Admin
 
             var header = AdminUiHelper.CreatePageHeader(
                 "QUẢN LÝ KHO NGUYÊN LIỆU & PHIẾU KHO",
-                "UC17 • Cảnh báo đỏ nguyên liệu chạm ngưỡng tối thiểu, lập Phiếu Nhập/Xuất kho & lịch sử giao dịch kho");
+                "Theo dõi tồn kho nguyên liệu, cảnh báo sắp hết hàng và quản lý phiếu nhập/xuất");
 
             var hdrTabs = new FlowLayoutPanel
             {

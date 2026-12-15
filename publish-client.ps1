@@ -86,33 +86,32 @@ Bước 1: Giải nén TOÀN BỘ file .zip này ra một thư mục riêng (kh�
 Bước 2: Bấm đúp vào file: CafeManagementSystem.exe
         * Lưu ý: Nếu Windows Defender SmartScreen hiện cảnh báo "Windows protected your PC",
           bấm "More info" -> bấm "Run anyway" (do file .exe đồ án chưa mua chữ ký số thương mại).
-Bước 3: Tại màn hình Đăng nhập, bấm nút "Kiểm tra" (góc dưới bên trái) để thấy báo
-        "● Cloud HTTPS Online", sau đó chọn phân hệ máy trạm và đăng nhập.
+Bước 3: Tại màn hình Đăng nhập, chỉ cần nhập Tài khoản & Mật khẩu rồi bấm ĐĂNG NHẬP.
+        Hệ thống sẽ TỰ ĐỘNG nhận diện vai trò (Khách hàng / Quản lý / Thu ngân / Pha chế)
+        và mở đúng không gian làm việc tương ứng!
 
-3. TÀI KHOẢN DÙNG THỬ (3 PHÂN HỆ MÁY TRẠM)
-- Client 1 - Khách hàng (Chọn bàn, đặt món, thanh toán VietQR):
+3. TÀI KHOẢN DÙNG THỬ
+- Khách hàng (Chọn bàn, đặt món, theo dõi thời gian làm món, thanh toán VietQR):
     Tài khoản : 0912345678   (hoặc 0987654321)
     Mật khẩu  : 123456
-    * Hoặc bấm "Đăng ký tài khoản" để tự tạo tài khoản mới bằng mã OTP gửi về Email thật.
+    * Hoặc bấm "Đăng ký tài khoản thành viên" để tạo tài khoản mới qua mã OTP Email.
 
-- Client 2 - Quản lý & Thu ngân (Sơ đồ bàn, duyệt đơn, tính tiền, báo cáo, quản trị):
-    Quản lý   : admin   / 123456  (toàn quyền + tab Quản trị & Báo cáo)
+- Quản lý & Thu ngân (Sơ đồ bàn, duyệt đơn, thanh toán, báo cáo, quản trị):
+    Quản lý   : admin   / 123456  (toàn quyền + mở nhanh Quầy pha chế)
     Thu ngân  : thungan / 123456  (nghiệp vụ quầy & thanh toán)
 
-- Client 3 - Pha chế KDS (Hàng đợi đơn FIFO, báo hoàn thành):
+- Nhân viên pha chế (Quầy pha chế: duyệt đơn, gia hạn ETA, báo hết món & hoàn thành):
     Pha chế   : barista / 123456
 
 4. KỊCH BẢN DEMO NHANH (CÓ THỂ MỞ CÙNG LÚC TRÊN 1 HOẶC NHIỀU MÁY QUA INTERNET)
-1) Mở Client 1 (Khách hàng): Đăng nhập 0912345678 -> chọn 1 bàn trống -> chọn món & topping -> bấm "GỬI ĐƠN ĐẶT MÓN".
-2) Mở Client 2 (Quản lý):    Đăng nhập admin -> vào tab "Đơn chờ duyệt" -> bấm "DUYỆT ĐƠN" (kho tự động trừ & đẩy sang KDS).
-3) Mở Client 3 (Pha chế):    Đăng nhập barista -> thấy đơn hiện ngay lập tức -> bấm "HOÀN THÀNH" (màn hình khách tự cập nhật).
-4) Thanh toán:               Khách bấm "Thanh toán" (hoặc Thu ngân tính tiền) -> quét mã VietQR -> hệ thống tự động xác nhận thanh toán & giải phóng bàn qua SignalR.
+1) Máy Khách:   Đăng nhập 0912345678 -> chọn 1 bàn trống -> chọn món & topping -> bấm "GỬI ĐƠN ĐẶT MÓN".
+2) Máy Quản lý: Đăng nhập admin -> vào "Duyệt đơn hàng" -> bấm "DUYỆT ĐƠN" (tự trừ kho & đẩy xuống quầy bar).
+3) Máy Pha chế: Đăng nhập barista -> thấy đơn hiện kèm thời gian dự kiến -> bấm "HOÀN THÀNH PHA CHẾ".
+4) Thanh toán:  Khách bấm "Thanh toán" (hoặc Thu ngân thu tiền) -> quét mã VietQR -> hệ thống tự động xác nhận & giải phóng bàn.
 
-5. XỬ LÝ SỰ CỐ THƯỜNG GẶP
-- Nếu lần đầu bấm "Kiểm tra" hoặc "Đăng nhập" mất ~20-30 giây: Cloud Server đang khởi động lại,
-  chỉ cần đợi vài giây rồi bấm thử lại.
-- Nếu muốn đổi địa chỉ Server (VD chuyển về localhost): sửa trực tiếp tại ô "Máy chủ (Server URL)"
-  ở góc dưới bên trái màn hình Đăng nhập hoặc sửa file client-config.json.
+5. XỬ LÝ SỰ CỐ & ĐỔI MÁY CHỦ
+- Nếu lần đầu mở app thấy "Đang kết nối máy chủ..." hơi lâu (~20-30 giây): Cloud Server đang khởi động lại, chỉ cần chờ vài giây.
+- Nếu muốn đổi địa chỉ máy chủ (VD chuyển sang localhost): bấm mục "⚙ Cài đặt máy chủ" ở góc dưới bên trái màn hình Đăng nhập hoặc sửa file client-config.json.
 "@
 
 $readmePath = Join-Path $outDir "HUONG_DAN_CHAY.txt"

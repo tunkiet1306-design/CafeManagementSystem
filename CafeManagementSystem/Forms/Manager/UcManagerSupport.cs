@@ -38,8 +38,8 @@ namespace CafeManagementSystem.Forms.Manager
             Font = CafeTheme.FontBody(10f);
 
             var header = AdminUiHelper.CreatePageHeader(
-                "XỬ LÝ YÊU CẦU GỌI PHỤC VỤ & HỖ TRỢ",
-                "UC11 • Tiếp nhận yêu cầu gọi phục vụ từ Client Khách hàng theo thời gian thực — Nhắc nhở âm thanh nếu quá 3 phút");
+                "YÊU CẦU GỌI PHỤC VỤ & HỖ TRỢ",
+                "Tiếp nhận và phản hồi yêu cầu gọi phục vụ từ khách hàng tại bàn");
 
             var hdrRight = new FlowLayoutPanel
             {

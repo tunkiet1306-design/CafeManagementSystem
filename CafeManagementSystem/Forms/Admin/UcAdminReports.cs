@@ -34,8 +34,8 @@ namespace CafeManagementSystem.Forms.Admin
             Font = CafeTheme.FontBody(10f);
 
             var header = AdminUiHelper.CreatePageHeader(
-                "BÁO CÁO DOANH THU & TOP MÓN BÁN CHẠY",
-                "UC17/UC20 • Tổng hợp hóa đơn đã thanh toán, biểu đồ cột doanh thu, biểu đồ Top món & xuất CSV");
+                "BÁO CÁO DOANH THU & MÓN BÁN CHẠY",
+                "Thống kê doanh thu, món bán chạy, tỷ trọng thanh toán và xuất báo cáo Excel/CSV");
 
             var hdrRight = new FlowLayoutPanel
             {

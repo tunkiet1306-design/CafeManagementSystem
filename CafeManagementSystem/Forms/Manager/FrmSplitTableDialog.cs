@@ -49,7 +49,7 @@ namespace CafeManagementSystem.Forms.Manager
             });
             header.Controls.Add(new Label
             {
-                Text = "Chọn các món và số lượng cần tách sang một bàn trống mới (UC12)",
+                Text = "Chọn các món và số lượng cần tách sang một bàn trống khác",
                 Font = CafeTheme.FontSmall(8.8f),
                 ForeColor = CafeTheme.CaramelAccent,
                 Location = new Point(22, 40),

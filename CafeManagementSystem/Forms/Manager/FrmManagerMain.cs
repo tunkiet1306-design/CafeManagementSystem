@@ -1,4 +1,5 @@
 using CafeManagementSystem.Forms.Admin;
+using CafeManagementSystem.Forms.Kds;
 using CafeManagementSystem.Services;
 using CafeManagementSystem.UI;
 using CafeShared.Constants;
@@ -99,7 +100,7 @@ namespace CafeManagementSystem.Forms.Manager
             });
             pnlBrand.Controls.Add(new Label
             {
-                Text = "POS & Management",
+                Text = "Quản lý quán cà phê",
                 Font = CafeTheme.FontSmall(8.5f),
                 ForeColor = CafeTheme.CaramelAccent,
                 BackColor = Color.Transparent,
@@ -119,6 +120,7 @@ namespace CafeManagementSystem.Forms.Manager
             pnlUser.Controls.Add(new Label
             {
                 Text = user.FullName,
+                UseMnemonic = false,
                 Font = CafeTheme.FontBodyBold(9.5f),
                 ForeColor = Color.White,
                 BackColor = Color.Transparent,
@@ -127,7 +129,8 @@ namespace CafeManagementSystem.Forms.Manager
             });
             pnlUser.Controls.Add(new Label
             {
-                Text = $"{user.RoleName} • RoleID {user.RoleId}",
+                Text = isAdmin ? "Quản lý cửa hàng" : "Thu ngân ca trực",
+                UseMnemonic = false,
                 Font = CafeTheme.FontSmall(8.2f),
                 ForeColor = CafeTheme.CaramelAccent,
                 BackColor = Color.Transparent,
@@ -136,7 +139,7 @@ namespace CafeManagementSystem.Forms.Manager
             });
             pnlBrand.Controls.Add(pnlUser);
 
-            // Sidebar bottom: SignalR status + Clock + Logout
+            // Sidebar bottom: Trạng thái kết nối + Đồng hồ + Đăng xuất
             var pnlBottom = new Panel
             {
                 Dock = DockStyle.Bottom,
@@ -152,7 +155,7 @@ namespace CafeManagementSystem.Forms.Manager
 
             badgeSignalR = new PillBadge
             {
-                Text = SignalRService.IsConnected ? "● SignalR Online" : "● SignalR Offline",
+                Text = SignalRService.IsConnected ? "● Đang trực tuyến" : "● Mất kết nối",
                 FillColor = SignalRService.IsConnected ? CafeTheme.SuccessGreen : CafeTheme.DangerRed,
                 Location = new Point(16, 12),
                 Size = new Size(216, 26),
@@ -202,19 +205,42 @@ namespace CafeManagementSystem.Forms.Manager
 
             if (isAdmin)
             {
-                flpNav.Controls.Add(CreateNavSectionLabel("QUẢN TRỊ HỆ THỐNG (ADMIN)"));
+                flpNav.Controls.Add(CreateNavSectionLabel("QUẢN TRỊ CỬA HÀNG"));
                 flpNav.Controls.Add(CreateNavItem("menu", "Thực đơn & Công thức"));
                 flpNav.Controls.Add(CreateNavItem("inventory", "Kho nguyên liệu"));
-                flpNav.Controls.Add(CreateNavItem("promo", "Khuyến mãi / Voucher"));
+                flpNav.Controls.Add(CreateNavItem("promo", "Khuyến mãi & Voucher"));
                 flpNav.Controls.Add(CreateNavItem("staff", "Nhân sự & Phân quyền"));
-                flpNav.Controls.Add(CreateNavItem("reports", "Thống kê & Báo cáo"));
+                flpNav.Controls.Add(CreateNavItem("reports", "Doanh thu & Báo cáo"));
+
+                flpNav.Controls.Add(CreateNavSectionLabel("KHU VỰC BAR"));
+                var btnOpenKds = new RoundedButton
+                {
+                    Text = "Mở màn hình Quầy pha chế",
+                    Size = new Size(220, 38),
+                    Margin = new Padding(0, 4, 0, 4),
+                    BorderRadius = 9,
+                    NormalColor = Color.FromArgb(74, 49, 36),
+                    HoverColor = CafeTheme.CoffeePrimary,
+                    BorderColor = CafeTheme.CaramelAccent,
+                    BorderThickness = 1f,
+                    Font = CafeTheme.FontBodyBold(9f)
+                };
+                btnOpenKds.Click += async (s, e) =>
+                {
+                    await SignalRService.JoinAdditionalGroupAsync(SignalREvents.GroupKDS);
+                    using var kds = new FrmKdsMain();
+                    kds.ShowDialog(this);
+                    await RefreshBadgesAsync();
+                };
+                flpNav.Controls.Add(btnOpenKds);
             }
             else
             {
-                flpNav.Controls.Add(CreateNavSectionLabel("QUYỀN THU NGÂN (ROLE 2)"));
+                flpNav.Controls.Add(CreateNavSectionLabel("CA LÀM VIỆC THU NGÂN"));
                 flpNav.Controls.Add(new Label
                 {
-                    Text = "Các mục Quản trị (Thực đơn, Kho, Nhân sự, Thống kê) chỉ dành cho tài khoản Quản lý (Role 1).",
+                    Text = "Bạn đang đăng nhập với quyền Thu ngân (Sơ đồ bàn, duyệt đơn, hỗ trợ khách và thanh toán).",
+                    UseMnemonic = false,
                     Font = CafeTheme.FontSmall(8.2f),
                     ForeColor = Color.FromArgb(175, 160, 150),
                     BackColor = Color.Transparent,

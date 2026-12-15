@@ -58,7 +58,7 @@ namespace CafeManagementSystem.Services
 
                 Connection.Reconnecting += ex =>
                 {
-                    OnConnectionStateChanged?.Invoke(false, "Đang kết nối lại SignalR...");
+                    OnConnectionStateChanged?.Invoke(false, "Đang kết nối lại...");
                     return Task.CompletedTask;
                 };
 
@@ -71,17 +71,17 @@ namespace CafeManagementSystem.Services
                         if (_currentTableId.HasValue)
                             await Connection.InvokeAsync("JoinTableGroup", _currentTableId.Value);
 
-                        OnConnectionStateChanged?.Invoke(true, "SignalR đã kết nối lại");
+                        OnConnectionStateChanged?.Invoke(true, "Đang trực tuyến");
                     }
                     catch
                     {
-                        OnConnectionStateChanged?.Invoke(false, "Lỗi đồng bộ lại nhóm SignalR");
+                        OnConnectionStateChanged?.Invoke(false, "Lỗi đồng bộ kết nối");
                     }
                 };
 
                 Connection.Closed += ex =>
                 {
-                    OnConnectionStateChanged?.Invoke(false, "Mất kết nối SignalR");
+                    OnConnectionStateChanged?.Invoke(false, "Mất kết nối");
                     return Task.CompletedTask;
                 };
 
@@ -102,13 +102,22 @@ namespace CafeManagementSystem.Services
                 await Connection.StartAsync();
                 await Connection.InvokeAsync("JoinRoleGroup", roleGroup);
 
-                OnConnectionStateChanged?.Invoke(true, "SignalR Online");
-                return (true, $"Đã kết nối SignalR ({Connection.ConnectionId}) - Nhóm: {roleGroup}");
+                OnConnectionStateChanged?.Invoke(true, "Đang trực tuyến");
+                return (true, "Đã kết nối trực tuyến với máy chủ.");
             }
             catch (Exception ex)
             {
-                OnConnectionStateChanged?.Invoke(false, "SignalR Offline");
-                return (false, $"Lỗi kết nối SignalR: {ex.Message}");
+                OnConnectionStateChanged?.Invoke(false, "Ngoại tuyến");
+                return (false, $"Không thể kết nối đồng bộ thời gian thực: {ex.Message}");
+            }
+        }
+
+        public static async Task JoinAdditionalGroupAsync(string roleGroup)
+        {
+            if (Connection?.State == HubConnectionState.Connected)
+            {
+                try { await Connection.InvokeAsync("JoinRoleGroup", roleGroup); }
+                catch { }
             }
         }
 

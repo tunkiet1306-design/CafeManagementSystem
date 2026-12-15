@@ -37,6 +37,66 @@ namespace CafeServer.Controllers
             string hashed = PasswordHelper.HashSha256(req.Password);
             string id = req.Identifier.Trim();
 
+            // 0. Chế độ đăng nhập thống nhất (Auto): tự động nhận diện Nhân viên / Khách hàng theo tài khoản
+            if (string.IsNullOrWhiteSpace(req.DeviceMode) || req.DeviceMode.Equals(DeviceModes.Auto, StringComparison.OrdinalIgnoreCase))
+            {
+                var staff = await _db.NhanViens
+                    .FirstOrDefaultAsync(x => (x.Username == id || x.SDT == id) && x.Password == hashed);
+
+                if (staff != null)
+                {
+                    if (!staff.TrangThai)
+                        return BadRequest(ApiResponse<LoginResponse>.Fail("Tài khoản nhân viên này đã bị khóa hoặc ngừng hoạt động."));
+
+                    string mode = staff.RoleID == 3 ? DeviceModes.ClientKDS : DeviceModes.ClientQuanLy;
+                    string group = staff.RoleID == 3 ? SignalREvents.GroupKDS : SignalREvents.GroupQuanLy;
+                    string roleDisplay = staff.RoleID switch
+                    {
+                        1 => "Quản lý",
+                        2 => "Thu ngân",
+                        3 => "Pha chế",
+                        _ => staff.ChucVu
+                    };
+
+                    var (staffToken, staffExp) = _jwt.GenerateToken(staff.MaNV, staff.HoTen, staff.RoleID, mode);
+                    return Ok(ApiResponse<LoginResponse>.Ok(new LoginResponse
+                    {
+                        UserId = staff.MaNV,
+                        FullName = staff.HoTen,
+                        RoleId = staff.RoleID,
+                        RoleName = roleDisplay,
+                        SDT = staff.SDT,
+                        SignalRGroup = group,
+                        AccessToken = staffToken,
+                        TokenExpiresAt = staffExp
+                    }, $"Chào mừng {staff.HoTen}!"));
+                }
+
+                var customer = await _db.KhachHangs
+                    .FirstOrDefaultAsync(x => (x.SDT == id || x.Email == id) && x.MatKhau == hashed);
+
+                if (customer != null)
+                {
+                    var (custToken, custExp) = _jwt.GenerateToken(customer.MaKH, customer.TenKH, 0, DeviceModes.ClientKhachHang);
+                    return Ok(ApiResponse<LoginResponse>.Ok(new LoginResponse
+                    {
+                        UserId = customer.MaKH,
+                        FullName = customer.TenKH,
+                        RoleId = 0,
+                        RoleName = "Khách hàng",
+                        SDT = customer.SDT,
+                        Email = customer.Email,
+                        DiemTichLuy = customer.DiemTichLuy,
+                        HangThanhVien = customer.HangThanhVien,
+                        SignalRGroup = SignalREvents.GroupKhachHang,
+                        AccessToken = custToken,
+                        TokenExpiresAt = custExp
+                    }, $"Chào mừng {customer.TenKH}!"));
+                }
+
+                return BadRequest(ApiResponse<LoginResponse>.Fail("Tên đăng nhập / SĐT / Email hoặc mật khẩu không chính xác."));
+            }
+
             // 1. Thiết bị Client 1 - Khách hàng
             if (req.DeviceMode == DeviceModes.ClientKhachHang)
             {

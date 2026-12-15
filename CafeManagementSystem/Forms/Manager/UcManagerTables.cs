@@ -47,7 +47,7 @@ namespace CafeManagementSystem.Forms.Manager
 
             var header = AdminUiHelper.CreatePageHeader(
                 "SƠ ĐỒ BÀN & ĐIỀU PHỐI PHỤC VỤ",
-                "UC12 • Theo dõi trạng thái bàn thời gian thực qua SignalR — Chuyển bàn, Gộp bàn, Tách bàn & Thanh toán POS");
+                "Theo dõi trạng thái bàn trực tiếp — Chuyển bàn, gộp bàn, tách bàn và thu ngân nhanh");
 
             var hdrRight = new FlowLayoutPanel
             {

@@ -23,9 +23,9 @@ namespace CafeManagementSystem.Forms.Admin
         }
         private static readonly RoleOption[] RoleOptions =
         {
-            new(1, "1 - Quản lý (Admin)", "Quản lý"),
-            new(2, "2 - Thu ngân (POS)", "Thu ngân"),
-            new(3, "3 - Pha chế (KDS)", "Pha chế")
+            new(1, "Quản lý cửa hàng", "Quản lý"),
+            new(2, "Thu ngân quầy", "Thu ngân"),
+            new(3, "Nhân viên pha chế", "Pha chế")
         };
 
         public UcAdminStaff()
@@ -43,8 +43,8 @@ namespace CafeManagementSystem.Forms.Admin
             Font = CafeTheme.FontBody(10f);
 
             var header = AdminUiHelper.CreatePageHeader(
-                "QUẢN LÝ NHÂN SỰ & PHÂN QUYỀN (RBAC)",
-                "UC18 • Quản lý hồ sơ nhân viên, cấp vai trò RoleID (1/2/3), khóa/mở tài khoản (chặn tự khóa/xóa Admin đang đăng nhập)");
+                "QUẢN LÝ NHÂN SỰ & PHÂN QUYỀN",
+                "Quản lý hồ sơ nhân viên, phân quyền chức vụ và trạng thái tài khoản");
 
             var host = new TableLayoutPanel
             {
@@ -150,7 +150,7 @@ namespace CafeManagementSystem.Forms.Admin
             rightCard.Controls.Add(txtPassword);
 
             fy += 68;
-            rightCard.Controls.Add(AdminUiHelper.CreateFieldLabel("Phân quyền RoleID *", fx, fy));
+            rightCard.Controls.Add(AdminUiHelper.CreateFieldLabel("Vai trò hệ thống *", fx, fy));
             cboRole = AdminUiHelper.CreateStyledComboBox(fx, fy + 24, 185);
             cboRole.Items.AddRange(RoleOptions);
             cboRole.SelectedIndex = 1;
@@ -238,7 +238,7 @@ namespace CafeManagementSystem.Forms.Admin
                         nv.HoTen,
                         nv.Username,
                         nv.SDT,
-                        $"{nv.ChucVu} (R{nv.RoleID})",
+                        nv.ChucVu,
                         nv.CaLamViec ?? "-",
                         nv.TrangThai ? "Hoạt động" : "Đã khóa");
 

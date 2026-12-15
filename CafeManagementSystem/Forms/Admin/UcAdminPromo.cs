@@ -32,8 +32,8 @@ namespace CafeManagementSystem.Forms.Admin
             Font = CafeTheme.FontBody(10f);
 
             var header = AdminUiHelper.CreatePageHeader(
-                "QUẢN LÝ CHƯƠNG TRÌNH KHUYẾN MÃI & VOUCHER",
-                "UC19 • Tạo, chỉnh sửa & theo dõi số lượt còn lại và thời hạn hiệu lực mã khuyến mãi (KHUYENMAI)");
+                "CHƯƠNG TRÌNH KHUYẾN MÃI & VOUCHER",
+                "Tạo và quản lý mã giảm giá, điều kiện áp dụng và lượt sử dụng");
 
             var host = new TableLayoutPanel
             {

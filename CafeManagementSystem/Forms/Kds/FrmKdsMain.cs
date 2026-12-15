@@ -54,7 +54,7 @@ namespace CafeManagementSystem.Forms.Kds
             SuspendLayout();
 
             var user = AppSession.CurrentUser!;
-            Text = "Màn hình Pha chế (KDS) — The UIT Coffee";
+            Text = "Quầy pha chế — The UIT Coffee";
             ClientSize = new Size(1340, 790);
             MinimumSize = new Size(1060, 640);
             StartPosition = FormStartPosition.CenterScreen;
@@ -66,7 +66,7 @@ namespace CafeManagementSystem.Forms.Kds
 
             var lblTitle = new Label
             {
-                Text = "BARISTA KDS • PHA CHẾ FIFO & DUYỆT ĐƠN",
+                Text = "QUẦY PHA CHẾ • DANH SÁCH ĐƠN CHẾ BIẾN",
                 UseMnemonic = false,
                 Font = CafeTheme.FontHeading(15.5f),
                 ForeColor = Color.White,
@@ -76,7 +76,8 @@ namespace CafeManagementSystem.Forms.Kds
 
             var lblUser = new Label
             {
-                Text = $"Pha chế: {user.FullName}  •  Nhóm SignalR: {user.SignalRGroup}",
+                Text = $"Nhân viên pha chế: {user.FullName}  •  Đang trong ca làm việc",
+                UseMnemonic = false,
                 Font = CafeTheme.FontSmall(9.2f),
                 ForeColor = CafeTheme.CaramelAccent,
                 Location = new Point(26, 44),
@@ -144,7 +145,7 @@ namespace CafeManagementSystem.Forms.Kds
 
             badgeConn = new PillBadge
             {
-                Text = SignalRService.IsConnected ? "● SignalR Online" : "● Offline",
+                Text = SignalRService.IsConnected ? "● Đang trực tuyến" : "● Mất kết nối",
                 FillColor = SignalRService.IsConnected ? CafeTheme.SuccessGreen : CafeTheme.WarningAmber,
                 Size = new Size(138, 28),
                 Margin = new Padding(0, 6, 4, 0)

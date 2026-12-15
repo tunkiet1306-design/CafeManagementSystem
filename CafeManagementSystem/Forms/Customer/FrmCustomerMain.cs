@@ -185,7 +185,7 @@ namespace CafeManagementSystem.Forms.Customer
 
             badgeConn = new PillBadge
             {
-                Text = SignalRService.IsConnected ? "● SignalR Online" : "● Offline",
+                Text = SignalRService.IsConnected ? "● Đang trực tuyến" : "● Mất kết nối",
                 FillColor = SignalRService.IsConnected ? CafeTheme.SuccessGreen : CafeTheme.WarningAmber,
                 Size = new Size(138, 28),
                 Dock = DockStyle.Right,

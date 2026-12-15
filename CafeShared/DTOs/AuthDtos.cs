@@ -6,6 +6,7 @@ namespace CafeShared.DTOs
 {
     public static class DeviceModes
     {
+        public const string Auto = "Auto";
         public const string ClientKhachHang = "ClientKhachHang";
         public const string ClientQuanLy = "ClientQuanLy";
         public const string ClientKDS = "ClientKDS";
@@ -14,7 +15,7 @@ namespace CafeShared.DTOs
     {
         public string Identifier { get; set; } = string.Empty; // Username, SĐT hoặc Email
         public string Password { get; set; } = string.Empty;
-        public string DeviceMode { get; set; } = DeviceModes.ClientKhachHang;
+        public string DeviceMode { get; set; } = DeviceModes.Auto;
     }
 
     public class LoginResponse
