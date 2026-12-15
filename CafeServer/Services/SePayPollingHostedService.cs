@@ -25,7 +25,9 @@ namespace CafeServer.Services
                 {
                     if (_sePay.IsEnabled && _sessionStore.HasPendingSessions)
                     {
-                        var pending = _sessionStore.GetAllPendingSessions();
+                        var pending = _sessionStore.GetAllPendingSessions()
+                            .Where(s => s.Provider == "SePay")
+                            .ToList();
                         if (pending.Count > 0)
                         {
                             var transactions = await _sePay.FetchRecentTransactionsAsync(stoppingToken);
@@ -40,7 +42,6 @@ namespace CafeServer.Services
                                     if (!_sessionStore.TryTakePendingSession(session.TxnRef, out var lockedSession) || lockedSession == null)
                                         continue;
 
-                                    _sePay.MarkTransactionConsumed(matched.Id);
                                     string refNo = string.IsNullOrWhiteSpace(matched.ReferenceNumber) ? matched.Id : matched.ReferenceNumber;
 
                                     Console.WriteLine($"[SEPAY AUTO-MATCH] Bàn {lockedSession.MaBan} | Mã {lockedSession.TxnRef} | +{matched.AmountIn:N0} đ | Ref={refNo}");
@@ -56,6 +57,7 @@ namespace CafeServer.Services
                                     }
                                     else
                                     {
+                                        _sePay.MarkTransactionConsumed(matched.Id);
                                         Console.WriteLine($"[SEPAY SETTLED] {res.Message}");
                                     }
                                 }

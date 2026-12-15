@@ -63,6 +63,8 @@ namespace CafeServer.Controllers
 
             if (string.IsNullOrWhiteSpace(name) || string.IsNullOrWhiteSpace(unit))
                 return BadRequest(ApiResponse<IngredientDto>.Fail("Tên nguyên liệu và đơn vị tính không được để trống."));
+            if (name.Length > 100 || unit.Length > 20)
+                return BadRequest(ApiResponse<IngredientDto>.Fail("Tên nguyên liệu tối đa 100 ký tự và đơn vị tính tối đa 20 ký tự."));
 
             if (req.SoLuongTon < 0 || req.MucToiThieu < 0)
                 return BadRequest(ApiResponse<IngredientDto>.Fail("Số lượng tồn và mức tối thiểu không được âm."));
@@ -101,6 +103,8 @@ namespace CafeServer.Controllers
 
             if (string.IsNullOrWhiteSpace(name) || string.IsNullOrWhiteSpace(unit))
                 return BadRequest(ApiResponse<IngredientDto>.Fail("Tên nguyên liệu và đơn vị tính không được để trống."));
+            if (name.Length > 100 || unit.Length > 20)
+                return BadRequest(ApiResponse<IngredientDto>.Fail("Tên nguyên liệu tối đa 100 ký tự và đơn vị tính tối đa 20 ký tự."));
 
             if (req.SoLuongTon < 0 || req.MucToiThieu < 0)
                 return BadRequest(ApiResponse<IngredientDto>.Fail("Số lượng tồn và mức tối thiểu không được âm."));

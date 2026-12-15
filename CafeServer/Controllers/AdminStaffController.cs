@@ -40,6 +40,38 @@ namespace CafeServer.Controllers
             TrangThai = nv.TrangThai
         };
 
+        private static string? ValidateStaffFields(
+            UpsertStaffRequest req,
+            out string hoTen,
+            out string sdt,
+            out string username,
+            out string chucVu,
+            out string? caLamViec)
+        {
+            hoTen = req.HoTen?.Trim() ?? string.Empty;
+            sdt = req.SDT?.Trim() ?? string.Empty;
+            username = req.Username?.Trim() ?? string.Empty;
+            chucVu = string.IsNullOrWhiteSpace(req.ChucVu) ? DefaultChucVuByRole(req.RoleID) : req.ChucVu.Trim();
+            caLamViec = string.IsNullOrWhiteSpace(req.CaLamViec) ? null : req.CaLamViec.Trim();
+
+            if (string.IsNullOrWhiteSpace(hoTen) || string.IsNullOrWhiteSpace(sdt) || string.IsNullOrWhiteSpace(username))
+                return "Họ tên, SĐT và Username không được để trống.";
+            if (hoTen.Length > 100)
+                return "Họ tên không được vượt quá 100 ký tự.";
+            if (sdt.Length > 15)
+                return "Số điện thoại không được vượt quá 15 ký tự.";
+            if (username.Length > 50)
+                return "Tên đăng nhập không được vượt quá 50 ký tự.";
+            if (chucVu.Length > 50)
+                return "Chức vụ không được vượt quá 50 ký tự.";
+            if (caLamViec?.Length > 30)
+                return "Ca làm việc không được vượt quá 30 ký tự.";
+            if (req.RoleID is < 1 or > 3)
+                return "RoleID phải là 1 (Quản lý), 2 (Thu ngân) hoặc 3 (Pha chế).";
+
+            return null;
+        }
+
         [HttpGet]
         public async Task<IActionResult> GetAll([FromQuery] string? keyword)
         {
@@ -73,19 +105,12 @@ namespace CafeServer.Controllers
         [HttpPost]
         public async Task<IActionResult> CreateStaff([FromBody] UpsertStaffRequest req)
         {
-            string hoTen = req.HoTen?.Trim() ?? string.Empty;
-            string sdt = req.SDT?.Trim() ?? string.Empty;
-            string username = req.Username?.Trim() ?? string.Empty;
+            if (ValidateStaffFields(req, out string hoTen, out string sdt, out string username, out string chucVu, out string? caLamViec) is { } validationError)
+                return BadRequest(ApiResponse<StaffDto>.Fail(validationError));
+
             string password = req.Password ?? string.Empty;
-
-            if (string.IsNullOrWhiteSpace(hoTen) || string.IsNullOrWhiteSpace(sdt) || string.IsNullOrWhiteSpace(username))
-                return BadRequest(ApiResponse<StaffDto>.Fail("Họ tên, SĐT và Username không được để trống."));
-
             if (string.IsNullOrWhiteSpace(password) || password.Length < 4)
                 return BadRequest(ApiResponse<StaffDto>.Fail("Mật khẩu tài khoản mới phải có ít nhất 4 ký tự."));
-
-            if (req.RoleID is < 1 or > 3)
-                return BadRequest(ApiResponse<StaffDto>.Fail("RoleID phải là 1 (Quản lý), 2 (Thu ngân) hoặc 3 (Pha chế)."));
 
             bool usernameExists = await _db.NhanViens.AnyAsync(nv => nv.Username.ToLower() == username.ToLower());
             if (usernameExists)
@@ -100,10 +125,10 @@ namespace CafeServer.Controllers
                 HoTen = hoTen,
                 SDT = sdt,
                 RoleID = req.RoleID,
-                ChucVu = string.IsNullOrWhiteSpace(req.ChucVu) ? DefaultChucVuByRole(req.RoleID) : req.ChucVu.Trim(),
+                ChucVu = chucVu,
                 Username = username,
                 Password = PasswordHelper.HashSha256(password),
-                CaLamViec = string.IsNullOrWhiteSpace(req.CaLamViec) ? null : req.CaLamViec.Trim(),
+                CaLamViec = caLamViec,
                 TrangThai = req.TrangThai
             };
 
@@ -120,17 +145,11 @@ namespace CafeServer.Controllers
             if (entity == null)
                 return NotFound(ApiResponse<StaffDto>.Fail("Không tìm thấy nhân viên."));
 
-            string hoTen = req.HoTen?.Trim() ?? string.Empty;
-            string sdt = req.SDT?.Trim() ?? string.Empty;
-            string username = req.Username?.Trim() ?? string.Empty;
+            if (ValidateStaffFields(req, out string hoTen, out string sdt, out string username, out string chucVu, out string? caLamViec) is { } validationError)
+                return BadRequest(ApiResponse<StaffDto>.Fail(validationError));
 
-            if (string.IsNullOrWhiteSpace(hoTen) || string.IsNullOrWhiteSpace(sdt) || string.IsNullOrWhiteSpace(username))
-                return BadRequest(ApiResponse<StaffDto>.Fail("Họ tên, SĐT và Username không được để trống."));
-
-            if (req.RoleID is < 1 or > 3)
-                return BadRequest(ApiResponse<StaffDto>.Fail("RoleID phải là 1 (Quản lý), 2 (Thu ngân) hoặc 3 (Pha chế)."));
-
-            if (currentAdminId.HasValue && maNV == currentAdminId.Value)
+            int? callerAdminId = CallerClaimsHelper.GetUserId(User) ?? currentAdminId;
+            if (callerAdminId.HasValue && maNV == callerAdminId.Value)
             {
                 if (!req.TrangThai)
                     return BadRequest(ApiResponse<StaffDto>.Fail("Không thể tự khóa tài khoản Quản lý đang đăng nhập!"));
@@ -149,9 +168,9 @@ namespace CafeServer.Controllers
             entity.HoTen = hoTen;
             entity.SDT = sdt;
             entity.RoleID = req.RoleID;
-            entity.ChucVu = string.IsNullOrWhiteSpace(req.ChucVu) ? DefaultChucVuByRole(req.RoleID) : req.ChucVu.Trim();
+            entity.ChucVu = chucVu;
             entity.Username = username;
-            entity.CaLamViec = string.IsNullOrWhiteSpace(req.CaLamViec) ? null : req.CaLamViec.Trim();
+            entity.CaLamViec = caLamViec;
             entity.TrangThai = req.TrangThai;
 
             if (!string.IsNullOrWhiteSpace(req.Password))
@@ -168,7 +187,8 @@ namespace CafeServer.Controllers
         [HttpPost("{maNV}/toggle-status")]
         public async Task<IActionResult> ToggleStatus(int maNV, [FromBody] ToggleStaffStatusRequest req)
         {
-            if (maNV == req.CurrentAdminId && !req.TrangThai)
+            int callerAdminId = CallerClaimsHelper.GetUserId(User) ?? req.CurrentAdminId;
+            if (maNV == callerAdminId && !req.TrangThai)
                 return BadRequest(ApiResponse<StaffDto>.Fail("Không thể tự khóa tài khoản Quản lý đang đăng nhập!"));
 
             var entity = await _db.NhanViens.FindAsync(maNV);
@@ -191,15 +211,20 @@ namespace CafeServer.Controllers
             if (req.RoleID is < 1 or > 3)
                 return BadRequest(ApiResponse<StaffDto>.Fail("RoleID phải là 1, 2 hoặc 3."));
 
-            if (maNV == req.CurrentAdminId && req.RoleID != 1)
+            int callerAdminId = CallerClaimsHelper.GetUserId(User) ?? req.CurrentAdminId;
+            if (maNV == callerAdminId && req.RoleID != 1)
                 return BadRequest(ApiResponse<StaffDto>.Fail("Không thể tự thay đổi quyền của tài khoản Quản lý đang đăng nhập!"));
 
             var entity = await _db.NhanViens.FindAsync(maNV);
             if (entity == null)
                 return NotFound(ApiResponse<StaffDto>.Fail("Không tìm thấy nhân viên."));
 
+            string chucVu = string.IsNullOrWhiteSpace(req.ChucVu) ? DefaultChucVuByRole(req.RoleID) : req.ChucVu.Trim();
+            if (chucVu.Length > 50)
+                return BadRequest(ApiResponse<StaffDto>.Fail("Chức vụ không được vượt quá 50 ký tự."));
+
             entity.RoleID = req.RoleID;
-            entity.ChucVu = string.IsNullOrWhiteSpace(req.ChucVu) ? DefaultChucVuByRole(req.RoleID) : req.ChucVu.Trim();
+            entity.ChucVu = chucVu;
             await _db.SaveChangesAsync();
 
             return Ok(ApiResponse<StaffDto>.Ok(ToDto(entity), $"Đã cập nhật phân quyền cho '{entity.HoTen}'."));
@@ -208,7 +233,8 @@ namespace CafeServer.Controllers
         [HttpDelete("{maNV}")]
         public async Task<IActionResult> DeleteStaff(int maNV, [FromQuery] int? currentAdminId)
         {
-            if (currentAdminId.HasValue && maNV == currentAdminId.Value)
+            int? callerAdminId = CallerClaimsHelper.GetUserId(User) ?? currentAdminId;
+            if (callerAdminId.HasValue && maNV == callerAdminId.Value)
                 return BadRequest(ApiResponse<bool>.Fail("Không thể tự xóa tài khoản Quản lý đang đăng nhập!"));
 
             var entity = await _db.NhanViens.FindAsync(maNV);

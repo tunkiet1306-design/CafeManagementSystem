@@ -1,6 +1,7 @@
 using CafeServer.Data;
 using CafeServer.Hubs;
 using CafeServer.Models;
+using CafeServer.Services;
 using CafeShared.Constants;
 using CafeShared.DTOs;
 using Microsoft.AspNetCore.Authorization;
@@ -51,6 +52,8 @@ namespace CafeServer.Controllers
             string name = req.TenDM?.Trim() ?? string.Empty;
             if (string.IsNullOrWhiteSpace(name))
                 return BadRequest(ApiResponse<CategoryDto>.Fail("Tên danh mục không được để trống."));
+            if (name.Length > 100)
+                return BadRequest(ApiResponse<CategoryDto>.Fail("Tên danh mục tối đa 100 ký tự."));
 
             bool exists = await _db.DanhMucMons.AnyAsync(c => c.TenDM.ToLower() == name.ToLower());
             if (exists)
@@ -76,6 +79,8 @@ namespace CafeServer.Controllers
             string name = req.TenDM?.Trim() ?? string.Empty;
             if (string.IsNullOrWhiteSpace(name))
                 return BadRequest(ApiResponse<CategoryDto>.Fail("Tên danh mục không được để trống."));
+            if (name.Length > 100)
+                return BadRequest(ApiResponse<CategoryDto>.Fail("Tên danh mục tối đa 100 ký tự."));
 
             bool duplicate = await _db.DanhMucMons.AnyAsync(c => c.MaDM != maDM && c.TenDM.ToLower() == name.ToLower());
             if (duplicate)
@@ -148,6 +153,10 @@ namespace CafeServer.Controllers
             string name = req.TenMon?.Trim() ?? string.Empty;
             if (string.IsNullOrWhiteSpace(name))
                 return BadRequest(ApiResponse<MenuItemDto>.Fail("Tên món không được để trống."));
+            if (name.Length > 100)
+                return BadRequest(ApiResponse<MenuItemDto>.Fail("Tên món tối đa 100 ký tự."));
+            if (!string.IsNullOrWhiteSpace(req.HinhAnh) && req.HinhAnh.Trim().Length > 255)
+                return BadRequest(ApiResponse<MenuItemDto>.Fail("Đường dẫn ảnh tối đa 255 ký tự."));
 
             if (req.DonGia <= 0)
                 return BadRequest(ApiResponse<MenuItemDto>.Fail("Đơn giá món phải lớn hơn 0."));
@@ -199,6 +208,10 @@ namespace CafeServer.Controllers
             string name = req.TenMon?.Trim() ?? string.Empty;
             if (string.IsNullOrWhiteSpace(name))
                 return BadRequest(ApiResponse<MenuItemDto>.Fail("Tên món không được để trống."));
+            if (name.Length > 100)
+                return BadRequest(ApiResponse<MenuItemDto>.Fail("Tên món tối đa 100 ký tự."));
+            if (!string.IsNullOrWhiteSpace(req.HinhAnh) && req.HinhAnh.Trim().Length > 255)
+                return BadRequest(ApiResponse<MenuItemDto>.Fail("Đường dẫn ảnh tối đa 255 ký tự."));
 
             if (req.DonGia <= 0)
                 return BadRequest(ApiResponse<MenuItemDto>.Fail("Đơn giá món phải lớn hơn 0."));
@@ -317,6 +330,10 @@ namespace CafeServer.Controllers
             string name = req.TenTopping?.Trim() ?? string.Empty;
             if (string.IsNullOrWhiteSpace(name))
                 return BadRequest(ApiResponse<ToppingDto>.Fail("Tên topping không được để trống."));
+            if (name.Length > 100)
+                return BadRequest(ApiResponse<ToppingDto>.Fail("Tên topping tối đa 100 ký tự."));
+            if (name.Contains(',') || name.Contains('|'))
+                return BadRequest(ApiResponse<ToppingDto>.Fail("Tên topping không được chứa dấu phẩy (,) hoặc ký tự '|'."));
 
             if (req.DonGia < 0)
                 return BadRequest(ApiResponse<ToppingDto>.Fail("Đơn giá topping không được âm."));
@@ -325,11 +342,18 @@ namespace CafeServer.Controllers
             if (exists)
                 return Conflict(ApiResponse<ToppingDto>.Fail($"Topping '{name}' đã tồn tại."));
 
+            var catIds = req.CategoryIds?.Distinct().ToList() ?? new List<int>();
+            if (catIds.Count > 0)
+            {
+                var validCatCount = await _db.DanhMucMons.CountAsync(d => catIds.Contains(d.MaDM));
+                if (validCatCount != catIds.Count)
+                    return BadRequest(ApiResponse<ToppingDto>.Fail("Một hoặc nhiều danh mục áp dụng không tồn tại."));
+            }
+
             var entity = new Topping { TenTopping = name, DonGia = req.DonGia };
             _db.Toppings.Add(entity);
             await _db.SaveChangesAsync();
 
-            var catIds = req.CategoryIds?.Distinct().ToList() ?? new List<int>();
             foreach (int dm in catIds)
                 _db.DanhMucToppings.Add(new DanhMucTopping { MaDM = dm, MaTopping = entity.MaTopping });
             if (catIds.Count > 0)
@@ -352,6 +376,10 @@ namespace CafeServer.Controllers
             string name = req.TenTopping?.Trim() ?? string.Empty;
             if (string.IsNullOrWhiteSpace(name))
                 return BadRequest(ApiResponse<ToppingDto>.Fail("Tên topping không được để trống."));
+            if (name.Length > 100)
+                return BadRequest(ApiResponse<ToppingDto>.Fail("Tên topping tối đa 100 ký tự."));
+            if (name.Contains(',') || name.Contains('|'))
+                return BadRequest(ApiResponse<ToppingDto>.Fail("Tên topping không được chứa dấu phẩy (,) hoặc ký tự '|'."));
 
             if (req.DonGia < 0)
                 return BadRequest(ApiResponse<ToppingDto>.Fail("Đơn giá topping không được âm."));
@@ -360,15 +388,38 @@ namespace CafeServer.Controllers
             if (duplicate)
                 return Conflict(ApiResponse<ToppingDto>.Fail($"Topping '{name}' đã tồn tại."));
 
-            entity.TenTopping = name;
-            entity.DonGia = req.DonGia;
+            if (!entity.TenTopping.Equals(name, StringComparison.Ordinal))
+            {
+                var activeNotes = await (
+                    from c in _db.ChiTietHoaDons
+                    join h in _db.HoaDons on c.MaHD equals h.MaHD
+                    where (h.TrangThaiDon == OrderStatus.ChoXacNhan || h.TrangThaiDon == OrderStatus.DangPhaChe)
+                          && c.GhiChu != null
+                    select c.GhiChu
+                ).ToListAsync();
+
+                bool inActiveOrder = activeNotes.Any(g =>
+                    OrderIngredientHelper.ExtractStructuredToppingNames(g)
+                        .Any(n => n.Equals(entity.TenTopping, StringComparison.OrdinalIgnoreCase)));
+
+                if (inActiveOrder)
+                    return Conflict(ApiResponse<ToppingDto>.Fail(
+                        $"Topping '{entity.TenTopping}' đang có trong đơn hàng Chờ xác nhận hoặc Đang pha chế, không thể đổi tên lúc này."));
+            }
 
             List<int> catIds;
             if (req.CategoryIds != null)
             {
+                catIds = req.CategoryIds.Distinct().ToList();
+                if (catIds.Count > 0)
+                {
+                    var validCatCount = await _db.DanhMucMons.CountAsync(d => catIds.Contains(d.MaDM));
+                    if (validCatCount != catIds.Count)
+                        return BadRequest(ApiResponse<ToppingDto>.Fail("Một hoặc nhiều danh mục áp dụng không tồn tại."));
+                }
+
                 var oldCats = await _db.DanhMucToppings.Where(x => x.MaTopping == maTopping).ToListAsync();
                 _db.DanhMucToppings.RemoveRange(oldCats);
-                catIds = req.CategoryIds.Distinct().ToList();
                 foreach (int dm in catIds)
                     _db.DanhMucToppings.Add(new DanhMucTopping { MaDM = dm, MaTopping = maTopping });
             }
@@ -376,6 +427,9 @@ namespace CafeServer.Controllers
             {
                 catIds = await _db.DanhMucToppings.Where(x => x.MaTopping == maTopping).Select(x => x.MaDM).ToListAsync();
             }
+
+            entity.TenTopping = name;
+            entity.DonGia = req.DonGia;
 
             await _db.SaveChangesAsync();
             await BroadcastRefreshMenuAsync();
@@ -391,6 +445,21 @@ namespace CafeServer.Controllers
             var entity = await _db.Toppings.FindAsync(maTopping);
             if (entity == null)
                 return NotFound(ApiResponse<bool>.Fail("Không tìm thấy topping."));
+
+            var activeNotes = await (
+                from c in _db.ChiTietHoaDons
+                join h in _db.HoaDons on c.MaHD equals h.MaHD
+                where (h.TrangThaiDon == OrderStatus.ChoXacNhan || h.TrangThaiDon == OrderStatus.DangPhaChe)
+                      && c.GhiChu != null
+                select c.GhiChu
+            ).ToListAsync();
+
+            bool inActiveOrder = activeNotes.Any(g =>
+                OrderIngredientHelper.ExtractStructuredToppingNames(g)
+                    .Any(n => n.Equals(entity.TenTopping, StringComparison.OrdinalIgnoreCase)));
+
+            if (inActiveOrder)
+                return Conflict(ApiResponse<bool>.Fail($"Topping '{entity.TenTopping}' đang được dùng trong đơn hàng Chờ xác nhận hoặc Đang pha chế, không thể xóa lúc này."));
 
             var strategy = _db.Database.CreateExecutionStrategy();
             await strategy.ExecuteAsync(async () =>

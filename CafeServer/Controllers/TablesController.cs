@@ -20,12 +20,18 @@ namespace CafeServer.Controllers
         private readonly CafeDbContext _db;
         private readonly IHubContext<CafeHub> _hub;
         private readonly VnPayService _vnPay;
+        private readonly TableSessionRegistry _tableSessions;
 
-        public TablesController(CafeDbContext db, IHubContext<CafeHub> hub, VnPayService vnPay)
+        public TablesController(
+            CafeDbContext db,
+            IHubContext<CafeHub> hub,
+            VnPayService vnPay,
+            TableSessionRegistry tableSessions)
         {
             _db = db;
             _hub = hub;
             _vnPay = vnPay;
+            _tableSessions = tableSessions;
         }
 
         [HttpGet]
@@ -46,15 +52,21 @@ namespace CafeServer.Controllers
 
             var rawTables = await _db.Bans.OrderBy(b => b.MaBan).ToListAsync();
 
-            // Tự động phục hồi bàn kẹt trạng thái (không có đơn hoạt động & không có khách đang kết nối)
+            // Tự động phục hồi bàn kẹt trạng thái (không có đơn hoạt động, không có khách đang kết nối, và quá grace period)
             var healed = new List<Ban>();
             foreach (var b in rawTables)
             {
+                var sessionStart = _tableSessions.GetSessionStart(b.MaBan);
+                bool withinGrace = sessionStart.HasValue && (DateTime.UtcNow - sessionStart.Value) < TimeSpan.FromSeconds(60);
                 if (b.TrangThai != TableStatus.Trong
+                    && b.TrangThai != TableStatus.DatTruoc
                     && !activeTableSet.Contains(b.MaBan)
-                    && !CafeHub.HasActiveConnectionOnTable(b.MaBan))
+                    && !CafeHub.HasActiveConnectionOnTable(b.MaBan)
+                    && !CafeHub.IsTableInReconnectGrace(b.MaBan)
+                    && !withinGrace)
                 {
                     b.TrangThai = TableStatus.Trong;
+                    _tableSessions.RemoveTable(b.MaBan);
                     healed.Add(b);
                 }
             }
@@ -72,7 +84,7 @@ namespace CafeServer.Controllers
                 TrangThai = b.TrangThai,
                 ActiveCustomerId = b.TrangThai == TableStatus.Trong
                     ? null
-                    : ownerMap.GetValueOrDefault(b.MaBan)
+                    : (ownerMap.GetValueOrDefault(b.MaBan) ?? _tableSessions.GetOwner(b.MaBan))
             }).ToList();
 
             return Ok(ApiResponse<List<TableDto>>.Ok(tables));
@@ -82,9 +94,20 @@ namespace CafeServer.Controllers
         [HttpGet("active-for-customer/{maKH}")]
         public async Task<IActionResult> GetActiveTableForCustomer(int maKH)
         {
+            int effectiveMaKH = maKH;
+            if (!CallerClaimsHelper.IsStaff(User))
+            {
+                int? callerId = CallerClaimsHelper.GetUserId(User);
+                if (callerId == null || callerId <= 0)
+                    return Unauthorized(ApiResponse<TableDto?>.Fail("Phiên đăng nhập không hợp lệ."));
+                if (maKH > 0 && maKH != callerId.Value)
+                    return StatusCode(403, ApiResponse<TableDto?>.Fail("Bạn không có quyền xem phiên bàn của khách hàng khác."));
+                effectiveMaKH = callerId.Value;
+            }
+
             var activeOrder = await _db.HoaDons
                 .Include(h => h.Ban)
-                .Where(h => h.MaKH == maKH
+                .Where(h => h.MaKH == effectiveMaKH
                             && h.TrangThaiDon != OrderStatus.DaThanhToan
                             && h.TrangThaiDon != OrderStatus.DaHuy)
                 .OrderByDescending(h => h.NgayLap)
@@ -93,12 +116,14 @@ namespace CafeServer.Controllers
             if (activeOrder?.Ban == null)
                 return Ok(ApiResponse<TableDto?>.Ok(null, "Khách chưa có bàn đang phục vụ."));
 
+            _tableSessions.SetOwner(activeOrder.Ban.MaBan, effectiveMaKH, preserveExistingStart: true);
+
             return Ok(ApiResponse<TableDto?>.Ok(new TableDto
             {
                 MaBan = activeOrder.Ban.MaBan,
                 TenBan = activeOrder.Ban.TenBan,
                 TrangThai = activeOrder.Ban.TrangThai,
-                ActiveCustomerId = maKH
+                ActiveCustomerId = effectiveMaKH
             }));
         }
 
@@ -119,11 +144,17 @@ namespace CafeServer.Controllers
             var healed = new List<Ban>();
             foreach (var b in tables)
             {
+                var sessionStart = _tableSessions.GetSessionStart(b.MaBan);
+                bool withinGrace = sessionStart.HasValue && (DateTime.UtcNow - sessionStart.Value) < TimeSpan.FromSeconds(60);
                 if (b.TrangThai != TableStatus.Trong
+                    && b.TrangThai != TableStatus.DatTruoc
                     && !activeTableSet.Contains(b.MaBan)
-                    && !CafeHub.HasActiveConnectionOnTable(b.MaBan))
+                    && !CafeHub.HasActiveConnectionOnTable(b.MaBan)
+                    && !CafeHub.IsTableInReconnectGrace(b.MaBan)
+                    && !withinGrace)
                 {
                     b.TrangThai = TableStatus.Trong;
+                    _tableSessions.RemoveTable(b.MaBan);
                     healed.Add(b);
                 }
             }
@@ -167,6 +198,18 @@ namespace CafeServer.Controllers
         [HttpPost("select")]
         public async Task<IActionResult> SelectTable([FromBody] SelectTableRequest req)
         {
+            bool isStaff = CallerClaimsHelper.IsStaff(User);
+            int? callerId = CallerClaimsHelper.GetUserId(User);
+            if (!isStaff)
+            {
+                if (callerId == null || callerId <= 0)
+                    return Unauthorized(ApiResponse<TableDto>.Fail("Phiên đăng nhập không hợp lệ."));
+                if (req.MaKH > 0 && req.MaKH != callerId.Value)
+                    return StatusCode(403, ApiResponse<TableDto>.Fail("Bạn không thể chọn bàn thay cho khách hàng khác."));
+            }
+
+            int effectiveCustomerId = !isStaff ? callerId!.Value : Math.Max(0, req.MaKH);
+
             var strategy = _db.Database.CreateExecutionStrategy();
             try
             {
@@ -194,11 +237,37 @@ namespace CafeServer.Controllers
                                 h.TrangThaiDon != OrderStatus.DaThanhToan &&
                                 h.TrangThaiDon != OrderStatus.DaHuy);
 
-                            if (!hasAnyActiveOrder && !CafeHub.HasActiveConnectionOnTable(table.MaBan))
+                            bool ownedByCaller = effectiveCustomerId > 0
+                                && await _tableSessions.IsTableOwnedByCustomerAsync(_db, table.MaBan, effectiveCustomerId);
+
+                            // Cho phép chính khách hàng đã đặt đơn / đang giữ phiên tại bàn này quay lại phiên
+                            if (ownedByCaller)
                             {
-                                // Bàn bị kẹt từ phiên trước (đơn đã hủy hết) -> cho phép chiếm lại sạch sẽ
+                                _tableSessions.SetOwner(table.MaBan, effectiveCustomerId, preserveExistingStart: true);
+                                await tx.CommitAsync();
+                                return Ok(ApiResponse<TableDto>.Ok(new TableDto
+                                {
+                                    MaBan = table.MaBan,
+                                    TenBan = table.TenBan,
+                                    TrangThai = table.TrangThai,
+                                    ActiveCustomerId = effectiveCustomerId
+                                }, $"Chào mừng quay lại {table.TenBan}!"));
+                            }
+
+                            bool hasDifferentOwner = effectiveCustomerId > 0
+                                ? await _tableSessions.HasDifferentOwnerAsync(_db, table.MaBan, effectiveCustomerId)
+                                : _tableSessions.GetOwner(table.MaBan).HasValue;
+
+                            if (!hasAnyActiveOrder
+                                && !CafeHub.HasActiveConnectionOnTable(table.MaBan)
+                                && !CafeHub.IsTableInReconnectGrace(table.MaBan)
+                                && !hasDifferentOwner)
+                            {
+                                // Bàn bị kẹt từ phiên trước (đơn đã hủy hết và không còn phiên chủ sở hữu) -> cho phép chiếm lại sạch sẽ
                                 table.TrangThai = TableStatus.DangPhucVu;
                                 await _db.SaveChangesAsync();
+                                if (effectiveCustomerId > 0)
+                                    _tableSessions.SetOwner(table.MaBan, effectiveCustomerId, preserveExistingStart: false);
                                 await tx.CommitAsync();
                                 await BroadcastTableStatusAsync(table);
                                 return Ok(ApiResponse<TableDto>.Ok(new TableDto
@@ -206,27 +275,8 @@ namespace CafeServer.Controllers
                                     MaBan = table.MaBan,
                                     TenBan = table.TenBan,
                                     TrangThai = table.TrangThai,
-                                    ActiveCustomerId = req.MaKH
+                                    ActiveCustomerId = effectiveCustomerId > 0 ? effectiveCustomerId : null
                                 }, $"Bạn đã chọn {table.TenBan} thành công!"));
-                            }
-
-                            // Cho phép chính khách hàng đã đặt đơn tại bàn này quay lại phiên theo dõi đơn / thanh toán
-                            bool isOwnActiveTable = req.MaKH > 0 && await _db.HoaDons.AnyAsync(h =>
-                                h.MaBan == table.MaBan &&
-                                h.MaKH == req.MaKH &&
-                                h.TrangThaiDon != OrderStatus.DaThanhToan &&
-                                h.TrangThaiDon != OrderStatus.DaHuy);
-
-                            if (isOwnActiveTable)
-                            {
-                                await tx.CommitAsync();
-                                return Ok(ApiResponse<TableDto>.Ok(new TableDto
-                                {
-                                    MaBan = table.MaBan,
-                                    TenBan = table.TenBan,
-                                    TrangThai = table.TrangThai,
-                                    ActiveCustomerId = req.MaKH
-                                }, $"Chào mừng quay lại {table.TenBan}!"));
                             }
 
                             await tx.RollbackAsync();
@@ -235,6 +285,8 @@ namespace CafeServer.Controllers
 
                         table.TrangThai = TableStatus.DangPhucVu;
                         await _db.SaveChangesAsync();
+                        if (effectiveCustomerId > 0)
+                            _tableSessions.SetOwner(table.MaBan, effectiveCustomerId, preserveExistingStart: false);
                         await tx.CommitAsync();
 
                         await BroadcastTableStatusAsync(table);
@@ -244,7 +296,7 @@ namespace CafeServer.Controllers
                             MaBan = table.MaBan,
                             TenBan = table.TenBan,
                             TrangThai = table.TrangThai,
-                            ActiveCustomerId = req.MaKH
+                            ActiveCustomerId = effectiveCustomerId > 0 ? effectiveCustomerId : null
                         }, $"Bạn đã chọn {table.TenBan} thành công!"));
                     }
                     catch
@@ -264,7 +316,8 @@ namespace CafeServer.Controllers
         [HttpPost("release/{maBan}")]
         public async Task<IActionResult> ReleaseTable(int maBan, [FromQuery] bool force = false)
         {
-            bool isStaff = User.IsInRole("1") || User.IsInRole("2");
+            bool isStaff = CallerClaimsHelper.IsManagerOrCashier(User);
+            int? callerId = CallerClaimsHelper.GetUserId(User);
             var cancelledOrderIds = new List<int>();
             Ban? releasedTable = null;
 
@@ -288,6 +341,17 @@ namespace CafeServer.Controllers
                             return NotFound(ApiResponse<string>.Fail("Không tìm thấy bàn."));
                         }
 
+                        if (!isStaff)
+                        {
+                            bool ownsTable = callerId.HasValue
+                                && await _tableSessions.IsTableOwnedByCustomerAsync(_db, maBan, callerId.Value);
+                            if (!ownsTable)
+                            {
+                                await tx.RollbackAsync();
+                                return StatusCode(403, ApiResponse<string>.Fail("Bạn không có quyền giải phóng bàn này."));
+                            }
+                        }
+
                         var activeOrders = await _db.HoaDons
                             .Include(h => h.ChiTietHoaDons)
                             .Where(h => h.MaBan == maBan
@@ -308,7 +372,7 @@ namespace CafeServer.Controllers
                             {
                                 if (hd.TrangThaiDon == OrderStatus.DangPhaChe)
                                 {
-                                    await RefundIngredientsInternalAsync(hd.ChiTietHoaDons);
+                                    await OrderIngredientHelper.RefundIngredientsAsync(_db, hd.ChiTietHoaDons);
                                 }
                                 hd.TrangThaiDon = OrderStatus.DaHuy;
                                 hd.DaPhaCheXong = true;
@@ -346,6 +410,7 @@ namespace CafeServer.Controllers
             if (releasedTable == null)
                 return NotFound(ApiResponse<string>.Fail("Không tìm thấy bàn."));
 
+            _tableSessions.RemoveTable(maBan);
             _vnPay.RemovePendingSessionsForTable(maBan);
             CafeHub.ClearTableConnections(maBan);
             await BroadcastTableStatusAsync(releasedTable);
@@ -440,6 +505,7 @@ namespace CafeServer.Controllers
                         await _db.SaveChangesAsync();
                         await tx.CommitAsync();
 
+                        _tableSessions.TransferOwner(fromTable.MaBan, toTable.MaBan, isMerge: false);
                         _vnPay.TransferPendingSessions(fromTable.MaBan, toTable.MaBan);
                         CafeHub.MoveTableConnections(fromTable.MaBan, toTable.MaBan);
 
@@ -457,6 +523,7 @@ namespace CafeServer.Controllers
                         };
                         await _hub.Clients.Group(SignalREvents.TableGroup(fromTable.MaBan)).SendAsync(SignalREvents.NotifyTableTransferred, transferEvt);
                         await _hub.Clients.Group(SignalREvents.GroupQuanLy).SendAsync(SignalREvents.NotifyTableTransferred, transferEvt);
+                        await _hub.Clients.Group(SignalREvents.GroupKDS).SendAsync(SignalREvents.NotifyTableTransferred, transferEvt);
 
                         Console.WriteLine($"[TABLE] Chuyen ban: {fromTable.TenBan} -> {toTable.TenBan} ({activeOrders.Count} don)");
                         return Ok(ApiResponse<string>.Ok("OK", $"Đã chuyển toàn bộ đơn từ {fromTable.TenBan} sang {toTable.TenBan} thành công!"));
@@ -524,6 +591,7 @@ namespace CafeServer.Controllers
                         await _db.SaveChangesAsync();
                         await tx.CommitAsync();
 
+                        _tableSessions.TransferOwner(fromTable.MaBan, toTable.MaBan, isMerge: true);
                         _vnPay.TransferPendingSessions(fromTable.MaBan, toTable.MaBan);
                         CafeHub.MoveTableConnections(fromTable.MaBan, toTable.MaBan);
 
@@ -541,6 +609,7 @@ namespace CafeServer.Controllers
                         };
                         await _hub.Clients.Group(SignalREvents.TableGroup(fromTable.MaBan)).SendAsync(SignalREvents.NotifyTableTransferred, mergeEvt);
                         await _hub.Clients.Group(SignalREvents.GroupQuanLy).SendAsync(SignalREvents.NotifyTableTransferred, mergeEvt);
+                        await _hub.Clients.Group(SignalREvents.GroupKDS).SendAsync(SignalREvents.NotifyTableTransferred, mergeEvt);
 
                         Console.WriteLine($"[TABLE] Gop ban: {fromTable.TenBan} -> {toTable.TenBan} ({sourceOrders.Count} don)");
                         return Ok(ApiResponse<string>.Ok("OK", $"Đã gộp {fromTable.TenBan} vào {toTable.TenBan} và giải phóng {fromTable.TenBan}!"));
@@ -617,7 +686,8 @@ namespace CafeServer.Controllers
                             return BadRequest(ApiResponse<string>.Fail("Số lượng tách phải lớn hơn 0."));
                         }
 
-                        // Kiểm tra không tách vượt số lượng hiện có
+                        // Kiểm tra không tách vượt số lượng hiện có và gom ánh xạ về đơn gốc
+                        var orderByLineId = new Dictionary<int, HoaDon>();
                         foreach (var g in grouped)
                         {
                             if (!lineMap.TryGetValue(g.MaCTHD, out var src) || g.Qty > src.SoLuong)
@@ -625,68 +695,190 @@ namespace CafeServer.Controllers
                                 await tx.RollbackAsync();
                                 return BadRequest(ApiResponse<string>.Fail($"Số lượng tách cho chi tiết #{g.MaCTHD} không hợp lệ."));
                             }
+                            orderByLineId[g.MaCTHD] = activeOrders.First(o => o.ChiTietHoaDons.Any(c => c.MaCTHD == g.MaCTHD));
                         }
 
-                        // Lấy trạng thái đơn đại diện từ món đầu tiên
-                        var firstOrder = activeOrders.First(o => o.ChiTietHoaDons.Any(c => c.MaCTHD == grouped[0].MaCTHD));
-                        var newOrder = new HoaDon
-                        {
-                            NgayLap = DateTime.Now,
-                            MaBan = toTable.MaBan,
-                            MaKH = firstOrder.MaKH,
-                            MaNV = firstOrder.MaNV,
-                            TrangThaiDon = firstOrder.TrangThaiDon,
-                            TienGiam = 0
-                        };
+                        // Gom món tách theo cặp (TrangThaiDon, DaPhaCheXong, MaKH) để giữ nguyên trạng thái pha chế, ETA & chủ sở hữu đơn trên bàn đích
+                        var createdOrders = new List<HoaDon>();
+                        var splitBuckets = grouped
+                            .GroupBy(g => (orderByLineId[g.MaCTHD].TrangThaiDon, orderByLineId[g.MaCTHD].DaPhaCheXong, orderByLineId[g.MaCTHD].MaKH))
+                            .OrderBy(b => b.Min(g => orderByLineId[g.MaCTHD].NgayLap));
 
-                        decimal newTotal = 0;
-                        foreach (var g in grouped)
+                        foreach (var bucket in splitBuckets)
                         {
-                            var src = lineMap[g.MaCTHD];
-                            newOrder.ChiTietHoaDons.Add(new ChiTietHoaDon
+                            var repOrder = bucket
+                                .Select(g => orderByLineId[g.MaCTHD])
+                                .OrderBy(o => o.NgayLap)
+                                .First();
+
+                            var newOrder = new HoaDon
                             {
-                                MaMon = src.MaMon,
-                                SoLuong = g.Qty,
-                                DonGia = src.DonGia,
-                                GiaTopping = src.GiaTopping,
-                                GhiChu = src.GhiChu
-                            });
-                            newTotal += (src.DonGia + src.GiaTopping) * g.Qty;
+                                NgayLap = repOrder.NgayLap,
+                                MaBan = toTable.MaBan,
+                                MaKH = repOrder.MaKH,
+                                MaNV = repOrder.MaNV,
+                                TrangThaiDon = repOrder.TrangThaiDon,
+                                DaPhaCheXong = repOrder.DaPhaCheXong,
+                                ThoiGianDuKienPhut = repOrder.ThoiGianDuKienPhut,
+                                TienGiam = 0
+                            };
 
-                            src.SoLuong -= g.Qty;
-                            if (src.SoLuong <= 0)
-                                _db.ChiTietHoaDons.Remove(src);
+                            decimal newTotal = 0;
+                            foreach (var g in bucket)
+                            {
+                                var src = lineMap[g.MaCTHD];
+                                newOrder.ChiTietHoaDons.Add(new ChiTietHoaDon
+                                {
+                                    MaMon = src.MaMon,
+                                    SoLuong = g.Qty,
+                                    DonGia = src.DonGia,
+                                    GiaTopping = src.GiaTopping,
+                                    GhiChu = src.GhiChu
+                                });
+                                newTotal += (src.DonGia + src.GiaTopping) * g.Qty;
+
+                                src.SoLuong -= g.Qty;
+                                if (src.SoLuong <= 0)
+                                    _db.ChiTietHoaDons.Remove(src);
+                            }
+
+                            newOrder.TongTien = newTotal;
+                            _db.HoaDons.Add(newOrder);
+                            createdOrders.Add(newOrder);
                         }
 
-                        newOrder.TongTien = newTotal;
-                        _db.HoaDons.Add(newOrder);
-
+                        var updatedOrders = new List<HoaDon>();
+                        var removedOrderIds = new List<int>();
                         int remainingOrders = 0;
                         foreach (var oldOrder in activeOrders)
                         {
                             var rem = oldOrder.ChiTietHoaDons.Where(c => c.SoLuong > 0).ToList();
                             if (rem.Count == 0)
                             {
+                                removedOrderIds.Add(oldOrder.MaHD);
                                 _db.HoaDons.Remove(oldOrder);
                             }
                             else
                             {
                                 oldOrder.TongTien = rem.Sum(c => (c.DonGia + c.GiaTopping) * c.SoLuong);
+                                updatedOrders.Add(oldOrder);
                                 remainingOrders++;
                             }
                         }
 
                         toTable.TrangThai = TableStatus.DangPhucVu;
                         if (remainingOrders == 0)
+                        {
                             fromTable.TrangThai = TableStatus.Trong;
+                            var pendingSupports = await _db.YeuCauHoTros
+                                .Where(y => y.MaBan == fromTable.MaBan && y.TrangThai == "ChoXuLy")
+                                .ToListAsync();
+                            foreach (var yc in pendingSupports)
+                                yc.MaBan = toTable.MaBan;
+                        }
 
                         await _db.SaveChangesAsync();
                         await tx.CommitAsync();
 
+                        if (remainingOrders == 0)
+                        {
+                            _tableSessions.TransferOwner(fromTable.MaBan, toTable.MaBan, isMerge: false);
+                            _vnPay.TransferPendingSessions(fromTable.MaBan, toTable.MaBan);
+                            CafeHub.MoveTableConnections(fromTable.MaBan, toTable.MaBan);
+                        }
+                        else
+                        {
+                            int? splitOwner = _tableSessions.GetOwner(fromTable.MaBan)
+                                ?? activeOrders.FirstOrDefault(o => o.MaKH != null)?.MaKH;
+                            if (splitOwner.HasValue)
+                                _tableSessions.SetOwner(toTable.MaBan, splitOwner.Value, preserveExistingStart: false);
+                        }
+
                         await BroadcastTableStatusAsync(fromTable);
                         await BroadcastTableStatusAsync(toTable);
 
-                        return Ok(ApiResponse<string>.Ok("OK", $"Đã tách {grouped.Sum(x => x.Qty)} món từ {fromTable.TenBan} sang {toTable.TenBan} (Đơn #{newOrder.MaHD})!"));
+                        if (remainingOrders == 0)
+                        {
+                            await _hub.Clients.Group(SignalREvents.TableGroup(fromTable.MaBan)).SendAsync(SignalREvents.NotifyTableTransferred, new TableTransferredEvent
+                            {
+                                FromMaBan = fromTable.MaBan,
+                                FromTenBan = fromTable.TenBan,
+                                ToMaBan = toTable.MaBan,
+                                ToTenBan = toTable.TenBan,
+                                IsMerge = false,
+                                Message = $"Quầy đã chuyển toàn bộ món từ {fromTable.TenBan} sang {toTable.TenBan}!"
+                            });
+                        }
+
+                        foreach (int removedId in removedOrderIds)
+                        {
+                            var remEvt = new OrderStatusChangedEvent
+                            {
+                                MaHD = removedId,
+                                MaBan = fromTable.MaBan,
+                                TrangThaiDon = OrderStatus.DaHuy,
+                                DaPhaCheXong = true,
+                                RequiresRefresh = true,
+                                Message = $"Đơn #{removedId} đã tách hết sang {toTable.TenBan}."
+                            };
+                            await _hub.Clients.Group(SignalREvents.GroupKDS).SendAsync(SignalREvents.UpdateOrderStatus, remEvt);
+                            await _hub.Clients.Group(SignalREvents.GroupQuanLy).SendAsync(SignalREvents.UpdateOrderStatus, remEvt);
+                            if (remainingOrders > 0)
+                                await _hub.Clients.Group(SignalREvents.TableGroup(fromTable.MaBan)).SendAsync(SignalREvents.UpdateOrderStatus, remEvt);
+                        }
+
+                        foreach (var updOrder in updatedOrders)
+                        {
+                            var (_, updReadyAt) = PrepTimeEstimator.ResolveForOrder(updOrder);
+                            var updEvt = new OrderStatusChangedEvent
+                            {
+                                MaHD = updOrder.MaHD,
+                                MaBan = fromTable.MaBan,
+                                TrangThaiDon = updOrder.TrangThaiDon,
+                                ThoiGianDuKienPhut = updOrder.ThoiGianDuKienPhut,
+                                ThoiGianDuKienXong = updReadyAt,
+                                DaPhaCheXong = updOrder.DaPhaCheXong,
+                                RequiresRefresh = true,
+                                Message = $"Đơn #{updOrder.MaHD} đã cập nhật sau khi tách món sang {toTable.TenBan}."
+                            };
+                            await _hub.Clients.Group(SignalREvents.GroupKDS).SendAsync(SignalREvents.UpdateOrderStatus, updEvt);
+                            await _hub.Clients.Group(SignalREvents.GroupQuanLy).SendAsync(SignalREvents.UpdateOrderStatus, updEvt);
+                            await _hub.Clients.Group(SignalREvents.TableGroup(fromTable.MaBan)).SendAsync(SignalREvents.UpdateOrderStatus, updEvt);
+                        }
+
+                        foreach (var created in createdOrders)
+                        {
+                            var dto = await OrderIngredientHelper.BuildOrderDtoAsync(_db, created.MaHD);
+                            if (dto != null)
+                            {
+                                if (created.TrangThaiDon == OrderStatus.ChoXacNhan)
+                                {
+                                    await _hub.Clients.Group(SignalREvents.GroupQuanLy).SendAsync(SignalREvents.ReceiveNewOrder, dto);
+                                    await _hub.Clients.Group(SignalREvents.GroupKDS).SendAsync(SignalREvents.ReceiveNewOrder, dto);
+                                }
+                                else if (created.TrangThaiDon == OrderStatus.DangPhaChe && !created.DaPhaCheXong)
+                                {
+                                    await _hub.Clients.Group(SignalREvents.GroupKDS).SendAsync(SignalREvents.PushToKDS, dto);
+                                }
+                            }
+
+                            var (_, createdReadyAt) = PrepTimeEstimator.ResolveForOrder(created);
+                            var newEvt = new OrderStatusChangedEvent
+                            {
+                                MaHD = created.MaHD,
+                                MaBan = toTable.MaBan,
+                                TrangThaiDon = created.TrangThaiDon,
+                                ThoiGianDuKienPhut = created.ThoiGianDuKienPhut,
+                                ThoiGianDuKienXong = createdReadyAt,
+                                DaPhaCheXong = created.DaPhaCheXong,
+                                Message = $"Đơn tách #{created.MaHD} tại {toTable.TenBan} đã được tạo."
+                            };
+                            await _hub.Clients.Group(SignalREvents.GroupQuanLy).SendAsync(SignalREvents.UpdateOrderStatus, newEvt);
+                            await _hub.Clients.Group(SignalREvents.TableGroup(toTable.MaBan)).SendAsync(SignalREvents.UpdateOrderStatus, newEvt);
+                        }
+
+                        string newIds = string.Join(", ", createdOrders.Select(o => $"#{o.MaHD}"));
+                        return Ok(ApiResponse<string>.Ok("OK", $"Đã tách {grouped.Sum(x => x.Qty)} món từ {fromTable.TenBan} sang {toTable.TenBan} ({newIds})!"));
                     }
                     catch
                     {
@@ -705,6 +897,13 @@ namespace CafeServer.Controllers
         [HttpPost("request-payment/{maBan}")]
         public async Task<IActionResult> RequestPayment(int maBan)
         {
+            if (!CallerClaimsHelper.IsStaff(User))
+            {
+                int? callerId = CallerClaimsHelper.GetUserId(User);
+                if (callerId == null || !await _tableSessions.IsTableOwnedByCustomerAsync(_db, maBan, callerId.Value))
+                    return StatusCode(403, ApiResponse<string>.Fail("Bạn không có quyền gửi yêu cầu thanh toán cho bàn này."));
+            }
+
             var table = await _db.Bans.FindAsync(maBan);
             if (table == null)
                 return NotFound(ApiResponse<string>.Fail("Không tìm thấy bàn."));
@@ -757,49 +956,6 @@ namespace CafeServer.Controllers
                 .FirstOrDefaultAsync();
 
             return fromId == firstId ? (first, second) : (second, first);
-        }
-
-        private async Task RefundIngredientsInternalAsync(IEnumerable<ChiTietHoaDon> lines)
-        {
-            var lineList = lines.ToList();
-            if (lineList.Count == 0) return;
-
-            var needed = new Dictionary<int, decimal>();
-            var monIds = lineList.Select(c => c.MaMon).Distinct().ToList();
-            var recipes = await _db.CongThucDinhLuongs.Where(r => monIds.Contains(r.MaMon)).ToListAsync();
-            var allToppings = await _db.Toppings.ToListAsync();
-            var toppingRecipes = await _db.NguyenLieuToppings.ToListAsync();
-
-            foreach (var line in lineList)
-            {
-                foreach (var r in recipes.Where(x => x.MaMon == line.MaMon))
-                    needed[r.MaNL] = needed.GetValueOrDefault(r.MaNL) + (r.SoLuongCan * line.SoLuong);
-
-                if (!string.IsNullOrWhiteSpace(line.GhiChu))
-                {
-                    var topPart = line.GhiChu.Split('|', StringSplitOptions.TrimEntries)
-                        .FirstOrDefault(p => p.StartsWith("Topping:", StringComparison.OrdinalIgnoreCase));
-                    if (topPart != null)
-                    {
-                        foreach (var name in topPart["Topping:".Length..].Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries))
-                        {
-                            var tp = allToppings.FirstOrDefault(t => t.TenTopping.Equals(name, StringComparison.OrdinalIgnoreCase));
-                            if (tp == null) continue;
-                            foreach (var tr in toppingRecipes.Where(x => x.MaTopping == tp.MaTopping))
-                                needed[tr.MaNL] = needed.GetValueOrDefault(tr.MaNL) + (tr.SoLuongCan * line.SoLuong);
-                        }
-                    }
-                }
-            }
-
-            foreach (int maNL in needed.Keys.OrderBy(id => id))
-            {
-                var nl = await _db.NguyenLieus
-                    .FromSqlInterpolated($"SELECT * FROM NGUYENLIEU WITH (UPDLOCK, ROWLOCK) WHERE MaNL = {maNL}")
-                    .FirstOrDefaultAsync();
-                if (nl != null)
-                    nl.SoLuongTon += needed[maNL];
-            }
         }
 
         private Task BroadcastTableStatusAsync(Ban table)

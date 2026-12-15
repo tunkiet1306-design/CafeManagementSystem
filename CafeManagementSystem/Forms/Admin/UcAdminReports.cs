@@ -437,12 +437,41 @@ namespace CafeManagementSystem.Forms.Admin
             sb.AppendLine("MaHD,ThoiGian,Ban,KhachHang,ThuNgan,PhuongThuc,MaKM,TongTien,TienGiam,ThucThu");
             foreach (var inv in _report.PaidInvoices)
             {
-                sb.AppendLine($"{inv.MaHD},{inv.NgayLap:yyyy-MM-dd HH:mm:ss},\"{inv.TenBan}\",\"{inv.KhachHang}\",\"{inv.ThuNgan}\",{inv.PhuongThucTT},{inv.MaKM ?? ""},{inv.TongTien:0},{inv.TienGiam:0},{inv.ThucThu:0}");
+                sb.AppendLine(string.Join(",",
+                    inv.MaHD,
+                    inv.NgayLap.ToString("yyyy-MM-dd HH:mm:ss"),
+                    FormatCsvField(inv.TenBan),
+                    FormatCsvField(inv.KhachHang),
+                    FormatCsvField(inv.ThuNgan),
+                    FormatCsvField(inv.PhuongThucTT),
+                    FormatCsvField(inv.MaKM),
+                    inv.TongTien.ToString("0"),
+                    inv.TienGiam.ToString("0"),
+                    inv.ThucThu.ToString("0")));
             }
 
-            File.WriteAllText(sfd.FileName, sb.ToString(), new UTF8Encoding(encoderShouldEmitUTF8Identifier: true));
-            MessageBox.Show($"Đã xuất báo cáo thành công:\n{sfd.FileName}", "Xuất CSV thành công",
-                MessageBoxButtons.OK, MessageBoxIcon.Information);
+            try
+            {
+                File.WriteAllText(sfd.FileName, sb.ToString(), new UTF8Encoding(encoderShouldEmitUTF8Identifier: true));
+                MessageBox.Show($"Đã xuất báo cáo thành công:\n{sfd.FileName}", "Xuất CSV thành công",
+                    MessageBoxButtons.OK, MessageBoxIcon.Information);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                MessageBox.Show(
+                    $"Không thể ghi file báo cáo: {ex.Message}\n\nVui lòng đóng file CSV nếu đang mở trong Excel hoặc chọn vị trí lưu khác.",
+                    "Lỗi xuất CSV",
+                    MessageBoxButtons.OK,
+                    MessageBoxIcon.Warning);
+            }
+        }
+
+        public static string FormatCsvField(string? value)
+        {
+            string raw = value ?? string.Empty;
+            if (raw.Length > 0 && (raw[0] == '=' || raw[0] == '+' || raw[0] == '-' || raw[0] == '@' || raw[0] == '\t' || raw[0] == '\r'))
+                raw = "'" + raw;
+            return "\"" + raw.Replace("\"", "\"\"") + "\"";
         }
 
         private void PnlRevenueChart_Paint(object? sender, PaintEventArgs e)

@@ -70,6 +70,8 @@ namespace CafeServer.Controllers
 
             if (string.IsNullOrWhiteSpace(name))
                 return BadRequest(ApiResponse<PromoDto>.Fail("Tên chương trình khuyến mãi không được để trống."));
+            if (name.Length > 100)
+                return BadRequest(ApiResponse<PromoDto>.Fail("Tên chương trình khuyến mãi tối đa 100 ký tự."));
 
             if (req.PhanTramGiam is < 1 or > 100)
                 return BadRequest(ApiResponse<PromoDto>.Fail("Phần trăm giảm giá phải từ 1% đến 100%."));
@@ -112,6 +114,8 @@ namespace CafeServer.Controllers
             string name = req.TenKM?.Trim() ?? string.Empty;
             if (string.IsNullOrWhiteSpace(name))
                 return BadRequest(ApiResponse<PromoDto>.Fail("Tên chương trình khuyến mãi không được để trống."));
+            if (name.Length > 100)
+                return BadRequest(ApiResponse<PromoDto>.Fail("Tên chương trình khuyến mãi tối đa 100 ký tự."));
 
             if (req.PhanTramGiam is < 1 or > 100)
                 return BadRequest(ApiResponse<PromoDto>.Fail("Phần trăm giảm giá phải từ 1% đến 100%."));

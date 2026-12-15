@@ -22,8 +22,8 @@ namespace CafeServer.Services
     {
         private readonly IConfiguration _config;
         private static readonly HttpClient _http = new() { Timeout = TimeSpan.FromSeconds(10) };
-        private static readonly ConcurrentDictionary<string, byte> _consumedTransactionIds = new();
-        private static readonly ConcurrentDictionary<string, CheckoutResultDto> _completedReceipts = new();
+        private static readonly ConcurrentDictionary<string, DateTime> _consumedTransactionIds = new();
+        private static readonly ConcurrentDictionary<string, (CheckoutResultDto Receipt, DateTime SavedAt)> _completedReceipts = new();
 
         public SePayService(IConfiguration config)
         {
@@ -46,7 +46,7 @@ namespace CafeServer.Services
         public bool ValidateWebhookApiKey(string? authorizationHeader)
         {
             if (string.IsNullOrWhiteSpace(WebhookApiKey))
-                return true;
+                return false;
 
             if (string.IsNullOrWhiteSpace(authorizationHeader))
                 return false;
@@ -126,8 +126,14 @@ namespace CafeServer.Services
 
                 foreach (var el in txArr.EnumerateArray())
                 {
-                    string amountStr = el.TryGetProperty("amount_in", out var ai) ? (ai.GetString() ?? "0") : "0";
-                    decimal.TryParse(amountStr, NumberStyles.Any, CultureInfo.InvariantCulture, out decimal amountIn);
+                    decimal amountIn = 0;
+                    if (el.TryGetProperty("amount_in", out var ai))
+                    {
+                        if (ai.ValueKind == JsonValueKind.Number)
+                            ai.TryGetDecimal(out amountIn);
+                        else if (ai.ValueKind == JsonValueKind.String)
+                            decimal.TryParse(ai.GetString(), NumberStyles.Any, CultureInfo.InvariantCulture, out amountIn);
+                    }
                     if (amountIn <= 0) continue;
 
                     result.Add(new SePayTransactionItem
@@ -181,18 +187,51 @@ namespace CafeServer.Services
 
         public void MarkTransactionConsumed(string? txId)
         {
-            if (!string.IsNullOrWhiteSpace(txId))
-                _consumedTransactionIds[txId] = 1;
+            if (string.IsNullOrWhiteSpace(txId)) return;
+            PruneOldEntries();
+            _consumedTransactionIds[txId] = DateTime.UtcNow;
         }
 
         public void RememberCompletedReceipt(string txnRef, CheckoutResultDto receipt)
         {
-            if (!string.IsNullOrWhiteSpace(txnRef))
-                _completedReceipts[txnRef] = receipt;
+            if (string.IsNullOrWhiteSpace(txnRef)) return;
+            PruneOldEntries();
+            _completedReceipts[txnRef] = (receipt, DateTime.UtcNow);
         }
 
         public bool TryGetCompletedReceipt(string txnRef, out CheckoutResultDto? receipt)
-            => _completedReceipts.TryGetValue(txnRef, out receipt);
+        {
+            if (_completedReceipts.TryGetValue(txnRef, out var entry))
+            {
+                receipt = entry.Receipt;
+                return true;
+            }
+            receipt = null;
+            return false;
+        }
+
+        private static void PruneOldEntries()
+        {
+            if (_consumedTransactionIds.Count > 1000)
+            {
+                DateTime cutoff = DateTime.UtcNow.AddHours(-24);
+                foreach (var kv in _consumedTransactionIds)
+                {
+                    if (kv.Value < cutoff)
+                        _consumedTransactionIds.TryRemove(kv.Key, out _);
+                }
+            }
+
+            if (_completedReceipts.Count > 1000)
+            {
+                DateTime cutoff = DateTime.UtcNow.AddHours(-24);
+                foreach (var kv in _completedReceipts)
+                {
+                    if (kv.Value.SavedAt < cutoff)
+                        _completedReceipts.TryRemove(kv.Key, out _);
+                }
+            }
+        }
 
         private static string NormalizeToken(string input)
         {

@@ -303,7 +303,7 @@ namespace CafeManagementSystem.Forms.Manager
                     HoverColor = Color.FromArgb(175, 48, 48),
                     Font = CafeTheme.FontBodyBold(9.2f)
                 };
-                btnReject.Click += async (s, e) => await RejectOrderAsync(order);
+                btnReject.Click += async (s, e) => await RejectOrderAsync(order, btnReject);
 
                 card.Controls.AddRange(new Control[] { btnApprove, btnReject });
             }
@@ -321,7 +321,7 @@ namespace CafeManagementSystem.Forms.Manager
                     HoverColor = Color.FromArgb(175, 48, 48),
                     Font = CafeTheme.FontBodyBold(9f)
                 };
-                btnRollback.Click += async (s, e) => await CancelApprovedAsync(order);
+                btnRollback.Click += async (s, e) => await CancelApprovedAsync(order, btnRollback);
 
                 var btnPay = new RoundedButton
                 {
@@ -383,46 +383,62 @@ namespace CafeManagementSystem.Forms.Manager
             }
         }
 
-        private async Task RejectOrderAsync(OrderDto order)
+        private async Task RejectOrderAsync(OrderDto order, RoundedButton btn)
         {
             if (MessageBox.Show($"Từ chối đơn #{order.MaHD} ({order.TenBan}) và báo về máy Khách hàng?",
                 "Xác nhận từ chối đơn", MessageBoxButtons.YesNo, MessageBoxIcon.Warning) != DialogResult.Yes) return;
 
-            var res = await ApiService.PostAsync<RejectOrderRequest, string>($"api/orders/reject/{order.MaHD}", new RejectOrderRequest
+            btn.Enabled = false;
+            try
             {
-                MaNV = AppSession.CurrentUser?.UserId,
-                LyDo = "Nguyên liệu tạm hết hoặc không thể phục vụ lúc này"
-            });
-            MessageBox.Show(res.Message, res.Success ? "Đã từ chối đơn" : "Lỗi",
-                MessageBoxButtons.OK, res.Success ? MessageBoxIcon.Information : MessageBoxIcon.Warning);
+                var res = await ApiService.PostAsync<RejectOrderRequest, string>($"api/orders/reject/{order.MaHD}", new RejectOrderRequest
+                {
+                    MaNV = AppSession.CurrentUser?.UserId,
+                    LyDo = "Nguyên liệu tạm hết hoặc không thể phục vụ lúc này"
+                });
+                MessageBox.Show(res.Message, res.Success ? "Đã từ chối đơn" : "Lỗi",
+                    MessageBoxButtons.OK, res.Success ? MessageBoxIcon.Information : MessageBoxIcon.Warning);
 
-            if (res.Success)
+                if (res.Success)
+                {
+                    await RefreshAsync();
+                    DataMutated?.Invoke();
+                }
+            }
+            finally
             {
-                await RefreshAsync();
-                DataMutated?.Invoke();
+                if (!btn.IsDisposed) btn.Enabled = true;
             }
         }
 
-        private async Task CancelApprovedAsync(OrderDto order)
+        private async Task CancelApprovedAsync(OrderDto order, RoundedButton btn)
         {
             if (MessageBox.Show(
                 $"Hủy đơn #{order.MaHD} ({order.TenBan}) đang pha chế?\n\nHệ thống sẽ tự động cộng hoàn trả (Rollback) toàn bộ nguyên liệu đã trừ ngược lại vào kho và gỡ đơn khỏi KDS.",
                 "Xác nhận Hủy & Hoàn kho (Rollback)", MessageBoxButtons.YesNo, MessageBoxIcon.Warning) != DialogResult.Yes)
                 return;
 
-            var res = await ApiService.PostAsync<RejectOrderRequest, string>($"api/orders/cancel-approved/{order.MaHD}", new RejectOrderRequest
+            btn.Enabled = false;
+            try
             {
-                MaNV = AppSession.CurrentUser?.UserId,
-                LyDo = "Quầy hủy đơn và hoàn kho"
-            });
+                var res = await ApiService.PostAsync<RejectOrderRequest, string>($"api/orders/cancel-approved/{order.MaHD}", new RejectOrderRequest
+                {
+                    MaNV = AppSession.CurrentUser?.UserId,
+                    LyDo = "Quầy hủy đơn và hoàn kho"
+                });
 
-            MessageBox.Show(res.Message, res.Success ? "Đã hủy & hoàn kho" : "Không thể hủy",
-                MessageBoxButtons.OK, res.Success ? MessageBoxIcon.Information : MessageBoxIcon.Warning);
+                MessageBox.Show(res.Message, res.Success ? "Đã hủy & hoàn kho" : "Không thể hủy",
+                    MessageBoxButtons.OK, res.Success ? MessageBoxIcon.Information : MessageBoxIcon.Warning);
 
-            if (res.Success)
+                if (res.Success)
+                {
+                    await RefreshAsync();
+                    DataMutated?.Invoke();
+                }
+            }
+            finally
             {
-                await RefreshAsync();
-                DataMutated?.Invoke();
+                if (!btn.IsDisposed) btn.Enabled = true;
             }
         }
 

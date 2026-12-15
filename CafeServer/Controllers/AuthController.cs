@@ -7,6 +7,7 @@ using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.EntityFrameworkCore;
+using System.Collections.Concurrent;
 using System.Text.RegularExpressions;
 
 namespace CafeServer.Controllers
@@ -16,6 +17,9 @@ namespace CafeServer.Controllers
     [Route("api/[controller]")]
     public class AuthController : ControllerBase
     {
+        private const int MaxOtpFailedAttempts = 5;
+        private static readonly ConcurrentDictionary<string, int> _otpFailedAttempts = new(StringComparer.OrdinalIgnoreCase);
+
         private readonly CafeDbContext _db;
         private readonly EmailService _emailService;
         private readonly JwtTokenService _jwt;
@@ -213,24 +217,29 @@ namespace CafeServer.Controllers
                 return BadRequest(ApiResponse<string>.Fail("Loại OTP không hợp lệ."));
             }
 
-            // Sinh mã OTP 6 chữ số, hiệu lực 2 phút
+            // Sinh mã OTP 6 chữ số, chỉ lưu DB khi gửi email thành công để tránh rác OTP khi lỗi 500
             string otp = Random.Shared.Next(100000, 999999).ToString();
 
-            var otpRecord = new OtpXacThuc
+            var (success, message) = await _emailService.SendOtpEmailAsync(email, otp, req.LoaiOTP);
+            if (!success)
+                return StatusCode(500, ApiResponse<string>.Fail(message));
+
+            var oldOtps = await _db.OtpXacThucs
+                .Where(x => x.Email == email && x.LoaiOTP == req.LoaiOTP && !x.DaSuDung)
+                .ToListAsync();
+            foreach (var old in oldOtps)
+                old.DaSuDung = true;
+
+            _db.OtpXacThucs.Add(new OtpXacThuc
             {
                 Email = email,
                 MaOTP = otp,
                 LoaiOTP = req.LoaiOTP,
                 ThoiGianHetHan = DateTime.Now.AddMinutes(2),
                 DaSuDung = false
-            };
-
-            _db.OtpXacThucs.Add(otpRecord);
+            });
             await _db.SaveChangesAsync();
-
-            var (success, message) = await _emailService.SendOtpEmailAsync(email, otp, req.LoaiOTP);
-            if (!success)
-                return StatusCode(500, ApiResponse<string>.Fail(message));
+            _otpFailedAttempts.TryRemove(OtpAttemptKey(email, req.LoaiOTP), out _);
 
             return Ok(ApiResponse<string>.Ok("SENT", message));
         }
@@ -248,20 +257,16 @@ namespace CafeServer.Controllers
 
             string email = req.Email.Trim();
             string sdt = req.SDT.Trim();
+            string tenKH = req.TenKH.Trim();
+            if (tenKH.Length > 100 || sdt.Length > 15 || email.Length > 100)
+                return BadRequest(ApiResponse<string>.Fail("Họ tên (<=100), SĐT (<=15) hoặc Email (<=100) vượt quá độ dài cho phép."));
 
             if (await _db.KhachHangs.AnyAsync(x => x.Email == email || x.SDT == sdt))
                 return BadRequest(ApiResponse<string>.Fail("Email hoặc SĐT đã tồn tại trong hệ thống."));
 
-            // Kiểm tra OTP khớp và còn hạn (2 phút)
-            var otpRecord = await _db.OtpXacThucs
-                .Where(x => x.Email == email && x.LoaiOTP == "DangKy" && !x.DaSuDung)
-                .OrderByDescending(x => x.Id)
-                .FirstOrDefaultAsync();
-
-            if (otpRecord == null || otpRecord.MaOTP != req.MaOTP.Trim() || otpRecord.ThoiGianHetHan < DateTime.Now)
-                return BadRequest(ApiResponse<string>.Fail("Mã OTP không đúng hoặc đã hết hạn (2 phút)."));
-
-            otpRecord.DaSuDung = true;
+            var otpError = await VerifyAndConsumeOtpAsync(email, "DangKy", req.MaOTP);
+            if (otpError != null)
+                return BadRequest(ApiResponse<string>.Fail(otpError));
 
             var newCustomer = new KhachHang
             {
@@ -294,19 +299,47 @@ namespace CafeServer.Controllers
             if (kh == null)
                 return BadRequest(ApiResponse<string>.Fail("Không tìm thấy tài khoản với Email này."));
 
-            var otpRecord = await _db.OtpXacThucs
-                .Where(x => x.Email == email && x.LoaiOTP == "QuenMatKhau" && !x.DaSuDung)
-                .OrderByDescending(x => x.Id)
-                .FirstOrDefaultAsync();
+            var otpError = await VerifyAndConsumeOtpAsync(email, "QuenMatKhau", req.MaOTP);
+            if (otpError != null)
+                return BadRequest(ApiResponse<string>.Fail(otpError));
 
-            if (otpRecord == null || otpRecord.MaOTP != req.MaOTP.Trim() || otpRecord.ThoiGianHetHan < DateTime.Now)
-                return BadRequest(ApiResponse<string>.Fail("Mã OTP không đúng hoặc đã hết hạn."));
-
-            otpRecord.DaSuDung = true;
             kh.MatKhau = PasswordHelper.HashSha256(req.MatKhauMoi);
             await _db.SaveChangesAsync();
 
             return Ok(ApiResponse<string>.Ok("OK", "Đổi mật khẩu thành công! Vui lòng đăng nhập lại."));
+        }
+
+        private static string OtpAttemptKey(string email, string loaiOtp)
+            => $"{loaiOtp}:{email.Trim().ToLowerInvariant()}";
+
+        private async Task<string?> VerifyAndConsumeOtpAsync(string email, string loaiOtp, string? inputOtp)
+        {
+            string code = (inputOtp ?? string.Empty).Trim();
+            var otpRecord = await _db.OtpXacThucs
+                .Where(x => x.Email == email && x.LoaiOTP == loaiOtp && !x.DaSuDung)
+                .OrderByDescending(x => x.Id)
+                .FirstOrDefaultAsync();
+
+            if (otpRecord == null || otpRecord.ThoiGianHetHan < DateTime.Now)
+                return "Mã OTP không đúng hoặc đã hết hạn (2 phút).";
+
+            string key = OtpAttemptKey(email, loaiOtp);
+            if (string.IsNullOrWhiteSpace(code) || otpRecord.MaOTP != code)
+            {
+                int fails = _otpFailedAttempts.AddOrUpdate(key, 1, (_, c) => c + 1);
+                if (fails >= MaxOtpFailedAttempts)
+                {
+                    otpRecord.DaSuDung = true;
+                    await _db.SaveChangesAsync();
+                    _otpFailedAttempts.TryRemove(key, out _);
+                    return "Bạn đã nhập sai mã OTP quá 5 lần. Vui lòng yêu cầu gửi lại mã OTP mới.";
+                }
+                return $"Mã OTP không đúng (còn {MaxOtpFailedAttempts - fails} lần thử).";
+            }
+
+            otpRecord.DaSuDung = true;
+            _otpFailedAttempts.TryRemove(key, out _);
+            return null;
         }
     }
 }

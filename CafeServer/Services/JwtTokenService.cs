@@ -1,4 +1,6 @@
+using CafeServer.Data;
 using Microsoft.AspNetCore.Authentication;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
 using System.Security.Claims;
 using System.Security.Cryptography;
@@ -30,7 +32,10 @@ namespace CafeServer.Services
             _secretBytes = Encoding.UTF8.GetBytes(configuredKey);
             _issuer = (config["JwtSettings:Issuer"] ?? "CafeServer").Trim();
             _audience = (config["JwtSettings:Audience"] ?? "CafeClients").Trim();
-            _expireHours = Math.Clamp(config.GetValue<int>("JwtSettings:ExpireHours", 12), 1, 168);
+            int configuredHours = config.GetValue<int?>("JwtSettings:ExpiryHours")
+                                  ?? config.GetValue<int?>("JwtSettings:ExpireHours")
+                                  ?? 12;
+            _expireHours = Math.Clamp(configuredHours, 1, 168);
         }
 
         public (string Token, DateTime ExpiresAtUtc) GenerateToken(int userId, string fullName, int roleId, string deviceMode)
@@ -154,7 +159,7 @@ namespace CafeServer.Services
             _jwt = jwt;
         }
 
-        protected override Task<AuthenticateResult> HandleAuthenticateAsync()
+        protected override async Task<AuthenticateResult> HandleAuthenticateAsync()
         {
             string? token = null;
 
@@ -170,14 +175,32 @@ namespace CafeServer.Services
             }
 
             if (string.IsNullOrWhiteSpace(token))
-                return Task.FromResult(AuthenticateResult.NoResult());
+                return AuthenticateResult.NoResult();
 
             var principal = _jwt.ValidateToken(token);
             if (principal == null)
-                return Task.FromResult(AuthenticateResult.Fail("Token không hợp lệ hoặc đã hết hạn."));
+                return AuthenticateResult.Fail("Token không hợp lệ hoặc đã hết hạn.");
+
+            int? userId = CallerClaimsHelper.GetUserId(principal);
+            int roleId = CallerClaimsHelper.GetRoleId(principal);
+            if (userId.HasValue && roleId is 1 or 2 or 3)
+            {
+                var db = Context.RequestServices.GetService<CafeDbContext>();
+                if (db != null)
+                {
+                    var staffState = await db.NhanViens
+                        .AsNoTracking()
+                        .Where(n => n.MaNV == userId.Value)
+                        .Select(n => new { n.TrangThai, n.RoleID })
+                        .FirstOrDefaultAsync();
+
+                    if (staffState == null || !staffState.TrangThai || staffState.RoleID != roleId)
+                        return AuthenticateResult.Fail("Tài khoản nhân viên đã bị khóa hoặc thay đổi quyền. Vui lòng đăng nhập lại.");
+                }
+            }
 
             var ticket = new AuthenticationTicket(principal, JwtTokenService.SchemeName);
-            return Task.FromResult(AuthenticateResult.Success(ticket));
+            return AuthenticateResult.Success(ticket);
         }
 
         protected override async Task HandleChallengeAsync(AuthenticationProperties properties)

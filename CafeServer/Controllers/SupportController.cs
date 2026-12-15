@@ -1,6 +1,7 @@
 ﻿using CafeServer.Data;
 using CafeServer.Hubs;
 using CafeServer.Models;
+using CafeServer.Services;
 using CafeShared.Constants;
 using CafeShared.DTOs;
 using Microsoft.AspNetCore.Authorization;
@@ -17,11 +18,13 @@ namespace CafeServer.Controllers
     {
         private readonly CafeDbContext _db;
         private readonly IHubContext<CafeHub> _hub;
+        private readonly TableSessionRegistry _tableSessions;
 
-        public SupportController(CafeDbContext db, IHubContext<CafeHub> hub)
+        public SupportController(CafeDbContext db, IHubContext<CafeHub> hub, TableSessionRegistry tableSessions)
         {
             _db = db;
             _hub = hub;
+            _tableSessions = tableSessions;
         }
 
         // UC11: Lấy danh sách yêu cầu hỗ trợ cho màn hình Quầy Quản lý (Client 2)
@@ -59,10 +62,19 @@ namespace CafeServer.Controllers
         {
             if (string.IsNullOrWhiteSpace(req.NoiDungYeuCau))
                 return BadRequest(ApiResponse<SupportRequestDto>.Fail("Vui lòng chọn hoặc nhập nội dung cần hỗ trợ."));
+            if (req.NoiDungYeuCau.Trim().Length > 250)
+                return BadRequest(ApiResponse<SupportRequestDto>.Fail("Nội dung yêu cầu hỗ trợ tối đa 250 ký tự."));
 
             var table = await _db.Bans.FindAsync(req.MaBan);
             if (table == null)
                 return NotFound(ApiResponse<SupportRequestDto>.Fail("Không tìm thấy bàn."));
+
+            if (!CallerClaimsHelper.IsStaff(User))
+            {
+                int? callerId = CallerClaimsHelper.GetUserId(User);
+                if (callerId == null || !await _tableSessions.IsTableOwnedByCustomerAsync(_db, req.MaBan, callerId.Value))
+                    return StatusCode(403, ApiResponse<SupportRequestDto>.Fail("Bạn không có quyền gửi yêu cầu hỗ trợ cho bàn này."));
+            }
 
             // Ngoại lệ UC07/UC09: Kiểm tra trùng lặp đang chờ xử lý trong vòng 1 phút qua
             var oneMinuteAgo = DateTime.Now.AddMinutes(-1);

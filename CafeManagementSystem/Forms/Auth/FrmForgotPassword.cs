@@ -154,6 +154,7 @@ namespace CafeManagementSystem.Forms.Auth
                     Email = txtEmail.Value.Trim(),
                     LoaiOTP = "QuenMatKhau"
                 });
+                if (IsDisposed || !IsHandleCreated) return;
 
                 MessageBox.Show(res.Message, res.Success ? "Đã gửi mã OTP" : "Lỗi",
                     MessageBoxButtons.OK, res.Success ? MessageBoxIcon.Information : MessageBoxIcon.Warning);
@@ -174,8 +175,11 @@ namespace CafeManagementSystem.Forms.Auth
             }
             catch
             {
-                btnSendOtp.Enabled = true;
-                btnSendOtp.Text = "Gửi mã OTP";
+                if (!IsDisposed && !btnSendOtp.IsDisposed)
+                {
+                    btnSendOtp.Enabled = true;
+                    btnSendOtp.Text = "Gửi mã OTP";
+                }
             }
         }
 
@@ -191,6 +195,7 @@ namespace CafeManagementSystem.Forms.Auth
                     MaOTP = otpInput.Code,
                     MatKhauMoi = txtNewPass.Value
                 });
+                if (IsDisposed || !IsHandleCreated) return;
 
                 MessageBox.Show(res.Message, res.Success ? "Thành công" : "Thất bại",
                     MessageBoxButtons.OK, res.Success ? MessageBoxIcon.Information : MessageBoxIcon.Warning);
@@ -198,8 +203,11 @@ namespace CafeManagementSystem.Forms.Auth
             }
             finally
             {
-                btnSave.Enabled = true;
-                btnSave.Text = "XÁC NHẬN & CẬP NHẬT MẬT KHẨU";
+                if (!IsDisposed && !btnSave.IsDisposed)
+                {
+                    btnSave.Enabled = true;
+                    btnSave.Text = "XÁC NHẬN & CẬP NHẬT MẬT KHẨU";
+                }
             }
         }
     }

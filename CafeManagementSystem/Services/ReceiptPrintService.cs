@@ -7,20 +7,31 @@ namespace CafeManagementSystem.Services
     {
         public static void ShowPrintPreview(CheckoutResultDto receipt, IWin32Window? owner = null)
         {
-            using var doc = CreatePrintDocument(receipt);
-            using var preview = new PrintPreviewDialog
+            try
             {
-                Document = doc,
-                Width = 520,
-                Height = 740,
-                StartPosition = FormStartPosition.CenterParent,
-                Text = $"Xem trước hóa đơn 80mm — #{receipt.PrimaryOrderId}"
-            };
+                using var doc = CreatePrintDocument(receipt);
+                using var preview = new PrintPreviewDialog
+                {
+                    Document = doc,
+                    Width = 520,
+                    Height = 740,
+                    StartPosition = FormStartPosition.CenterParent,
+                    Text = $"Xem trước hóa đơn 80mm — #{receipt.PrimaryOrderId}"
+                };
 
-            if (owner != null)
-                preview.ShowDialog(owner);
-            else
-                preview.ShowDialog();
+                if (owner != null)
+                    preview.ShowDialog(owner);
+                else
+                    preview.ShowDialog();
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show(
+                    $"Không thể mở xem trước in hóa đơn: {ex.Message}\n\nHãy kiểm tra máy in mặc định hoặc dịch vụ Print Spooler trên Windows.",
+                    "Lỗi in hóa đơn",
+                    MessageBoxButtons.OK,
+                    MessageBoxIcon.Warning);
+            }
         }
 
         public static PrintDocument CreatePrintDocument(CheckoutResultDto receipt)

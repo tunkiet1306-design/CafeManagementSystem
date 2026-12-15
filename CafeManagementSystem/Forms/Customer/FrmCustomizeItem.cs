@@ -341,7 +341,7 @@ namespace CafeManagementSystem.Forms.Customer
                 MucDa = cboOpt1.SelectedItem?.ToString() ?? string.Empty,
                 MucDuong = cboOpt2.SelectedItem?.ToString() ?? string.Empty,
                 SelectedToppings = _toppingChecks.Where(t => t.Check.Checked).Select(t => t.Topping).ToList(),
-                GhiChuThem = txtNote.Value.Trim()
+                GhiChuThem = txtNote.Value.Replace('|', '/').Trim()
             };
             DialogResult = DialogResult.OK;
             Close();

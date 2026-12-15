@@ -18,23 +18,33 @@ namespace CafeServer.Controllers
         private readonly VnPayService _vnPay;
         private readonly SePayService _sePay;
         private readonly PaymentSettlementService _settlement;
+        private readonly TableSessionRegistry _tableSessions;
 
         public PaymentController(
             CafeDbContext db,
             VnPayService vnPay,
             SePayService sePay,
-            PaymentSettlementService settlement)
+            PaymentSettlementService settlement,
+            TableSessionRegistry tableSessions)
         {
             _db = db;
             _vnPay = vnPay;
             _sePay = sePay;
             _settlement = settlement;
+            _tableSessions = tableSessions;
         }
 
         // UC14: Lấy bảng tổng hợp hóa đơn hiện tại của bàn (gom đơn DangPhaChe & DaHoanThanh)
         [HttpGet("bill-by-table/{maBan}")]
         public async Task<IActionResult> GetBillByTable(int maBan)
         {
+            if (!CallerClaimsHelper.IsStaff(User))
+            {
+                int? callerId = CallerClaimsHelper.GetUserId(User);
+                if (callerId == null || !await _tableSessions.IsTableOwnedByCustomerAsync(_db, maBan, callerId.Value))
+                    return StatusCode(403, ApiResponse<BillSummaryDto>.Fail("Bạn không có quyền xem hóa đơn của bàn này."));
+            }
+
             var table = await _db.Bans.FindAsync(maBan);
             if (table == null)
                 return NotFound(ApiResponse<BillSummaryDto>.Fail("Không tìm thấy bàn."));
@@ -142,6 +152,19 @@ namespace CafeServer.Controllers
         [HttpPost("create-vietqr")]
         public async Task<IActionResult> CreateQrPayment([FromBody] VnPayCreateRequest req)
         {
+            bool isManagerOrCashier = CallerClaimsHelper.IsManagerOrCashier(User);
+            int? callerId = CallerClaimsHelper.GetUserId(User);
+            if (!CallerClaimsHelper.IsStaff(User))
+            {
+                if (callerId == null || !await _tableSessions.IsTableOwnedByCustomerAsync(_db, req.MaBan, callerId.Value))
+                    return StatusCode(403, ApiResponse<VnPayCreateResponse>.Fail("Bạn không có quyền tạo mã thanh toán cho bàn này."));
+            }
+
+            int? effectiveMaNV = isManagerOrCashier ? req.MaNV : null;
+            string? effectiveMaKM = isManagerOrCashier ? req.MaKM : null;
+            int effectiveDiemSuDung = isManagerOrCashier ? req.DiemSuDung : 0;
+            var effectiveSplitItems = isManagerOrCashier ? req.SplitItems : null;
+
             var table = await _db.Bans.FindAsync(req.MaBan);
             if (table == null)
                 return NotFound(ApiResponse<VnPayCreateResponse>.Fail("Không tìm thấy bàn."));
@@ -161,9 +184,9 @@ namespace CafeServer.Controllers
                 return Conflict(ApiResponse<VnPayCreateResponse>.Fail("Bàn còn đơn Chờ xác nhận. Vui lòng duyệt/hủy đơn chờ trước!"));
 
             decimal tamTinh;
-            if (req.SplitItems != null && req.SplitItems.Count > 0)
+            if (effectiveSplitItems != null && effectiveSplitItems.Count > 0)
             {
-                var (splitOk, splitErr, _, splitAmount) = PaymentSettlementService.ResolveSplitItems(table.TenBan, activeOrders, req.SplitItems);
+                var (splitOk, splitErr, _, splitAmount) = PaymentSettlementService.ResolveSplitItems(table.TenBan, activeOrders, effectiveSplitItems);
                 if (!splitOk)
                     return BadRequest(ApiResponse<VnPayCreateResponse>.Fail(splitErr));
                 tamTinh = splitAmount;
@@ -175,7 +198,7 @@ namespace CafeServer.Controllers
 
             var customer = activeOrders.Select(h => h.KhachHang).FirstOrDefault(k => k != null);
             var (calcOk, calcErr, _, _, _, _, tongThanhToan) =
-                await _settlement.CalculateDiscountsAsync(tamTinh, req.MaKM, req.DiemSuDung, customer);
+                await _settlement.CalculateDiscountsAsync(tamTinh, effectiveMaKM, effectiveDiemSuDung, customer);
 
             if (!calcOk)
                 return BadRequest(ApiResponse<VnPayCreateResponse>.Fail(calcErr));
@@ -186,11 +209,16 @@ namespace CafeServer.Controllers
             var session = new VnPayPendingSession
             {
                 MaBan = req.MaBan,
-                MaNV = req.MaNV,
-                MaKM = string.IsNullOrWhiteSpace(req.MaKM) ? null : req.MaKM.Trim().ToUpperInvariant(),
-                DiemSuDung = req.DiemSuDung,
+                MaNV = effectiveMaNV,
+                MaKM = string.IsNullOrWhiteSpace(effectiveMaKM) ? null : effectiveMaKM.Trim().ToUpperInvariant(),
+                DiemSuDung = effectiveDiemSuDung,
                 ExpectedAmount = tongThanhToan,
-                SplitItems = req.SplitItems,
+                OrderIds = (effectiveSplitItems == null || effectiveSplitItems.Count == 0)
+                    ? activeOrders.Select(o => o.MaHD).ToList()
+                    : null,
+                SplitItems = effectiveSplitItems,
+                Provider = _sePay.IsEnabled ? "SePay" : "VnPay",
+                CreatedByCustomerId = !CallerClaimsHelper.IsStaff(User) ? callerId : customer?.MaKH,
                 CreatedAt = DateTime.Now
             };
 
@@ -222,17 +250,24 @@ namespace CafeServer.Controllers
             // Fallback sang VNPAY Sandbox nếu tắt SePay
             string clientIp = HttpContext.Connection.RemoteIpAddress?.ToString() ?? "127.0.0.1";
             string orderInfo = $"Thanh toan ban {req.MaBan} The UIT Coffee";
-            var (txnRef, paymentUrl) = _vnPay.CreatePaymentUrl(session, orderInfo, clientIp);
-
-            return Ok(ApiResponse<VnPayCreateResponse>.Ok(new VnPayCreateResponse
+            try
             {
-                TxnRef = txnRef,
-                PaymentUrl = paymentUrl,
-                QrContent = paymentUrl,
-                SoTienThanhToan = tongThanhToan,
-                OrderInfo = orderInfo,
-                AutoCheckEnabled = false
-            }, "Đã tạo mã thanh toán VNPAY QR."));
+                var (txnRef, paymentUrl) = _vnPay.CreatePaymentUrl(session, orderInfo, clientIp);
+
+                return Ok(ApiResponse<VnPayCreateResponse>.Ok(new VnPayCreateResponse
+                {
+                    TxnRef = txnRef,
+                    PaymentUrl = paymentUrl,
+                    QrContent = paymentUrl,
+                    SoTienThanhToan = tongThanhToan,
+                    OrderInfo = orderInfo,
+                    AutoCheckEnabled = false
+                }, "Đã tạo mã thanh toán VNPAY QR."));
+            }
+            catch (InvalidOperationException ex)
+            {
+                return StatusCode(503, ApiResponse<VnPayCreateResponse>.Fail(ex.Message));
+            }
         }
 
         // Client kiểm tra trạng thái thanh toán (bổ trợ cho SignalR để luôn tự động chuyển màn hình Thành công)
@@ -243,9 +278,20 @@ namespace CafeServer.Controllers
                 return BadRequest(ApiResponse<PaymentStatusCheckDto>.Fail("Mã giao dịch không hợp lệ."));
 
             string code = txnRef.Trim();
+            bool isStaff = CallerClaimsHelper.IsStaff(User);
+            int? callerId = CallerClaimsHelper.GetUserId(User);
 
             if (_sePay.TryGetCompletedReceipt(code, out var doneReceipt) && doneReceipt != null)
             {
+                if (!isStaff)
+                {
+                    bool ownsReceipt = callerId.HasValue && (
+                        await _tableSessions.IsTableOwnedByCustomerAsync(_db, doneReceipt.MaBan, callerId.Value) ||
+                        await _db.HoaDons.AnyAsync(h => doneReceipt.PaidOrderIds.Contains(h.MaHD) && h.MaKH == callerId.Value));
+                    if (!ownsReceipt)
+                        return StatusCode(403, ApiResponse<PaymentStatusCheckDto>.Fail("Bạn không có quyền kiểm tra giao dịch này."));
+                }
+
                 return Ok(ApiResponse<PaymentStatusCheckDto>.Ok(new PaymentStatusCheckDto
                 {
                     TxnRef = code,
@@ -255,26 +301,38 @@ namespace CafeServer.Controllers
                 }));
             }
 
-            if (_sePay.IsEnabled && _vnPay.TryGetPendingSession(code, out var pending) && pending != null)
+            if (_vnPay.TryGetPendingSession(code, out var pending) && pending != null)
             {
-                var transactions = await _sePay.FetchRecentTransactionsAsync();
-                var matched = _sePay.FindMatchingTransaction(pending, transactions);
-                if (matched != null && _vnPay.TryTakePendingSession(code, out var lockedSession) && lockedSession != null)
+                if (!isStaff)
                 {
-                    _sePay.MarkTransactionConsumed(matched.Id);
-                    string refNo = string.IsNullOrWhiteSpace(matched.ReferenceNumber) ? matched.Id : matched.ReferenceNumber;
-                    var (_, res) = await _settlement.SettlePendingSessionAsync(lockedSession, "VietQR", refNo);
-                    if (res.Success && res.Data != null)
+                    bool ownsPending = callerId.HasValue && (
+                        (pending.CreatedByCustomerId.HasValue && pending.CreatedByCustomerId.Value == callerId.Value) ||
+                        await _tableSessions.IsTableOwnedByCustomerAsync(_db, pending.MaBan, callerId.Value));
+                    if (!ownsPending)
+                        return StatusCode(403, ApiResponse<PaymentStatusCheckDto>.Fail("Bạn không có quyền kiểm tra giao dịch này."));
+                }
+
+                if (_sePay.IsEnabled && string.Equals(pending.Provider, "SePay", StringComparison.OrdinalIgnoreCase))
+                {
+                    var transactions = await _sePay.FetchRecentTransactionsAsync();
+                    var matched = _sePay.FindMatchingTransaction(pending, transactions);
+                    if (matched != null && _vnPay.TryTakePendingSession(code, out var lockedSession) && lockedSession != null)
                     {
-                        return Ok(ApiResponse<PaymentStatusCheckDto>.Ok(new PaymentStatusCheckDto
+                        string refNo = string.IsNullOrWhiteSpace(matched.ReferenceNumber) ? matched.Id : matched.ReferenceNumber;
+                        var (_, res) = await _settlement.SettlePendingSessionAsync(lockedSession, "VietQR", refNo);
+                        if (res.Success && res.Data != null)
                         {
-                            TxnRef = code,
-                            IsPaid = true,
-                            StatusMessage = res.Message,
-                            Receipt = res.Data
-                        }));
+                            _sePay.MarkTransactionConsumed(matched.Id);
+                            return Ok(ApiResponse<PaymentStatusCheckDto>.Ok(new PaymentStatusCheckDto
+                            {
+                                TxnRef = code,
+                                IsPaid = true,
+                                StatusMessage = res.Message,
+                                Receipt = res.Data
+                            }));
+                        }
+                        _vnPay.RestorePendingSession(lockedSession);
                     }
-                    _vnPay.RestorePendingSession(lockedSession);
                 }
             }
 
@@ -291,6 +349,9 @@ namespace CafeServer.Controllers
         [AllowAnonymous]
         public async Task<IActionResult> SePayWebhook([FromBody] JsonElement payload)
         {
+            if (!_sePay.IsEnabled)
+                return StatusCode(503, new { success = false, message = "SePay hiện đang tắt trên máy chủ." });
+
             if (!_sePay.ValidateWebhookApiKey(Request.Headers.Authorization.ToString()))
             {
                 return Unauthorized(new { success = false, message = "SePay Webhook API Key không hợp lệ." });
@@ -319,15 +380,18 @@ namespace CafeServer.Controllers
                     TransactionDate = DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss")
                 };
 
-                foreach (var session in _vnPay.GetAllPendingSessions())
+                foreach (var session in _vnPay.GetAllPendingSessions().Where(s => string.Equals(s.Provider, "SePay", StringComparison.OrdinalIgnoreCase)))
                 {
                     if (_sePay.FindMatchingTransaction(session, new List<SePayTransactionItem> { tx }) == null)
                         continue;
 
                     if (_vnPay.TryTakePendingSession(session.TxnRef, out var locked) && locked != null)
                     {
-                        _sePay.MarkTransactionConsumed(txId);
-                        await _settlement.SettlePendingSessionAsync(locked, "VietQR", string.IsNullOrWhiteSpace(refNo) ? txId : refNo);
+                        var (_, settleRes) = await _settlement.SettlePendingSessionAsync(locked, "VietQR", string.IsNullOrWhiteSpace(refNo) ? txId : refNo);
+                        if (settleRes.Success)
+                            _sePay.MarkTransactionConsumed(txId);
+                        else
+                            _vnPay.RestorePendingSession(locked);
                         break;
                     }
                 }
@@ -338,6 +402,30 @@ namespace CafeServer.Controllers
             }
 
             return Ok(new { success = true });
+        }
+
+        [HttpPost("cancel-session/{txnRef}")]
+        public async Task<IActionResult> CancelQrSession(string txnRef)
+        {
+            if (string.IsNullOrWhiteSpace(txnRef))
+                return BadRequest(ApiResponse<bool>.Fail("Mã giao dịch không hợp lệ."));
+
+            string code = txnRef.Trim();
+            if (_vnPay.TryGetPendingSession(code, out var pending) && pending != null)
+            {
+                if (!CallerClaimsHelper.IsStaff(User))
+                {
+                    int? callerId = CallerClaimsHelper.GetUserId(User);
+                    bool ownsPending = callerId.HasValue && (
+                        (pending.CreatedByCustomerId.HasValue && pending.CreatedByCustomerId.Value == callerId.Value) ||
+                        await _tableSessions.IsTableOwnedByCustomerAsync(_db, pending.MaBan, callerId.Value));
+                    if (!ownsPending)
+                        return StatusCode(403, ApiResponse<bool>.Fail("Bạn không có quyền hủy phiên thanh toán này."));
+                }
+                _vnPay.RemovePendingSession(code);
+            }
+
+            return Ok(ApiResponse<bool>.Ok(true));
         }
 
         // Callback từ VNPAY Sandbox (trả HTML hiển thị trên trình duyệt & bắn SignalR về WinForms)
@@ -353,6 +441,12 @@ namespace CafeServer.Controllers
 
             if (!_vnPay.TryTakePendingSession(txnRef, out var session) || session == null)
                 return Content(BuildReturnHtml(false, "Không tìm thấy phiên giao dịch hoặc đơn đã được thanh toán trước đó.", txnRef, 0), "text/html; charset=utf-8");
+
+            if (!string.Equals(session.Provider, "VnPay", StringComparison.OrdinalIgnoreCase))
+            {
+                _vnPay.RestorePendingSession(session);
+                return Content(BuildReturnHtml(false, "Phiên giao dịch không thuộc cổng thanh toán VNPAY.", txnRef, 0), "text/html; charset=utf-8");
+            }
 
             long expectedVnpAmount = (long)Math.Round(session.ExpectedAmount * 100m, MidpointRounding.AwayFromZero);
             if (!long.TryParse(Request.Query["vnp_Amount"], out long vnpAmount) || vnpAmount != expectedVnpAmount)

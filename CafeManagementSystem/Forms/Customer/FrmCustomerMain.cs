@@ -34,6 +34,8 @@ namespace CafeManagementSystem.Forms.Customer
 
         private readonly bool _startOnTrackingTab;
 
+        public bool ReturnToTableSelection { get; private set; }
+
         public FrmCustomerMain(bool startOnTrackingTab = false)
         {
             _startOnTrackingTab = startOnTrackingTab;
@@ -761,6 +763,7 @@ namespace CafeManagementSystem.Forms.Customer
                 if (!res.Success)
                 {
                     MessageBox.Show(res.Message, "Không thể đặt món", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    await InitializeDataAsync();
                     return;
                 }
 
@@ -901,9 +904,10 @@ namespace CafeManagementSystem.Forms.Customer
             }
             foreach (var item in order.Items)
             {
+                string noteSuffix = string.IsNullOrWhiteSpace(item.GhiChu) ? string.Empty : $"   ({item.GhiChu})";
                 card.Controls.Add(new Label
                 {
-                    Text = $"• {item.TenMon}  x{item.SoLuong}   ({item.GhiChu})",
+                    Text = $"• {item.TenMon}  x{item.SoLuong}{noteSuffix}",
                     Font = CafeTheme.FontBody(9.5f),
                     ForeColor = CafeTheme.TextPrimary,
                     Location = new Point(S(24), iy),
@@ -1003,6 +1007,7 @@ namespace CafeManagementSystem.Forms.Customer
 
                 if (!IsDisposed)
                 {
+                    ReturnToTableSelection = true;
                     DialogResult = DialogResult.Cancel;
                     Close();
                 }
@@ -1087,6 +1092,7 @@ namespace CafeManagementSystem.Forms.Customer
                 if (evt.TableReleased)
                 {
                     _isClosing = true;
+                    ReturnToTableSelection = true;
                     DialogResult = DialogResult.OK;
                     Close();
                 }
@@ -1104,6 +1110,7 @@ namespace CafeManagementSystem.Forms.Customer
                 if (dlg.PaidSuccessfully)
                 {
                     _isClosing = true;
+                    ReturnToTableSelection = true;
                     DialogResult = DialogResult.OK;
                     Close();
                 }
@@ -1131,6 +1138,7 @@ namespace CafeManagementSystem.Forms.Customer
                     }
                 }
                 _isClosing = true;
+                ReturnToTableSelection = true;
                 DialogResult = DialogResult.Cancel;
                 Close();
             }

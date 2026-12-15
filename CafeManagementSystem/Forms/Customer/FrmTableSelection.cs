@@ -11,14 +11,16 @@ namespace CafeManagementSystem.Forms.Customer
         private FlowLayoutPanel flpTables = null!;
         private Label lblStatusCount = null!;
         private List<TableDto> _tables = new();
+        private readonly bool _allowAutoResume;
         private bool _autoResumeChecked;
         private bool _isSelectingTable;
 
         public TableDto? SelectedTable { get; private set; }
         public bool StartOnTrackingTab { get; private set; }
 
-        public FrmTableSelection()
+        public FrmTableSelection(bool allowAutoResume = true)
         {
+            _allowAutoResume = allowAutoResume;
             DoubleBuffered = true;
             BuildUI();
             Load += async (s, e) => await OnFormLoadedAsync();
@@ -31,7 +33,7 @@ namespace CafeManagementSystem.Forms.Customer
             await LoadTablesAsync();
 
             // Nếu khách hàng vừa đăng nhập lại mà đã có bàn đang phục vụ/chờ thanh toán -> tự động quay lại bàn đó ở tab Theo dõi đơn
-            if (!_autoResumeChecked && AppSession.CurrentUser != null)
+            if (_allowAutoResume && !_autoResumeChecked && AppSession.CurrentUser != null)
             {
                 _autoResumeChecked = true;
                 var ownTable = _tables.FirstOrDefault(t =>

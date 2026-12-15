@@ -478,7 +478,7 @@ namespace CafeManagementSystem.Forms.Admin
                 return;
             }
 
-            if (!decimal.TryParse(txtSlipQty.Value.Trim().Replace(",", "."), NumberStyles.Any, CultureInfo.InvariantCulture, out decimal qty) || qty <= 0)
+            if (!AdminUiHelper.ParseQuantity(txtSlipQty.Value, out decimal qty) || qty <= 0)
             {
                 MessageBox.Show("Số lượng nhập/xuất phải lớn hơn 0.", "Dữ liệu không hợp lệ", MessageBoxButtons.OK, MessageBoxIcon.Warning);
                 return;
@@ -514,13 +514,14 @@ namespace CafeManagementSystem.Forms.Admin
                 return;
             }
 
-            if (!decimal.TryParse(string.IsNullOrWhiteSpace(txtIngStock.Value) ? "0" : txtIngStock.Value.Trim().Replace(",", "."), NumberStyles.Any, CultureInfo.InvariantCulture, out decimal stock) || stock < 0)
+            string rawStock = string.IsNullOrWhiteSpace(txtIngStock.Value) ? "0" : txtIngStock.Value;
+            if (!AdminUiHelper.ParseQuantity(rawStock, out decimal stock) || stock < 0)
             {
                 MessageBox.Show("Số lượng tồn không hợp lệ.", "Dữ liệu không hợp lệ", MessageBoxButtons.OK, MessageBoxIcon.Warning);
                 return;
             }
 
-            if (!decimal.TryParse(txtIngMin.Value.Trim().Replace(",", "."), NumberStyles.Any, CultureInfo.InvariantCulture, out decimal min) || min < 0)
+            if (!AdminUiHelper.ParseQuantity(txtIngMin.Value, out decimal min) || min < 0)
             {
                 MessageBox.Show("Mức tối thiểu không hợp lệ.", "Dữ liệu không hợp lệ", MessageBoxButtons.OK, MessageBoxIcon.Warning);
                 return;

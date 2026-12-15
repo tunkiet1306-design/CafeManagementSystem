@@ -10,11 +10,14 @@ namespace CafeServer.Services
     public class VnPayPendingSession
     {
         public string TxnRef { get; set; } = string.Empty;
+        public string Provider { get; set; } = "VnPay";
         public int MaBan { get; set; }
         public int? MaNV { get; set; }
+        public int? CreatedByCustomerId { get; set; }
         public string? MaKM { get; set; }
         public int DiemSuDung { get; set; }
         public decimal ExpectedAmount { get; set; }
+        public List<int>? OrderIds { get; set; }
         public List<SplitBillItemRequest>? SplitItems { get; set; }
         public DateTime CreatedAt { get; set; } = DateTime.Now;
     }
@@ -22,11 +25,39 @@ namespace CafeServer.Services
     public class VnPayService
     {
         private readonly IConfiguration _config;
+        private readonly IHostEnvironment? _env;
         private static readonly ConcurrentDictionary<string, VnPayPendingSession> _pendingSessions = new();
 
-        public VnPayService(IConfiguration config)
+        public VnPayService(IConfiguration config, IHostEnvironment? env = null)
         {
             _config = config;
+            _env = env;
+        }
+
+        private (string TmnCode, string HashSecret, string BaseUrl, string ReturnUrl) ResolveSettings()
+        {
+            string rawTmn = (_config["VnPaySettings:TmnCode"] ?? string.Empty).Trim();
+            string rawSecret = (_config["VnPaySettings:HashSecret"] ?? string.Empty).Trim();
+            string rawBase = (_config["VnPaySettings:BaseUrl"] ?? string.Empty).Trim();
+            string rawReturn = (_config["VnPaySettings:ReturnUrl"] ?? string.Empty).Trim();
+
+            bool isProd = _env?.IsProduction() == true;
+            if (isProd && (string.IsNullOrWhiteSpace(rawTmn) || string.IsNullOrWhiteSpace(rawSecret)))
+                throw new InvalidOperationException("Chưa cấu hình VnPaySettings:TmnCode hoặc VnPaySettings:HashSecret cho môi trường Production.");
+
+            return (
+                string.IsNullOrWhiteSpace(rawTmn) ? "DEMO_TMN" : rawTmn,
+                string.IsNullOrWhiteSpace(rawSecret) ? "DEMO_SECRET_KEY_THE_UIT_COFFEE" : rawSecret,
+                string.IsNullOrWhiteSpace(rawBase) ? "https://sandbox.vnpayment.vn/paymentv2/vpcpay.html" : rawBase,
+                string.IsNullOrWhiteSpace(rawReturn) ? "http://localhost:5000/api/payment/vnpay-return" : rawReturn
+            );
+        }
+
+        public bool IsConfiguredForLiveOrSandbox()
+        {
+            if (_env?.IsProduction() != true) return true;
+            return !string.IsNullOrWhiteSpace(_config["VnPaySettings:TmnCode"])
+                && !string.IsNullOrWhiteSpace(_config["VnPaySettings:HashSecret"]);
         }
 
         public (string TxnRef, string PaymentUrl) CreatePaymentUrl(
@@ -36,10 +67,8 @@ namespace CafeServer.Services
         {
             CleanupExpiredSessions();
 
-            string tmnCode = (_config["VnPaySettings:TmnCode"] ?? "DEMO_TMN").Trim();
-            string hashSecret = (_config["VnPaySettings:HashSecret"] ?? "DEMO_SECRET_KEY_THE_UIT_COFFEE").Trim();
-            string baseUrl = (_config["VnPaySettings:BaseUrl"] ?? "https://sandbox.vnpayment.vn/paymentv2/vpcpay.html").Trim();
-            string returnUrl = (_config["VnPaySettings:ReturnUrl"] ?? "http://localhost:5000/api/payment/vnpay-return").Trim();
+            var (tmnCode, hashSecret, baseUrl, returnUrl) = ResolveSettings();
+            session.Provider = "VnPay";
 
             if (string.IsNullOrWhiteSpace(session.TxnRef))
                 session.TxnRef = $"UIT{DateTime.Now:yyyyMMddHHmmss}{Random.Shared.Next(100, 999)}";
@@ -78,10 +107,10 @@ namespace CafeServer.Services
             transactionNo = query["vnp_TransactionNo"].ToString();
             string inputHash = query["vnp_SecureHash"].ToString();
 
-            if (string.IsNullOrWhiteSpace(inputHash))
+            if (string.IsNullOrWhiteSpace(inputHash) || !IsConfiguredForLiveOrSandbox())
                 return false;
 
-            string hashSecret = (_config["VnPaySettings:HashSecret"] ?? "DEMO_SECRET_KEY_THE_UIT_COFFEE").Trim();
+            var (_, hashSecret, _, _) = ResolveSettings();
             var vnpParams = new SortedDictionary<string, string>(new VnPayOrdinalComparer());
 
             foreach (var (key, value) in query)
@@ -141,6 +170,9 @@ namespace CafeServer.Services
 
         public bool TryTakePendingSession(string txnRef, out VnPayPendingSession? session)
             => _pendingSessions.TryRemove(txnRef, out session);
+
+        public bool RemovePendingSession(string txnRef)
+            => !string.IsNullOrWhiteSpace(txnRef) && _pendingSessions.TryRemove(txnRef.Trim(), out _);
 
         public void RestorePendingSession(VnPayPendingSession session)
             => _pendingSessions[session.TxnRef] = session;

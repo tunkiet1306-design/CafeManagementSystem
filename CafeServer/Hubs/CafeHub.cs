@@ -1,4 +1,5 @@
 ﻿using CafeServer.Data;
+using CafeServer.Services;
 using CafeShared.Constants;
 using CafeShared.DTOs;
 using Microsoft.AspNetCore.Authorization;
@@ -13,13 +14,30 @@ namespace CafeServer.Hubs
     {
         // Lưu ánh xạ ConnectionId -> MaBan để phát hiện Client 1 tắt ngang hoặc rớt mạng
         private static readonly ConcurrentDictionary<string, int> _connectionTables = new();
+        private static readonly ConcurrentDictionary<int, CancellationTokenSource> _pendingReleaseTimers = new();
         private readonly IServiceScopeFactory _scopeFactory;
+        private readonly TableSessionRegistry _tableSessions;
 
         public static bool HasActiveConnectionOnTable(int maBan)
             => _connectionTables.Values.Contains(maBan);
 
+        public static bool IsTableInReconnectGrace(int maBan)
+            => _pendingReleaseTimers.ContainsKey(maBan);
+
+        private static void CancelPendingRelease(int maBan)
+        {
+            if (_pendingReleaseTimers.TryRemove(maBan, out var cts))
+            {
+                try { cts.Cancel(); }
+                catch { }
+                cts.Dispose();
+            }
+        }
+
         public static void MoveTableConnections(int fromMaBan, int toMaBan)
         {
+            CancelPendingRelease(fromMaBan);
+            CancelPendingRelease(toMaBan);
             foreach (var kv in _connectionTables.ToArray())
             {
                 if (kv.Value == fromMaBan)
@@ -29,6 +47,7 @@ namespace CafeServer.Hubs
 
         public static void ClearTableConnections(int maBan)
         {
+            CancelPendingRelease(maBan);
             foreach (var kv in _connectionTables.ToArray())
             {
                 if (kv.Value == maBan)
@@ -36,25 +55,76 @@ namespace CafeServer.Hubs
             }
         }
 
-        public CafeHub(IServiceScopeFactory scopeFactory)
+        public CafeHub(IServiceScopeFactory scopeFactory, TableSessionRegistry tableSessions)
         {
             _scopeFactory = scopeFactory;
+            _tableSessions = tableSessions;
         }
 
         public async Task JoinRoleGroup(string groupName)
         {
-            if (groupName == SignalREvents.GroupQuanLy && !(Context.User?.IsInRole("1") == true || Context.User?.IsInRole("2") == true))
-                throw new HubException("Bạn không có quyền tham gia kênh Quản lý/Thu ngân.");
-
-            if (groupName == SignalREvents.GroupKDS && !(Context.User?.IsInRole("1") == true || Context.User?.IsInRole("3") == true))
-                throw new HubException("Bạn không có quyền tham gia kênh Pha chế (KDS).");
+            if (groupName == SignalREvents.GroupQuanLy)
+            {
+                if (!(Context.User?.IsInRole("1") == true || Context.User?.IsInRole("2") == true))
+                    throw new HubException("Bạn không có quyền tham gia kênh Quản lý/Thu ngân.");
+            }
+            else if (groupName == SignalREvents.GroupKDS)
+            {
+                if (!(Context.User?.IsInRole("1") == true || Context.User?.IsInRole("3") == true))
+                    throw new HubException("Bạn không có quyền tham gia kênh Pha chế (KDS).");
+            }
+            else if (groupName != SignalREvents.GroupKhachHang)
+            {
+                throw new HubException("Nhóm SignalR không hợp lệ hoặc không được phép tham gia trực tiếp.");
+            }
 
             await Groups.AddToGroupAsync(Context.ConnectionId, groupName);
             Console.WriteLine($"[SignalR] Connection {Context.ConnectionId} đã vào nhóm {groupName}");
         }
 
+        public async Task LeaveRoleGroup(string groupName)
+        {
+            if (groupName is SignalREvents.GroupQuanLy or SignalREvents.GroupKDS or SignalREvents.GroupKhachHang)
+            {
+                await Groups.RemoveFromGroupAsync(Context.ConnectionId, groupName);
+                Console.WriteLine($"[SignalR] Connection {Context.ConnectionId} đã rời nhóm {groupName}");
+            }
+        }
+
         public async Task JoinTableGroup(int maBan)
         {
+            CancelPendingRelease(maBan);
+
+            bool isStaff = CallerClaimsHelper.IsStaff(Context.User);
+            int? callerId = CallerClaimsHelper.GetUserId(Context.User);
+            if (!isStaff)
+            {
+                if (callerId == null || callerId <= 0)
+                    throw new HubException("Phiên đăng nhập không hợp lệ.");
+
+                using var scope = _scopeFactory.CreateScope();
+                var db = scope.ServiceProvider.GetRequiredService<CafeDbContext>();
+                if (await _tableSessions.HasDifferentOwnerAsync(db, maBan, callerId.Value))
+                    throw new HubException("Bàn này đang phục vụ khách hàng khác.");
+
+                var table = await db.Bans.FindAsync(maBan);
+                if (table == null)
+                    throw new HubException("Không tìm thấy bàn.");
+
+                _tableSessions.SetOwner(maBan, callerId.Value, preserveExistingStart: true);
+                if (table.TrangThai == TableStatus.Trong)
+                {
+                    table.TrangThai = TableStatus.DangPhucVu;
+                    await db.SaveChangesAsync();
+                    await Clients.All.SendAsync(SignalREvents.UpdateTableStatus, new TableStatusChangedEvent
+                    {
+                        MaBan = table.MaBan,
+                        TenBan = table.TenBan,
+                        TrangThai = table.TrangThai
+                    });
+                }
+            }
+
             _connectionTables[Context.ConnectionId] = maBan;
             await Groups.AddToGroupAsync(Context.ConnectionId, SignalREvents.TableGroup(maBan));
             Console.WriteLine($"[SignalR] Connection {Context.ConnectionId} đã vào nhóm {SignalREvents.TableGroup(maBan)}");
@@ -62,7 +132,8 @@ namespace CafeServer.Hubs
 
         public async Task LeaveTableGroup(int maBan)
         {
-            _connectionTables.TryRemove(Context.ConnectionId, out _);
+            if (_connectionTables.TryGetValue(Context.ConnectionId, out int currentBan) && currentBan == maBan)
+                _connectionTables.TryRemove(Context.ConnectionId, out _);
             await Groups.RemoveFromGroupAsync(Context.ConnectionId, SignalREvents.TableGroup(maBan));
         }
 
@@ -81,15 +152,24 @@ namespace CafeServer.Hubs
         {
             Console.WriteLine($"[SignalR] Client ngắt kết nối: {Context.ConnectionId}");
 
-            if (_connectionTables.TryRemove(Context.ConnectionId, out int maBan))
+            if (_connectionTables.TryRemove(Context.ConnectionId, out int maBan) && !HasActiveConnectionOnTable(maBan))
             {
-                // Chỉ giải phóng nếu không còn kết nối nào khác ở bàn này và bàn chưa đặt món
-                if (!_connectionTables.Values.Contains(maBan))
+                // Chờ 15s grace period trước khi giải phóng bàn chưa có đơn để tránh rớt mạng thoáng qua
+                CancelPendingRelease(maBan);
+                var delayCts = new CancellationTokenSource();
+                _pendingReleaseTimers[maBan] = delayCts;
+
+                _ = Task.Run(async () =>
                 {
                     try
                     {
+                        await Task.Delay(TimeSpan.FromSeconds(15), delayCts.Token);
+                        if (delayCts.IsCancellationRequested || HasActiveConnectionOnTable(maBan))
+                            return;
+
                         using var scope = _scopeFactory.CreateScope();
                         var db = scope.ServiceProvider.GetRequiredService<CafeDbContext>();
+                        var hubContext = scope.ServiceProvider.GetRequiredService<IHubContext<CafeHub>>();
 
                         var table = await db.Bans.FindAsync(maBan);
                         if (table != null && table.TrangThai == TableStatus.DangPhucVu)
@@ -99,27 +179,38 @@ namespace CafeServer.Hubs
                                 h.TrangThaiDon != OrderStatus.DaThanhToan &&
                                 h.TrangThaiDon != OrderStatus.DaHuy);
 
-                            if (!hasActiveOrder)
+                            if (!hasActiveOrder && !HasActiveConnectionOnTable(maBan))
                             {
                                 table.TrangThai = TableStatus.Trong;
                                 await db.SaveChangesAsync();
+                                _tableSessions.RemoveTable(maBan);
 
-                                await Clients.All.SendAsync(SignalREvents.UpdateTableStatus, new TableStatusChangedEvent
+                                await hubContext.Clients.All.SendAsync(SignalREvents.UpdateTableStatus, new TableStatusChangedEvent
                                 {
                                     MaBan = table.MaBan,
                                     TenBan = table.TenBan,
                                     TrangThai = table.TrangThai
                                 });
 
-                                Console.WriteLine($"[SignalR] Tự động giải phóng {table.TenBan} (chưa có đơn) do Client ngắt kết nối.");
+                                Console.WriteLine($"[SignalR] Tự động giải phóng {table.TenBan} sau 15s grace period (chưa có đơn).");
                             }
                         }
+                    }
+                    catch (OperationCanceledException)
+                    {
+                        // Khách đã kết nối lại trong grace period
                     }
                     catch (Exception ex)
                     {
                         Console.WriteLine($"[SignalR] Lỗi tự động giải phóng bàn {maBan}: {ex.Message}");
                     }
-                }
+                    finally
+                    {
+                        if (_pendingReleaseTimers.TryGetValue(maBan, out var current) && ReferenceEquals(current, delayCts))
+                            _pendingReleaseTimers.TryRemove(maBan, out _);
+                        delayCts.Dispose();
+                    }
+                });
             }
 
             await base.OnDisconnectedAsync(exception);

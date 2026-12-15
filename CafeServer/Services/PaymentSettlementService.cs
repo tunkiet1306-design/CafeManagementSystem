@@ -14,12 +14,18 @@ namespace CafeServer.Services
         private readonly CafeDbContext _db;
         private readonly IHubContext<CafeHub> _hub;
         private readonly SePayService _sePay;
+        private readonly TableSessionRegistry _tableSessions;
 
-        public PaymentSettlementService(CafeDbContext db, IHubContext<CafeHub> hub, SePayService sePay)
+        public PaymentSettlementService(
+            CafeDbContext db,
+            IHubContext<CafeHub> hub,
+            SePayService sePay,
+            TableSessionRegistry tableSessions)
         {
             _db = db;
             _hub = hub;
             _sePay = sePay;
+            _tableSessions = tableSessions;
         }
 
         public async Task<(int StatusCode, ApiResponse<CheckoutResultDto> Response)> SettlePendingSessionAsync(
@@ -37,7 +43,7 @@ namespace CafeServer.Services
                     PhuongThucTT = phuongThucTT,
                     MaGiaoDich = maGiaoDich,
                     Items = session.SplitItems
-                }, session.TxnRef)
+                }, session.TxnRef, session.ExpectedAmount)
                 : await ExecuteFullTableCheckoutAsync(
                     session.MaBan,
                     session.MaNV,
@@ -46,7 +52,9 @@ namespace CafeServer.Services
                     phuongThucTT,
                     maGiaoDich,
                     session.ExpectedAmount,
-                    session.TxnRef);
+                    session.TxnRef,
+                    session.OrderIds,
+                    session.ExpectedAmount);
 
             if (result.Response.Success && result.Response.Data != null)
             {
@@ -64,7 +72,9 @@ namespace CafeServer.Services
             string phuongThucTT,
             string? maGiaoDich,
             decimal? tienKhachDuaInput,
-            string? txnRef = null)
+            string? txnRef = null,
+            List<int>? lockedOrderIds = null,
+            decimal? expectedPaidAmount = null)
         {
             var strategy = _db.Database.CreateExecutionStrategy();
             try
@@ -100,14 +110,25 @@ namespace CafeServer.Services
                             return (400, ApiResponse<CheckoutResultDto>.Fail($"{table.TenBan} không có đơn hàng cần thanh toán."));
                         }
 
-                        if (activeOrders.Any(h => h.TrangThaiDon == OrderStatus.ChoXacNhan))
+                        var ordersToSettle = lockedOrderIds != null && lockedOrderIds.Count > 0
+                            ? activeOrders.Where(h => lockedOrderIds.Contains(h.MaHD)).ToList()
+                            : activeOrders;
+
+                        if (lockedOrderIds != null && lockedOrderIds.Count > 0 && ordersToSettle.Count != lockedOrderIds.Count)
+                        {
+                            await tx.RollbackAsync();
+                            return (409, ApiResponse<CheckoutResultDto>.Fail(
+                                $"Đơn hàng trên {table.TenBan} đã thay đổi sau khi tạo mã QR. Vui lòng tạo lại mã thanh toán mới."));
+                        }
+
+                        if (ordersToSettle.Any(h => h.TrangThaiDon == OrderStatus.ChoXacNhan))
                         {
                             await tx.RollbackAsync();
                             return (409, ApiResponse<CheckoutResultDto>.Fail(
                                 $"{table.TenBan} vẫn còn đơn Chờ xác nhận. Vui lòng duyệt hoặc hủy đơn chờ trước khi thanh toán."));
                         }
 
-                        var allItems = activeOrders
+                        var allItems = ordersToSettle
                             .SelectMany(h => h.ChiTietHoaDons)
                             .Select(c => new BillLineItemDto
                             {
@@ -123,15 +144,33 @@ namespace CafeServer.Services
                             .ToList();
 
                         decimal tamTinh = allItems.Sum(i => i.ThanhTien);
-                        var customer = activeOrders.Select(h => h.KhachHang).FirstOrDefault(k => k != null);
+                        var customer = ordersToSettle.Select(h => h.KhachHang).FirstOrDefault(k => k != null);
+                        if (customer != null)
+                        {
+                            var lockedCustomer = await _db.KhachHangs
+                                .FromSqlInterpolated($"SELECT * FROM KHACHHANG WITH (UPDLOCK, ROWLOCK) WHERE MaKH = {customer.MaKH}")
+                                .FirstOrDefaultAsync();
+                            if (lockedCustomer != null)
+                            {
+                                await _db.Entry(lockedCustomer).ReloadAsync();
+                                customer = lockedCustomer;
+                            }
+                        }
 
                         var (calcOk, calcErr, km, giamVoucher, actualPointsUsed, giamDiem, tongThanhToan) =
-                            await CalculateDiscountsAsync(tamTinh, maKM, diemSuDung, customer);
+                            await CalculateDiscountsAsync(tamTinh, maKM, diemSuDung, customer, lockVoucherRow: true);
 
                         if (!calcOk)
                         {
                             await tx.RollbackAsync();
                             return (400, ApiResponse<CheckoutResultDto>.Fail(calcErr));
+                        }
+
+                        if (expectedPaidAmount.HasValue && tongThanhToan != expectedPaidAmount.Value)
+                        {
+                            await tx.RollbackAsync();
+                            return (409, ApiResponse<CheckoutResultDto>.Fail(
+                                $"Số tiền hóa đơn ({tongThanhToan:N0} đ) không khớp với số tiền trên mã QR ({expectedPaidAmount.Value:N0} đ). Vui lòng tạo lại mã QR mới."));
                         }
 
                         decimal tienKhachDua = phuongThucTT == "TienMat"
@@ -160,9 +199,9 @@ namespace CafeServer.Services
                         }
 
                         decimal totalDiscount = giamVoucher + giamDiem;
-                        DistributeDiscountAcrossOrders(activeOrders, tamTinh, totalDiscount);
+                        DistributeDiscountAcrossOrders(ordersToSettle, tamTinh, totalDiscount);
 
-                        foreach (var hd in activeOrders)
+                        foreach (var hd in ordersToSettle)
                         {
                             hd.MaKM = km?.MaKM;
                             hd.MaNV = maNV ?? hd.MaNV;
@@ -173,22 +212,32 @@ namespace CafeServer.Services
                             hd.MaGiaoDich = maGiaoDich;
                         }
 
-                        var pendingSupports = await _db.YeuCauHoTros
-                            .Where(y => y.MaBan == maBan && y.TrangThai == "ChoXuLy")
-                            .ToListAsync();
-                        foreach (var s in pendingSupports)
-                            s.TrangThai = "DaXuLy";
+                        bool tableReleased = ordersToSettle.Count == activeOrders.Count;
+                        if (tableReleased)
+                        {
+                            var pendingSupports = await _db.YeuCauHoTros
+                                .Where(y => y.MaBan == maBan && y.TrangThai == "ChoXuLy")
+                                .ToListAsync();
+                            foreach (var s in pendingSupports)
+                                s.TrangThai = "DaXuLy";
 
-                        table.TrangThai = TableStatus.Trong;
+                            table.TrangThai = TableStatus.Trong;
+                        }
+                        else if (table.TrangThai == TableStatus.ChoThanhToan)
+                        {
+                            table.TrangThai = TableStatus.DangPhucVu;
+                        }
 
                         await _db.SaveChangesAsync();
                         await tx.CommitAsync();
+                        if (tableReleased)
+                            _tableSessions.RemoveTable(table.MaBan);
 
                         var thuNgan = maNV.HasValue
                             ? (await _db.NhanViens.FindAsync(maNV.Value))?.HoTen ?? "Thu ngân"
                             : "Tự động (SePay VietQR)";
 
-                        var paidIds = activeOrders.Select(o => o.MaHD).ToList();
+                        var paidIds = ordersToSettle.Select(o => o.MaHD).ToList();
                         var receipt = new CheckoutResultDto
                         {
                             PrimaryOrderId = paidIds[0],
@@ -211,14 +260,14 @@ namespace CafeServer.Services
                             DiemCongThem = diemCongThem,
                             TongDiemMoi = customer?.DiemTichLuy ?? 0,
                             HangThanhVienMoi = customer?.HangThanhVien,
-                            TableReleased = true,
+                            TableReleased = tableReleased,
                             Items = allItems
                         };
 
                         if (!string.IsNullOrWhiteSpace(txnRef))
                             _sePay.RememberCompletedReceipt(txnRef, receipt);
 
-                        await BroadcastPaymentSignalsAsync(table, paidIds, tongThanhToan, phuongThucTT, maGiaoDich, txnRef, tableReleased: true, receipt: receipt);
+                        await BroadcastPaymentSignalsAsync(table, ordersToSettle, Array.Empty<HoaDon>(), tongThanhToan, phuongThucTT, maGiaoDich, txnRef, tableReleased, receipt);
 
                         return (200, ApiResponse<CheckoutResultDto>.Ok(receipt, $"Thanh toán thành công {table.TenBan} ({tongThanhToan:N0} đ)!"));
                     }
@@ -237,7 +286,8 @@ namespace CafeServer.Services
 
         public async Task<(int StatusCode, ApiResponse<CheckoutResultDto> Response)> ExecuteSplitBillCheckoutAsync(
             SplitBillRequest req,
-            string? txnRef = null)
+            string? txnRef = null,
+            decimal? expectedPaidAmount = null)
         {
             if (req.Items == null || req.Items.Count == 0)
                 return (400, ApiResponse<CheckoutResultDto>.Fail("Vui lòng chọn ít nhất 1 món để tách thanh toán."));
@@ -291,14 +341,32 @@ namespace CafeServer.Services
                         }
 
                         var customer = activeOrders.Select(h => h.KhachHang).FirstOrDefault(k => k != null);
+                        if (customer != null)
+                        {
+                            var lockedCustomer = await _db.KhachHangs
+                                .FromSqlInterpolated($"SELECT * FROM KHACHHANG WITH (UPDLOCK, ROWLOCK) WHERE MaKH = {customer.MaKH}")
+                                .FirstOrDefaultAsync();
+                            if (lockedCustomer != null)
+                            {
+                                await _db.Entry(lockedCustomer).ReloadAsync();
+                                customer = lockedCustomer;
+                            }
+                        }
 
                         var (calcOk, calcErr, km, giamVoucher, actualPointsUsed, giamDiem, tongThanhToan) =
-                            await CalculateDiscountsAsync(splitTamTinh, req.MaKM, req.DiemSuDung, customer);
+                            await CalculateDiscountsAsync(splitTamTinh, req.MaKM, req.DiemSuDung, customer, lockVoucherRow: true);
 
                         if (!calcOk)
                         {
                             await tx.RollbackAsync();
                             return (400, ApiResponse<CheckoutResultDto>.Fail(calcErr));
+                        }
+
+                        if (expectedPaidAmount.HasValue && tongThanhToan != expectedPaidAmount.Value)
+                        {
+                            await tx.RollbackAsync();
+                            return (409, ApiResponse<CheckoutResultDto>.Fail(
+                                $"Số tiền tách hóa đơn ({tongThanhToan:N0} đ) không khớp với số tiền trên mã QR ({expectedPaidAmount.Value:N0} đ). Vui lòng tạo lại mã QR mới."));
                         }
 
                         string phuongThucTT = string.IsNullOrWhiteSpace(req.PhuongThucTT) ? "TienMat" : req.PhuongThucTT.Trim();
@@ -327,13 +395,22 @@ namespace CafeServer.Services
                             customer.HangThanhVien = GetMembershipTier(customer.DiemTichLuy);
                         }
 
-                        bool allSplitAlreadyBrewed = splitDetails.All(d =>
-                            activeOrders.FirstOrDefault(o => o.MaHD == d.Source.MaHD)?.TrangThaiDon == OrderStatus.DaHoanThanh
-                            || activeOrders.FirstOrDefault(o => o.MaHD == d.Source.MaHD)?.DaPhaCheXong == true);
+                        var brewingSourceOrders = splitDetails
+                            .Select(d => activeOrders.FirstOrDefault(o => o.MaHD == d.Source.MaHD))
+                            .Where(o => o != null && o.TrangThaiDon != OrderStatus.DaHoanThanh && !o.DaPhaCheXong)
+                            .Select(o => o!)
+                            .ToList();
+
+                        bool allSplitAlreadyBrewed = brewingSourceOrders.Count == 0;
+                        var earliestBrewingOrder = brewingSourceOrders
+                            .OrderBy(o => o.NgayLap)
+                            .FirstOrDefault();
 
                         var splitOrder = new HoaDon
                         {
-                            NgayLap = DateTime.Now,
+                            NgayLap = !allSplitAlreadyBrewed && earliestBrewingOrder != null
+                                ? earliestBrewingOrder.NgayLap
+                                : DateTime.Now,
                             TongTien = splitTamTinh,
                             MaNV = req.MaNV,
                             MaKH = customer?.MaKH,
@@ -342,6 +419,7 @@ namespace CafeServer.Services
                             TienGiam = giamVoucher + giamDiem,
                             TrangThaiDon = OrderStatus.DaThanhToan,
                             DaPhaCheXong = allSplitAlreadyBrewed,
+                            ThoiGianDuKienPhut = !allSplitAlreadyBrewed ? earliestBrewingOrder?.ThoiGianDuKienPhut : null,
                             PhuongThucTT = phuongThucTT,
                             MaGiaoDich = req.MaGiaoDich
                         };
@@ -378,18 +456,24 @@ namespace CafeServer.Services
                         _db.HoaDons.Add(splitOrder);
 
                         int remainingOrdersCount = 0;
-                        var removedOrderIds = new List<int>();
+                        var removedOrders = new List<HoaDon>();
+                        var modifiedOrders = new List<HoaDon>();
                         foreach (var oldOrder in activeOrders)
                         {
                             var remainingLines = oldOrder.ChiTietHoaDons.Where(c => c.SoLuong > 0).ToList();
                             if (remainingLines.Count == 0)
                             {
-                                removedOrderIds.Add(oldOrder.MaHD);
+                                removedOrders.Add(oldOrder);
                                 _db.HoaDons.Remove(oldOrder);
                             }
                             else
                             {
-                                oldOrder.TongTien = remainingLines.Sum(c => (c.DonGia + c.GiaTopping) * c.SoLuong);
+                                decimal newTotal = remainingLines.Sum(c => (c.DonGia + c.GiaTopping) * c.SoLuong);
+                                if (newTotal != oldOrder.TongTien)
+                                {
+                                    oldOrder.TongTien = newTotal;
+                                    modifiedOrders.Add(oldOrder);
+                                }
                                 remainingOrdersCount++;
                             }
                         }
@@ -407,6 +491,9 @@ namespace CafeServer.Services
 
                         await _db.SaveChangesAsync();
                         await tx.CommitAsync();
+
+                        if (tableReleased)
+                            _tableSessions.RemoveTable(table.MaBan);
 
                         foreach (var bi in billItems)
                             bi.MaHD = splitOrder.MaHD;
@@ -444,10 +531,10 @@ namespace CafeServer.Services
                         if (!string.IsNullOrWhiteSpace(txnRef))
                             _sePay.RememberCompletedReceipt(txnRef, receipt);
 
-                        var notifyOrderIds = new List<int> { splitOrder.MaHD };
-                        notifyOrderIds.AddRange(removedOrderIds);
+                        var notifyOrders = new List<HoaDon> { splitOrder };
+                        notifyOrders.AddRange(removedOrders);
 
-                        await BroadcastPaymentSignalsAsync(table, notifyOrderIds, tongThanhToan, phuongThucTT, req.MaGiaoDich, txnRef, tableReleased, receipt);
+                        await BroadcastPaymentSignalsAsync(table, notifyOrders, modifiedOrders, tongThanhToan, phuongThucTT, req.MaGiaoDich, txnRef, tableReleased, receipt);
 
                         string msg = tableReleased
                             ? $"Đã thanh toán phần tách #{splitOrder.MaHD} ({tongThanhToan:N0} đ) và giải phóng {table.TenBan}."
@@ -498,12 +585,22 @@ namespace CafeServer.Services
             return (true, string.Empty, details, tamTinh);
         }
 
-        public async Task<(bool Ok, string Error, KhuyenMai? Km, decimal GiamVoucher)> ValidateVoucherInternalAsync(string maKM, decimal tamTinh)
+        public async Task<(bool Ok, string Error, KhuyenMai? Km, decimal GiamVoucher)> ValidateVoucherInternalAsync(
+            string maKM,
+            decimal tamTinh,
+            bool lockVoucherRow = false)
         {
             string code = maKM.Trim().ToUpperInvariant();
-            var km = await _db.KhuyenMais.FirstOrDefaultAsync(x => x.MaKM == code);
+            var km = lockVoucherRow
+                ? await _db.KhuyenMais
+                    .FromSqlInterpolated($"SELECT * FROM KHUYENMAI WITH (UPDLOCK, ROWLOCK) WHERE MaKM = {code}")
+                    .FirstOrDefaultAsync()
+                : await _db.KhuyenMais.FirstOrDefaultAsync(x => x.MaKM == code);
             if (km == null)
                 return (false, $"Mã khuyến mãi '{code}' không tồn tại.", null, 0);
+
+            if (lockVoucherRow)
+                await _db.Entry(km).ReloadAsync();
 
             DateTime now = DateTime.Now;
             if (now < km.NgayBatDau || now > km.NgayKetThuc)
@@ -520,7 +617,7 @@ namespace CafeServer.Services
         }
 
         public async Task<(bool Ok, string Error, KhuyenMai? Km, decimal GiamVoucher, int ActualPointsUsed, decimal GiamDiem, decimal TongThanhToan)>
-            CalculateDiscountsAsync(decimal tamTinh, string? maKM, int diemSuDung, KhachHang? customer)
+            CalculateDiscountsAsync(decimal tamTinh, string? maKM, int diemSuDung, KhachHang? customer, bool lockVoucherRow = false)
         {
             if (diemSuDung < 0)
                 return (false, "Số điểm sử dụng không hợp lệ.", null, 0, 0, 0, 0);
@@ -530,7 +627,7 @@ namespace CafeServer.Services
 
             if (!string.IsNullOrWhiteSpace(maKM))
             {
-                var (ok, err, foundKm, discount) = await ValidateVoucherInternalAsync(maKM, tamTinh);
+                var (ok, err, foundKm, discount) = await ValidateVoucherInternalAsync(maKM, tamTinh, lockVoucherRow);
                 if (!ok)
                     return (false, err, null, 0, 0, 0, 0);
 
@@ -594,7 +691,8 @@ namespace CafeServer.Services
 
         private async Task BroadcastPaymentSignalsAsync(
             Ban table,
-            List<int> paidOrderIds,
+            List<HoaDon> settledOrders,
+            IReadOnlyList<HoaDon> modifiedOrders,
             decimal tongThanhToan,
             string phuongThucTT,
             string? maGiaoDich,
@@ -602,6 +700,7 @@ namespace CafeServer.Services
             bool tableReleased,
             CheckoutResultDto? receipt = null)
         {
+            var paidOrderIds = settledOrders.Select(o => o.MaHD).ToList();
             if (tableReleased)
             {
                 await _hub.Clients.All.SendAsync(SignalREvents.UpdateTableStatus, new TableStatusChangedEvent
@@ -629,18 +728,36 @@ namespace CafeServer.Services
             await _hub.Clients.Group(SignalREvents.GroupQuanLy).SendAsync(SignalREvents.NotifyPaymentSuccess, payEvt);
             await _hub.Clients.Group(SignalREvents.TableGroup(table.MaBan)).SendAsync(SignalREvents.NotifyPaymentSuccess, payEvt);
 
-            foreach (int maHD in paidOrderIds)
+            foreach (var ord in settledOrders)
             {
                 var orderEvt = new OrderStatusChangedEvent
                 {
-                    MaHD = maHD,
+                    MaHD = ord.MaHD,
                     MaBan = table.MaBan,
                     TrangThaiDon = OrderStatus.DaThanhToan,
-                    Message = $"Đơn #{maHD} đã thanh toán thành công."
+                    DaPhaCheXong = ord.DaPhaCheXong,
+                    RequiresRefresh = !ord.DaPhaCheXong,
+                    Message = $"Đơn #{ord.MaHD} đã thanh toán thành công."
                 };
                 await _hub.Clients.Group(SignalREvents.TableGroup(table.MaBan)).SendAsync(SignalREvents.UpdateOrderStatus, orderEvt);
                 await _hub.Clients.Group(SignalREvents.GroupQuanLy).SendAsync(SignalREvents.UpdateOrderStatus, orderEvt);
                 await _hub.Clients.Group(SignalREvents.GroupKDS).SendAsync(SignalREvents.UpdateOrderStatus, orderEvt);
+            }
+
+            foreach (var mod in modifiedOrders)
+            {
+                var modEvt = new OrderStatusChangedEvent
+                {
+                    MaHD = mod.MaHD,
+                    MaBan = table.MaBan,
+                    TrangThaiDon = mod.TrangThaiDon,
+                    DaPhaCheXong = mod.DaPhaCheXong,
+                    RequiresRefresh = true,
+                    Message = $"Đơn #{mod.MaHD} đã tách bớt món đã thanh toán."
+                };
+                await _hub.Clients.Group(SignalREvents.TableGroup(table.MaBan)).SendAsync(SignalREvents.UpdateOrderStatus, modEvt);
+                await _hub.Clients.Group(SignalREvents.GroupQuanLy).SendAsync(SignalREvents.UpdateOrderStatus, modEvt);
+                await _hub.Clients.Group(SignalREvents.GroupKDS).SendAsync(SignalREvents.UpdateOrderStatus, modEvt);
             }
         }
     }

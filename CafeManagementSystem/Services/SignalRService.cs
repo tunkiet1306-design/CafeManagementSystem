@@ -11,6 +11,7 @@ namespace CafeManagementSystem.Services
 
         private static string? _currentRoleGroup;
         private static int? _currentTableId;
+        private static readonly HashSet<string> _additionalGroups = new();
 
         public static event Action<string>? OnPongReceived;
         public static event Action<TableStatusChangedEvent>? OnTableStatusChanged;
@@ -68,6 +69,16 @@ namespace CafeManagementSystem.Services
                     {
                         if (!string.IsNullOrWhiteSpace(_currentRoleGroup))
                             await Connection.InvokeAsync("JoinRoleGroup", _currentRoleGroup);
+
+                        List<string> extraGroups;
+                        lock (_additionalGroups)
+                            extraGroups = _additionalGroups.ToList();
+                        foreach (string grp in extraGroups)
+                        {
+                            if (!string.Equals(grp, _currentRoleGroup, StringComparison.Ordinal))
+                                await Connection.InvokeAsync("JoinRoleGroup", grp);
+                        }
+
                         if (_currentTableId.HasValue)
                             await Connection.InvokeAsync("JoinTableGroup", _currentTableId.Value);
 
@@ -114,9 +125,36 @@ namespace CafeManagementSystem.Services
 
         public static async Task JoinAdditionalGroupAsync(string roleGroup)
         {
+            if (string.IsNullOrWhiteSpace(roleGroup)) return;
+
+            lock (_additionalGroups)
+                _additionalGroups.Add(roleGroup);
+
             if (Connection?.State == HubConnectionState.Connected)
             {
                 try { await Connection.InvokeAsync("JoinRoleGroup", roleGroup); }
+                catch { }
+            }
+        }
+
+        public static async Task LeaveAdditionalGroupAsync(string roleGroup)
+        {
+            if (string.IsNullOrWhiteSpace(roleGroup)) return;
+
+            lock (_additionalGroups)
+                _additionalGroups.Remove(roleGroup);
+
+            if (string.Equals(roleGroup, _currentRoleGroup, StringComparison.Ordinal))
+                return;
+
+            var conn = Connection;
+            if (conn?.State == HubConnectionState.Connected)
+            {
+                try
+                {
+                    using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(2));
+                    await conn.InvokeAsync("LeaveRoleGroup", roleGroup, cts.Token);
+                }
                 catch { }
             }
         }
@@ -155,6 +193,8 @@ namespace CafeManagementSystem.Services
         {
             _currentRoleGroup = null;
             _currentTableId = null;
+            lock (_additionalGroups)
+                _additionalGroups.Clear();
             var conn = Connection;
             Connection = null;
 

@@ -87,6 +87,7 @@
         public int? ThoiGianDuKienPhut { get; set; }
         public DateTime? ThoiGianDuKienXong { get; set; }
         public bool DaPhaCheXong { get; set; }
+        public bool RequiresRefresh { get; set; }
     }
 
     public class SupportRequestCreateDto

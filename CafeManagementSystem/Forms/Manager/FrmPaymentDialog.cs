@@ -45,14 +45,17 @@ namespace CafeManagementSystem.Forms.Manager
         private Label lblVnPayAmount = null!;
         private Label lblVnPayStatus = null!;
         private RoundedButton btnCreateQr = null!;
+        private RoundedButton btnOpenVnPayUrl = null!;
         private System.Windows.Forms.Timer _pollTimer = null!;
         private bool _isCheckingStatus;
+        private bool _handledExternalPayment;
 
         private CheckBox chkAutoPrint = null!;
 
         private BillSummaryDto? _bill;
         private ApplyVoucherResponse? _appliedVoucher;
         private bool _isVnPayMode;
+        private bool _autoCheckEnabled = true;
         private string? _currentTxnRef;
         private string? _currentPaymentUrl;
         private Bitmap? _qrBitmap;
@@ -99,7 +102,8 @@ namespace CafeManagementSystem.Forms.Manager
                 Font = CafeTheme.FontHeading(14.5f),
                 ForeColor = Color.White,
                 Location = new Point(24, 11),
-                AutoSize = true
+                AutoSize = true,
+                UseMnemonic = false
             });
             lblHeaderSub = new Label
             {
@@ -509,7 +513,7 @@ namespace CafeManagementSystem.Forms.Manager
 
             btnCreateQr = new RoundedButton
             {
-                Text = "Tạo lại mã VietQR Sacombank",
+                Text = "Tạo lại mã QR thanh toán",
                 Location = new Point(0, 382),
                 Size = new Size(388, 46),
                 BorderRadius = 10,
@@ -519,9 +523,26 @@ namespace CafeManagementSystem.Forms.Manager
             };
             btnCreateQr.Click += async (s, e) => await CreateVnPayQrAsync();
 
+            btnOpenVnPayUrl = new RoundedButton
+            {
+                Text = "Mở cổng VNPAY",
+                Location = new Point(242, 382),
+                Size = new Size(146, 46),
+                BorderRadius = 10,
+                NormalColor = CafeTheme.SuccessGreen,
+                HoverColor = CafeTheme.SuccessHover,
+                Font = CafeTheme.FontBodyBold(9.5f),
+                Visible = false
+            };
+            btnOpenVnPayUrl.Click += (s, e) =>
+            {
+                if (!PaymentHelper.TryOpenPaymentUrl(_currentPaymentUrl, out string? err) && !string.IsNullOrEmpty(err))
+                    MessageBox.Show(err, "Không thể mở cổng VNPAY", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            };
+
             pnlVnPay.Controls.AddRange(new Control[]
             {
-                lblVnPayAmount, qrFrame, lblVnPayStatus, btnCreateQr
+                lblVnPayAmount, qrFrame, lblVnPayStatus, btnCreateQr, btnOpenVnPayUrl
             });
 
             _pollTimer = new System.Windows.Forms.Timer { Interval = 2800 };
@@ -737,12 +758,16 @@ namespace CafeManagementSystem.Forms.Manager
             // Nếu số tiền thay đổi sau khi đã tạo QR -> hủy QR cũ tránh lệch số tiền
             if (!string.IsNullOrWhiteSpace(_currentTxnRef))
             {
+                string oldTxnRef = _currentTxnRef;
                 _currentTxnRef = null;
                 _currentPaymentUrl = null;
                 _pollTimer.Stop();
                 picQr.Image = null;
-                lblVnPayStatus.Text = "Số tiền vừa thay đổi — bấm 'Tạo lại mã VietQR Sacombank' để cập nhật mã mới.";
+                btnOpenVnPayUrl.Visible = false;
+                btnCreateQr.Size = new Size(388, 46);
+                lblVnPayStatus.Text = "Số tiền vừa thay đổi — bấm 'Tạo lại mã QR thanh toán' để cập nhật mã mới.";
                 lblVnPayStatus.ForeColor = CafeTheme.WarningAmber;
+                _ = PaymentHelper.CancelPendingSessionSafeAsync(oldTxnRef);
             }
 
             UpdateChangeLabel();
@@ -926,6 +951,13 @@ namespace CafeManagementSystem.Forms.Manager
             btnCreateQr.Text = "Đang tạo mã VietQR...";
             try
             {
+                if (!string.IsNullOrWhiteSpace(_currentTxnRef))
+                {
+                    _ = PaymentHelper.CancelPendingSessionSafeAsync(_currentTxnRef);
+                    _currentTxnRef = null;
+                    _currentPaymentUrl = null;
+                }
+
                 var res = await ApiService.PostAsync<VnPayCreateRequest, VnPayCreateResponse>("api/payment/create-vietqr", new VnPayCreateRequest
                 {
                     MaBan = _maBan,
@@ -943,12 +975,27 @@ namespace CafeManagementSystem.Forms.Manager
 
                 _currentTxnRef = res.Data.TxnRef;
                 _currentPaymentUrl = res.Data.PaymentUrl;
+                _autoCheckEnabled = res.Data.AutoCheckEnabled;
                 await LoadQrImageOrFallbackAsync(res.Data.QrImageUrl, res.Data.QrContent);
 
-                lblVnPayStatus.Text =
-                    $"{res.Data.BankName} • STK: {res.Data.AccountNumber} ({res.Data.AccountName})\n" +
-                    $"Nội dung CK: {res.Data.TxnRef}\n" +
-                    "● Đang tự động kiểm tra giao dịch SePay...";
+                bool canOpenUrl = !_autoCheckEnabled && !string.IsNullOrWhiteSpace(_currentPaymentUrl);
+                btnOpenVnPayUrl.Visible = canOpenUrl;
+                btnCreateQr.Size = new Size(canOpenUrl ? 234 : 388, 46);
+
+                if (_autoCheckEnabled)
+                {
+                    lblVnPayStatus.Text =
+                        $"{res.Data.BankName} • STK: {res.Data.AccountNumber} ({res.Data.AccountName})\n" +
+                        $"Nội dung CK: {res.Data.TxnRef}\n" +
+                        "● Đang tự động kiểm tra giao dịch SePay...";
+                }
+                else
+                {
+                    lblVnPayStatus.Text =
+                        $"Cổng thanh toán VNPAY Sandbox\n" +
+                        $"Mã tham chiếu: {res.Data.TxnRef}\n" +
+                        "● Quét QR hoặc bấm 'Mở cổng VNPAY' — tự động xác nhận khi hoàn tất.";
+                }
                 lblVnPayStatus.ForeColor = CafeTheme.InfoBlue;
 
                 _pollTimer.Start();
@@ -958,7 +1005,7 @@ namespace CafeManagementSystem.Forms.Manager
                 if (!btnCreateQr.IsDisposed)
                 {
                     btnCreateQr.Enabled = true;
-                    btnCreateQr.Text = "Tạo lại mã VietQR Sacombank";
+                    btnCreateQr.Text = _autoCheckEnabled ? "Tạo lại mã VietQR Sacombank" : "Tạo lại QR VNPAY";
                 }
             }
         }
@@ -1025,25 +1072,35 @@ namespace CafeManagementSystem.Forms.Manager
             _currentTxnRef = null;
             _currentPaymentUrl = null;
             _pollTimer.Stop();
+            btnOpenVnPayUrl.Visible = false;
+            btnCreateQr.Size = new Size(388, 46);
 
-            lblVnPayStatus.Text = "✓ Đã tự động nhận tiền chuyển khoản thành công!";
-            lblVnPayStatus.ForeColor = CafeTheme.SuccessGreen;
-            LastReceipt = receipt;
-
-            MessageBox.Show(message, "Thanh toán VietQR thành công", MessageBoxButtons.OK, MessageBoxIcon.Information);
-
-            if (chkAutoPrint.Checked)
-                ReceiptPrintService.ShowPrintPreview(receipt, this);
-
-            if (receipt.TableReleased)
+            try
             {
-                DialogResult = DialogResult.OK;
-                Close();
+                lblVnPayStatus.Text = "✓ Đã tự động nhận tiền thanh toán thành công!";
+                lblVnPayStatus.ForeColor = CafeTheme.SuccessGreen;
+                LastReceipt = receipt;
+
+                MessageBox.Show(message, "Thanh toán QR thành công", MessageBoxButtons.OK, MessageBoxIcon.Information);
+
+                if (chkAutoPrint.Checked)
+                    ReceiptPrintService.ShowPrintPreview(receipt, this);
+
+                if (receipt.TableReleased)
+                {
+                    DialogResult = DialogResult.OK;
+                    Close();
+                }
+                else
+                {
+                    chkSplitMode.Checked = false;
+                    await LoadBillAsync();
+                }
             }
-            else
+            catch (Exception ex)
             {
-                chkSplitMode.Checked = false;
-                await LoadBillAsync();
+                if (!IsDisposed)
+                    MessageBox.Show($"Lỗi hoàn tất thanh toán: {ex.Message}", "Cảnh báo", MessageBoxButtons.OK, MessageBoxIcon.Warning);
             }
         }
 
@@ -1055,22 +1112,30 @@ namespace CafeManagementSystem.Forms.Manager
                 return;
             }
 
-            LastReceipt = res.Data;
-            MessageBox.Show(res.Message, "Thanh toán thành công", MessageBoxButtons.OK, MessageBoxIcon.Information);
-
-            if (chkAutoPrint.Checked)
-                ReceiptPrintService.ShowPrintPreview(res.Data, this);
-
-            if (res.Data.TableReleased)
+            try
             {
-                DialogResult = DialogResult.OK;
-                Close();
+                LastReceipt = res.Data;
+                MessageBox.Show(res.Message, "Thanh toán thành công", MessageBoxButtons.OK, MessageBoxIcon.Information);
+
+                if (chkAutoPrint.Checked)
+                    ReceiptPrintService.ShowPrintPreview(res.Data, this);
+
+                if (res.Data.TableReleased)
+                {
+                    DialogResult = DialogResult.OK;
+                    Close();
+                }
+                else
+                {
+                    // Tách bill xong nhưng bàn vẫn còn món chưa thanh toán -> tải lại phần còn lại
+                    chkSplitMode.Checked = false;
+                    await LoadBillAsync();
+                }
             }
-            else
+            catch (Exception ex)
             {
-                // Tách bill xong nhưng bàn vẫn còn món chưa thanh toán -> tải lại phần còn lại
-                chkSplitMode.Checked = false;
-                await LoadBillAsync();
+                if (!IsDisposed)
+                    MessageBox.Show($"Lỗi hoàn tất thanh toán: {ex.Message}", "Cảnh báo", MessageBoxButtons.OK, MessageBoxIcon.Warning);
             }
         }
 
@@ -1195,14 +1260,49 @@ namespace CafeManagementSystem.Forms.Manager
             if (!IsHandleCreated || IsDisposed) return;
             if (evt.MaBan != _maBan) return;
 
-            // Chỉ tự phản hồi khi giao dịch khớp TxnRef từ trình duyệt VNPAY Sandbox callback
-            if (string.IsNullOrWhiteSpace(_currentTxnRef) || evt.TxnRef != _currentTxnRef)
-                return;
-
-            BeginInvoke(() =>
+            BeginInvoke(async () =>
             {
-                if (evt.Receipt != null)
+                if (IsDisposed || !IsHandleCreated) return;
+
+                if (!string.IsNullOrWhiteSpace(_currentTxnRef) && evt.TxnRef == _currentTxnRef && evt.Receipt != null)
+                {
                     CompleteAutoPayment(evt.Receipt, evt.Message);
+                    return;
+                }
+
+                if (_handledExternalPayment || DialogResult == DialogResult.OK)
+                    return;
+
+                _pollTimer.Stop();
+                _currentTxnRef = null;
+                _currentPaymentUrl = null;
+
+                if (evt.Receipt != null)
+                    LastReceipt = evt.Receipt;
+
+                if (evt.Receipt?.TableReleased == true || evt.TableReleased)
+                {
+                    _handledExternalPayment = true;
+                    MessageBox.Show(
+                        string.IsNullOrWhiteSpace(evt.Message)
+                            ? "Bàn này đã được thanh toán hoàn tất ở một phiên khác. Hộp thoại thanh toán sẽ tự đóng."
+                            : $"{evt.Message}\nHộp thoại thanh toán sẽ tự đóng.",
+                        "Bàn đã thanh toán",
+                        MessageBoxButtons.OK,
+                        MessageBoxIcon.Information);
+                    DialogResult = DialogResult.OK;
+                    Close();
+                }
+                else
+                {
+                    MessageBox.Show(
+                        "Một phần hóa đơn của bàn vừa được thanh toán ở phiên khác. Danh sách món sẽ được tải lại.",
+                        "Hóa đơn đã cập nhật",
+                        MessageBoxButtons.OK,
+                        MessageBoxIcon.Information);
+                    chkSplitMode.Checked = false;
+                    await LoadBillAsync();
+                }
             });
         }
     }

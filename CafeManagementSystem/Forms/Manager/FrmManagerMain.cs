@@ -228,8 +228,15 @@ namespace CafeManagementSystem.Forms.Manager
                 btnOpenKds.Click += async (s, e) =>
                 {
                     await SignalRService.JoinAdditionalGroupAsync(SignalREvents.GroupKDS);
-                    using var kds = new FrmKdsMain();
-                    kds.ShowDialog(this);
+                    try
+                    {
+                        using var kds = new FrmKdsMain();
+                        kds.ShowDialog(this);
+                    }
+                    finally
+                    {
+                        await SignalRService.LeaveAdditionalGroupAsync(SignalREvents.GroupKDS);
+                    }
                     await RefreshBadgesAsync();
                 };
                 flpNav.Controls.Add(btnOpenKds);

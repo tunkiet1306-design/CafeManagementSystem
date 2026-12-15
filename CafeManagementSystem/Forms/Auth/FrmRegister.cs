@@ -168,6 +168,7 @@ namespace CafeManagementSystem.Forms.Auth
                     SDT = txtPhone.Value.Trim(),
                     LoaiOTP = "DangKy"
                 });
+                if (IsDisposed || !IsHandleCreated) return;
 
                 MessageBox.Show(res.Message, res.Success ? "Đã gửi mã OTP" : "Không thể gửi OTP",
                     MessageBoxButtons.OK, res.Success ? MessageBoxIcon.Information : MessageBoxIcon.Warning);
@@ -188,8 +189,11 @@ namespace CafeManagementSystem.Forms.Auth
             }
             catch
             {
-                btnSendOtp.Enabled = true;
-                btnSendOtp.Text = "Gửi mã OTP";
+                if (!IsDisposed && !btnSendOtp.IsDisposed)
+                {
+                    btnSendOtp.Enabled = true;
+                    btnSendOtp.Text = "Gửi mã OTP";
+                }
             }
         }
 
@@ -207,6 +211,7 @@ namespace CafeManagementSystem.Forms.Auth
                     MatKhau = txtPass.Value,
                     MaOTP = otpInput.Code
                 });
+                if (IsDisposed || !IsHandleCreated) return;
 
                 MessageBox.Show(res.Message, res.Success ? "Đăng ký thành công" : "Đăng ký thất bại",
                     MessageBoxButtons.OK, res.Success ? MessageBoxIcon.Information : MessageBoxIcon.Warning);
@@ -215,8 +220,11 @@ namespace CafeManagementSystem.Forms.Auth
             }
             finally
             {
-                btnConfirm.Enabled = true;
-                btnConfirm.Text = "XÁC NHẬN & TẠO TÀI KHOẢN";
+                if (!IsDisposed && !btnConfirm.IsDisposed)
+                {
+                    btnConfirm.Enabled = true;
+                    btnConfirm.Text = "XÁC NHẬN & TẠO TÀI KHOẢN";
+                }
             }
         }
     }

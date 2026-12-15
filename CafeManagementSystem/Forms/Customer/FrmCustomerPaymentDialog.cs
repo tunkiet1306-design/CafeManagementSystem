@@ -23,6 +23,8 @@ namespace CafeManagementSystem.Forms.Customer
         private PillBadge badgeAutoStatus = null!;
         private RoundedButton btnCash = null!;
         private RoundedButton btnRefreshQr = null!;
+        private RoundedButton btnOpenVnPay = null!;
+        private Panel pnlOpenVnPaySpacer = null!;
 
         // Màn hình thành công tự động hiện khi nhận tiền xong
         private Panel pnlMainContent = null!;
@@ -31,6 +33,8 @@ namespace CafeManagementSystem.Forms.Customer
 
         private BillSummaryDto? _bill;
         private string? _txnRef;
+        private string? _paymentUrl;
+        private bool _autoCheckEnabled;
         private Bitmap? _qrBitmap;
         private System.Windows.Forms.Timer _pollTimer = null!;
         private System.Windows.Forms.Timer _elapsedTimer = null!;
@@ -213,12 +217,30 @@ namespace CafeManagementSystem.Forms.Customer
             var qrHeaderRow = new Panel { Dock = DockStyle.Top, Height = 28, BackColor = Color.Transparent };
             qrHeaderRow.Controls.Add(new Label
             {
-                Text = "CÁCH 2: CHUYỂN KHOẢN VIETQR (TỰ ĐỘNG)",
+                Text = "CÁCH 2: THANH TOÁN QR (TỰ ĐỘNG)",
                 Font = CafeTheme.FontSubHeading(9.5f),
                 ForeColor = CafeTheme.InfoBlue,
                 Dock = DockStyle.Fill,
                 TextAlign = ContentAlignment.MiddleLeft
             });
+            btnOpenVnPay = new RoundedButton
+            {
+                Text = "Mở VNPAY",
+                Dock = DockStyle.Right,
+                Width = 88,
+                BorderRadius = 7,
+                NormalColor = CafeTheme.InfoBlue,
+                HoverColor = Color.FromArgb(32, 86, 145),
+                ForeColor = Color.White,
+                Font = CafeTheme.FontSmall(8.2f),
+                Visible = false
+            };
+            btnOpenVnPay.Click += (s, e) =>
+            {
+                if (!PaymentHelper.TryOpenPaymentUrl(_paymentUrl, out string? err) && !string.IsNullOrEmpty(err))
+                    MessageBox.Show(err, "Không thể mở VNPAY", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            };
+            pnlOpenVnPaySpacer = new Panel { Dock = DockStyle.Right, Width = 6, BackColor = Color.Transparent, Visible = false };
             btnRefreshQr = new RoundedButton
             {
                 Text = "Tạo lại QR",
@@ -233,6 +255,8 @@ namespace CafeManagementSystem.Forms.Customer
                 Font = CafeTheme.FontSmall(8.2f)
             };
             btnRefreshQr.Click += async (s, e) => await CreateQrAsync();
+            qrHeaderRow.Controls.Add(btnOpenVnPay);
+            qrHeaderRow.Controls.Add(pnlOpenVnPaySpacer);
             qrHeaderRow.Controls.Add(btnRefreshQr);
 
             var qrBottomInfo = new Panel { Dock = DockStyle.Bottom, Height = 104, BackColor = Color.Transparent };
@@ -366,7 +390,10 @@ namespace CafeManagementSystem.Forms.Customer
             {
                 if (_paymentCompleted || string.IsNullOrEmpty(_txnRef)) return;
                 var sec = Math.Max(0, (int)(DateTime.Now - _qrCreatedAt).TotalSeconds);
-                badgeAutoStatus.Text = $"● Đang tự động kiểm tra giao dịch... ({sec / 60:00}:{sec % 60:00})";
+                string statusPrefix = _autoCheckEnabled
+                    ? "● Đang tự động kiểm tra giao dịch..."
+                    : "● Đang chờ xác nhận từ cổng VNPAY...";
+                badgeAutoStatus.Text = $"{statusPrefix} ({sec / 60:00}:{sec % 60:00})";
                 badgeAutoStatus.Invalidate();
             };
 
@@ -427,6 +454,10 @@ namespace CafeManagementSystem.Forms.Customer
 
             try
             {
+                string? previousTxnRef = _txnRef;
+                if (!string.IsNullOrEmpty(previousTxnRef))
+                    _ = PaymentHelper.CancelPendingSessionSafeAsync(previousTxnRef);
+
                 var res = await ApiService.PostAsync<VnPayCreateRequest, VnPayCreateResponse>("api/payment/create-vietqr", new VnPayCreateRequest
                 {
                     MaBan = _maBan
@@ -443,17 +474,32 @@ namespace CafeManagementSystem.Forms.Customer
                 }
 
                 _txnRef = res.Data.TxnRef;
+                _paymentUrl = res.Data.PaymentUrl;
+                _autoCheckEnabled = res.Data.AutoCheckEnabled;
                 _qrCreatedAt = DateTime.Now;
 
-                lblBankInfo.Text = !string.IsNullOrWhiteSpace(res.Data.AccountNumber)
-                    ? $"{res.Data.BankName}  •  STK: {res.Data.AccountNumber}  •  {res.Data.AccountName}"
-                    : "Quét mã QR để thanh toán";
+                bool canOpenUrl = !_autoCheckEnabled && !string.IsNullOrWhiteSpace(_paymentUrl);
+                btnOpenVnPay.Visible = canOpenUrl;
+                pnlOpenVnPaySpacer.Visible = canOpenUrl;
 
-                lblTransferCode.Text = $"Số tiền: {res.Data.SoTienThanhToan:N0} đ   •   Nội dung CK: {res.Data.TxnRef}";
+                if (_autoCheckEnabled)
+                {
+                    lblBankInfo.Text = !string.IsNullOrWhiteSpace(res.Data.AccountNumber)
+                        ? $"{res.Data.BankName}  •  STK: {res.Data.AccountNumber}  •  {res.Data.AccountName}"
+                        : "Quét mã QR để thanh toán";
+                    lblTransferCode.Text = $"Số tiền: {res.Data.SoTienThanhToan:N0} đ   •   Nội dung CK: {res.Data.TxnRef}";
+                }
+                else
+                {
+                    lblBankInfo.Text = "Cổng thanh toán VNPAY Sandbox";
+                    lblTransferCode.Text = $"Số tiền: {res.Data.SoTienThanhToan:N0} đ   •   Mã GD: {res.Data.TxnRef}";
+                }
 
                 await LoadQrImageOrFallbackAsync(res.Data.QrImageUrl, res.Data.QrContent);
 
-                badgeAutoStatus.Text = "● Đang tự động kiểm tra giao dịch... (00:00)";
+                badgeAutoStatus.Text = _autoCheckEnabled
+                    ? "● Đang tự động kiểm tra giao dịch... (00:00)"
+                    : "● Đang chờ xác nhận từ cổng VNPAY... (00:00)";
                 badgeAutoStatus.FillColor = CafeTheme.InfoBlue;
                 badgeAutoStatus.Invalidate();
 

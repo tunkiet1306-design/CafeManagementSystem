@@ -10,23 +10,37 @@ namespace CafeServer.Services
     public class EmailService
     {
         private readonly IConfiguration _config;
+        private readonly IHostEnvironment? _env;
         private static readonly HttpClient _http = new(new HttpClientHandler { AllowAutoRedirect = true })
         {
             Timeout = TimeSpan.FromSeconds(20)
         };
 
-        public EmailService(IConfiguration config)
+        public EmailService(IConfiguration config, IHostEnvironment? env = null)
         {
             _config = config;
+            _env = env;
         }
 
         public async Task<(bool Success, string Message)> SendOtpEmailAsync(string toEmail, string otp, string loaiOtp)
         {
+            bool enableRealEmail = _config.GetValue<bool>("SmtpSettings:EnableRealEmail", false);
             var senderName = (_config["SmtpSettings:SenderName"] ?? "The UIT Coffee").Trim();
             var senderEmail = (_config["SmtpSettings:SenderEmail"] ?? "").Trim();
             var brevoApiKey = (_config["SmtpSettings:BrevoApiKey"] ?? "").Trim();
             var webhookUrl = (_config["SmtpSettings:WebhookUrl"] ?? "").Trim();
             var webhookSecret = (_config["SmtpSettings:WebhookSecret"] ?? "").Trim();
+
+            if (!enableRealEmail)
+            {
+                if (_env?.IsProduction() == true)
+                {
+                    return (false, "Chức năng gửi email OTP hiện đang tắt trên máy chủ Production (SmtpSettings:EnableRealEmail = false).");
+                }
+
+                Console.WriteLine($"[OTP DEV MODE] Loai={loaiOtp} | Email={toEmail.Trim()} | OTP={otp} (Hieu luc 2 phut)");
+                return (true, $"[Chế độ Local/Dev] Mã OTP của bạn là: {otp} (tắt gửi email thật vì SmtpSettings:EnableRealEmail = false).");
+            }
 
             var (subject, html, text) = BuildOtpContent(senderName, otp, loaiOtp);
 

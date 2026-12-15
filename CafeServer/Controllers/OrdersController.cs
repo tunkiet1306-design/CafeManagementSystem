@@ -19,11 +19,13 @@ namespace CafeServer.Controllers
     {
         private readonly CafeDbContext _db;
         private readonly IHubContext<CafeHub> _hub;
+        private readonly TableSessionRegistry _tableSessions;
 
-        public OrdersController(CafeDbContext db, IHubContext<CafeHub> hub)
+        public OrdersController(CafeDbContext db, IHubContext<CafeHub> hub, TableSessionRegistry tableSessions)
         {
             _db = db;
             _hub = hub;
+            _tableSessions = tableSessions;
         }
 
         // UC07: Đặt món tại bàn (kiểm tra tồn kho tạm tính -> lưu Chờ xác nhận -> bắn SignalR sang Quầy)
@@ -33,159 +35,254 @@ namespace CafeServer.Controllers
             if (req.Items == null || req.Items.Count == 0)
                 return BadRequest(ApiResponse<OrderDto>.Fail("Giỏ hàng đang trống."));
 
-            var table = await _db.Bans.FindAsync(req.MaBan);
-            if (table == null)
-                return NotFound(ApiResponse<OrderDto>.Fail("Không tìm thấy bàn."));
-
-            // Chặn Client bị Quản lý giải phóng (kick) hoặc bàn đang phục vụ khách khác cố tình đặt món
-            if (table.TrangThai == TableStatus.Trong)
-                return Conflict(ApiResponse<OrderDto>.Fail($"{table.TenBan} đã được giải phóng. Vui lòng chọn lại bàn trước khi đặt món!"));
-
-            if (req.MaKH.HasValue && req.MaKH.Value > 0)
+            bool isStaff = CallerClaimsHelper.IsStaff(User);
+            int? callerId = CallerClaimsHelper.GetUserId(User);
+            if (!isStaff)
             {
-                bool occupiedByAnotherCustomer = await _db.HoaDons.AnyAsync(h =>
-                    h.MaBan == req.MaBan &&
-                    h.MaKH != null &&
-                    h.MaKH != req.MaKH &&
-                    h.TrangThaiDon != OrderStatus.DaThanhToan &&
-                    h.TrangThaiDon != OrderStatus.DaHuy);
-
-                if (occupiedByAnotherCustomer)
-                    return Conflict(ApiResponse<OrderDto>.Fail($"{table.TenBan} hiện đang phục vụ khách hàng khác. Vui lòng chọn bàn khác!"));
+                if (callerId == null || callerId <= 0)
+                    return Unauthorized(ApiResponse<OrderDto>.Fail("Phiên đăng nhập không hợp lệ."));
+                if (req.MaKH.HasValue && req.MaKH.Value > 0 && req.MaKH.Value != callerId.Value)
+                    return StatusCode(403, ApiResponse<OrderDto>.Fail("Bạn không thể đặt món thay cho tài khoản khách hàng khác."));
             }
 
-            var monIds = req.Items.Select(i => i.MaMon).Distinct().ToList();
-            var monMap = await _db.MonAns.Include(m => m.DanhMuc).Where(m => monIds.Contains(m.MaMon)).ToDictionaryAsync(m => m.MaMon);
-
-            var allToppingIds = req.Items.SelectMany(i => i.ToppingIds).Distinct().ToList();
-            var toppingMap = await _db.Toppings.Where(t => allToppingIds.Contains(t.MaTopping)).ToDictionaryAsync(t => t.MaTopping);
-
-            // 1. Tính tổng nguyên liệu cần dùng tạm tính (Món + Topping) để kiểm tra tồn kho
-            var neededIngredients = new Dictionary<int, decimal>();
-
-            var recipes = await _db.CongThucDinhLuongs
-                .Where(r => monIds.Contains(r.MaMon))
-                .ToListAsync();
-
-            var toppingRecipes = await _db.NguyenLieuToppings
-                .Where(r => allToppingIds.Contains(r.MaTopping))
-                .ToListAsync();
+            int? effectiveMaKH = !isStaff ? callerId : req.MaKH;
 
             foreach (var item in req.Items)
             {
-                if (!monMap.TryGetValue(item.MaMon, out var mon) || mon.TrangThai != "ConHang")
-                    return BadRequest(ApiResponse<OrderDto>.Fail($"Món mã #{item.MaMon} hiện đã hết hàng hoặc ngừng phục vụ."));
-
                 if (item.SoLuong <= 0)
                     return BadRequest(ApiResponse<OrderDto>.Fail("Số lượng món phải lớn hơn 0."));
-
-                foreach (var r in recipes.Where(x => x.MaMon == item.MaMon))
-                {
-                    neededIngredients[r.MaNL] = neededIngredients.GetValueOrDefault(r.MaNL) + (r.SoLuongCan * item.SoLuong);
-                }
-
-                foreach (var tid in item.ToppingIds)
-                {
-                    foreach (var tr in toppingRecipes.Where(x => x.MaTopping == tid))
-                    {
-                        neededIngredients[tr.MaNL] = neededIngredients.GetValueOrDefault(tr.MaNL) + (tr.SoLuongCan * item.SoLuong);
-                    }
-                }
+                if (!string.IsNullOrWhiteSpace(item.GhiChuThem) && item.GhiChuThem.Trim().Length > 150)
+                    return BadRequest(ApiResponse<OrderDto>.Fail("Ghi chú thêm cho mỗi món tối đa 150 ký tự."));
             }
 
-            if (neededIngredients.Count > 0)
-            {
-                var nlIds = neededIngredients.Keys.ToList();
-                var stockMap = await _db.NguyenLieus.Where(n => nlIds.Contains(n.MaNL)).ToDictionaryAsync(n => n.MaNL);
+            HoaDon? hoaDon = null;
+            Ban? lockedTable = null;
+            bool tableStatusChanged = false;
+            IActionResult? earlyFail = null;
 
-                foreach (var (maNL, requiredQty) in neededIngredients)
+            var strategy = _db.Database.CreateExecutionStrategy();
+            try
+            {
+                await strategy.ExecuteAsync(async () =>
                 {
-                    if (stockMap.TryGetValue(maNL, out var nl) && nl.SoLuongTon < requiredQty)
+                    _db.ChangeTracker.Clear();
+                    hoaDon = null;
+                    lockedTable = null;
+                    tableStatusChanged = false;
+                    earlyFail = null;
+
+                    await using var tx = await _db.Database.BeginTransactionAsync(IsolationLevel.ReadCommitted);
+                    try
                     {
-                        return BadRequest(ApiResponse<OrderDto>.Fail(
-                            $"Nguyên liệu '{nl.TenNL}' trong kho không đủ (Còn {nl.SoLuongTon:0.##} {nl.DonViTinh}, cần {requiredQty:0.##} {nl.DonViTinh}). Vui lòng giảm số lượng hoặc chọn món khác!"));
+                        var table = await _db.Bans
+                            .FromSqlInterpolated($"SELECT * FROM BAN WITH (UPDLOCK, ROWLOCK) WHERE MaBan = {req.MaBan}")
+                            .FirstOrDefaultAsync();
+                        if (table == null)
+                        {
+                            await tx.RollbackAsync();
+                            earlyFail = NotFound(ApiResponse<OrderDto>.Fail("Không tìm thấy bàn."));
+                            return;
+                        }
+
+                        // Chặn Client bị Quản lý giải phóng (kick) hoặc bàn đang phục vụ khách khác cố tình đặt món
+                        if (table.TrangThai == TableStatus.Trong)
+                        {
+                            await tx.RollbackAsync();
+                            earlyFail = Conflict(ApiResponse<OrderDto>.Fail($"{table.TenBan} đã được giải phóng. Vui lòng chọn lại bàn trước khi đặt món!"));
+                            return;
+                        }
+
+                        if (!isStaff)
+                        {
+                            if (await _tableSessions.HasDifferentOwnerAsync(_db, req.MaBan, callerId!.Value))
+                            {
+                                await tx.RollbackAsync();
+                                earlyFail = Conflict(ApiResponse<OrderDto>.Fail($"{table.TenBan} hiện đang phục vụ khách hàng khác. Vui lòng chọn bàn khác!"));
+                                return;
+                            }
+
+                            if (!await _tableSessions.IsTableOwnedByCustomerAsync(_db, req.MaBan, callerId.Value))
+                            {
+                                await tx.RollbackAsync();
+                                earlyFail = StatusCode(403, ApiResponse<OrderDto>.Fail($"Bạn chưa giữ phiên hợp lệ tại {table.TenBan}. Vui lòng chọn lại bàn!"));
+                                return;
+                            }
+                        }
+                        else if (req.MaKH.HasValue && req.MaKH.Value > 0)
+                        {
+                            if (await _tableSessions.HasDifferentOwnerAsync(_db, req.MaBan, req.MaKH.Value))
+                            {
+                                await tx.RollbackAsync();
+                                earlyFail = Conflict(ApiResponse<OrderDto>.Fail($"{table.TenBan} hiện đang phục vụ khách hàng khác. Vui lòng chọn bàn khác!"));
+                                return;
+                            }
+                        }
+
+                        var monIds = req.Items.Select(i => i.MaMon).Distinct().ToList();
+                        var monMap = await _db.MonAns.Include(m => m.DanhMuc).Where(m => monIds.Contains(m.MaMon)).ToDictionaryAsync(m => m.MaMon);
+
+                        var allToppingIds = req.Items.SelectMany(i => i.ToppingIds).Distinct().ToList();
+                        var toppingMap = await _db.Toppings.Where(t => allToppingIds.Contains(t.MaTopping)).ToDictionaryAsync(t => t.MaTopping);
+
+                        // 1. Tính tổng nguyên liệu cần dùng tạm tính (Món + Topping) để kiểm tra tồn kho
+                        var neededIngredients = new Dictionary<int, decimal>();
+
+                        var recipes = await _db.CongThucDinhLuongs
+                            .Where(r => monIds.Contains(r.MaMon))
+                            .ToListAsync();
+
+                        var toppingRecipes = await _db.NguyenLieuToppings
+                            .Where(r => allToppingIds.Contains(r.MaTopping))
+                            .ToListAsync();
+
+                        foreach (var item in req.Items)
+                        {
+                            if (!monMap.TryGetValue(item.MaMon, out var mon))
+                            {
+                                await tx.RollbackAsync();
+                                earlyFail = BadRequest(ApiResponse<OrderDto>.Fail($"Món mã #{item.MaMon} không tồn tại."));
+                                return;
+                            }
+                            if (mon.TrangThai != "ConHang")
+                            {
+                                await tx.RollbackAsync();
+                                earlyFail = BadRequest(ApiResponse<OrderDto>.Fail($"Món '{mon.TenMon}' hiện đã hết hàng hoặc ngừng phục vụ."));
+                                return;
+                            }
+
+                            foreach (var r in recipes.Where(x => x.MaMon == item.MaMon))
+                            {
+                                neededIngredients[r.MaNL] = neededIngredients.GetValueOrDefault(r.MaNL) + (r.SoLuongCan * item.SoLuong);
+                            }
+
+                            foreach (var tid in item.ToppingIds)
+                            {
+                                foreach (var tr in toppingRecipes.Where(x => x.MaTopping == tid))
+                                {
+                                    neededIngredients[tr.MaNL] = neededIngredients.GetValueOrDefault(tr.MaNL) + (tr.SoLuongCan * item.SoLuong);
+                                }
+                            }
+                        }
+
+                        if (neededIngredients.Count > 0)
+                        {
+                            var nlIds = neededIngredients.Keys.ToList();
+                            var stockMap = await _db.NguyenLieus.Where(n => nlIds.Contains(n.MaNL)).ToDictionaryAsync(n => n.MaNL);
+
+                            foreach (var (maNL, requiredQty) in neededIngredients)
+                            {
+                                if (stockMap.TryGetValue(maNL, out var nl) && nl.SoLuongTon < requiredQty)
+                                {
+                                    await tx.RollbackAsync();
+                                    earlyFail = BadRequest(ApiResponse<OrderDto>.Fail(
+                                        $"Nguyên liệu '{nl.TenNL}' trong kho không đủ (Còn {nl.SoLuongTon:0.##} {nl.DonViTinh}, cần {requiredQty:0.##} {nl.DonViTinh}). Vui lòng giảm số lượng hoặc chọn món khác!"));
+                                    return;
+                                }
+                            }
+                        }
+
+                        // 2. Tạo hóa đơn và chi tiết hóa đơn ở trạng thái "Chờ xác nhận"
+                        var newOrder = new HoaDon
+                        {
+                            NgayLap = DateTime.Now,
+                            MaBan = req.MaBan,
+                            MaKH = effectiveMaKH,
+                            TrangThaiDon = OrderStatus.ChoXacNhan,
+                            TienGiam = 0
+                        };
+
+                        decimal tongTien = 0;
+                        foreach (var item in req.Items)
+                        {
+                            var mon = monMap[item.MaMon];
+                            decimal sizeExtra = item.Size.Equals("L", StringComparison.OrdinalIgnoreCase) ? 5000m : 0m;
+                            decimal toppingPrice = 0;
+                            var toppingNames = new List<string>();
+
+                            foreach (var tid in item.ToppingIds)
+                            {
+                                if (toppingMap.TryGetValue(tid, out var tp))
+                                {
+                                    toppingPrice += tp.DonGia;
+                                    toppingNames.Add(tp.TenTopping);
+                                }
+                            }
+
+                            var noteParts = new List<string>();
+                            if (!string.IsNullOrWhiteSpace(item.Size))
+                                noteParts.Add($"Size {item.Size.Trim()}");
+                            if (!string.IsNullOrWhiteSpace(item.MucDa))
+                                noteParts.Add(item.MucDa.Trim());
+                            if (!string.IsNullOrWhiteSpace(item.MucDuong))
+                                noteParts.Add(item.MucDuong.Trim());
+                            if (toppingNames.Count > 0)
+                                noteParts.Add($"Topping: {string.Join(", ", toppingNames)}");
+                            var sanitizedNote = OrderIngredientHelper.SanitizeFreeTextNote(item.GhiChuThem);
+                            if (!string.IsNullOrEmpty(sanitizedNote))
+                                noteParts.Add($"Ghi chú: {sanitizedNote}");
+
+                            string fullNote = string.Join(" | ", noteParts);
+                            if (fullNote.Length > 490)
+                                fullNote = fullNote[..490];
+
+                            decimal donGiaMon = mon.DonGia + sizeExtra;
+                            tongTien += (donGiaMon + toppingPrice) * item.SoLuong;
+
+                            newOrder.ChiTietHoaDons.Add(new ChiTietHoaDon
+                            {
+                                MaMon = item.MaMon,
+                                MonAn = mon,
+                                SoLuong = item.SoLuong,
+                                DonGia = donGiaMon,
+                                GiaTopping = toppingPrice,
+                                GhiChu = fullNote
+                            });
+                        }
+
+                        int brewingAhead = await _db.HoaDons.CountAsync(h =>
+                            h.TrangThaiDon == OrderStatus.DangPhaChe ||
+                            (h.TrangThaiDon == OrderStatus.DaThanhToan && !h.DaPhaCheXong));
+                        newOrder.ThoiGianDuKienPhut = PrepTimeEstimator.EstimateWithQueue(newOrder.ChiTietHoaDons, brewingAhead);
+                        newOrder.TongTien = tongTien;
+
+                        _db.HoaDons.Add(newOrder);
+                        await _db.SaveChangesAsync();
+                        await tx.CommitAsync();
+
+                        hoaDon = newOrder;
+                        lockedTable = table;
                     }
-                }
-            }
-
-            // 2. Tạo hóa đơn và chi tiết hóa đơn ở trạng thái "Chờ xác nhận"
-            var hoaDon = new HoaDon
-            {
-                NgayLap = DateTime.Now,
-                MaBan = req.MaBan,
-                MaKH = req.MaKH,
-                TrangThaiDon = OrderStatus.ChoXacNhan,
-                TienGiam = 0
-            };
-
-            decimal tongTien = 0;
-            foreach (var item in req.Items)
-            {
-                var mon = monMap[item.MaMon];
-                decimal sizeExtra = item.Size.Equals("L", StringComparison.OrdinalIgnoreCase) ? 5000m : 0m;
-                decimal toppingPrice = 0;
-                var toppingNames = new List<string>();
-
-                foreach (var tid in item.ToppingIds)
-                {
-                    if (toppingMap.TryGetValue(tid, out var tp))
+                    catch
                     {
-                        toppingPrice += tp.DonGia;
-                        toppingNames.Add(tp.TenTopping);
+                        await tx.RollbackAsync();
+                        throw;
                     }
-                }
-
-                var noteParts = new List<string>();
-                if (!string.IsNullOrWhiteSpace(item.Size))
-                    noteParts.Add($"Size {item.Size.Trim()}");
-                if (!string.IsNullOrWhiteSpace(item.MucDa))
-                    noteParts.Add(item.MucDa.Trim());
-                if (!string.IsNullOrWhiteSpace(item.MucDuong))
-                    noteParts.Add(item.MucDuong.Trim());
-                if (toppingNames.Count > 0)
-                    noteParts.Add($"Topping: {string.Join(", ", toppingNames)}");
-                if (!string.IsNullOrWhiteSpace(item.GhiChuThem))
-                    noteParts.Add($"Ghi chú: {item.GhiChuThem.Trim()}");
-
-                decimal donGiaMon = mon.DonGia + sizeExtra;
-                tongTien += (donGiaMon + toppingPrice) * item.SoLuong;
-
-                hoaDon.ChiTietHoaDons.Add(new ChiTietHoaDon
-                {
-                    MaMon = item.MaMon,
-                    MonAn = mon,
-                    SoLuong = item.SoLuong,
-                    DonGia = donGiaMon,
-                    GiaTopping = toppingPrice,
-                    GhiChu = string.Join(" | ", noteParts)
                 });
             }
-
-            int brewingAhead = await _db.HoaDons.CountAsync(h =>
-                h.TrangThaiDon == OrderStatus.DangPhaChe ||
-                (h.TrangThaiDon == OrderStatus.DaThanhToan && !h.DaPhaCheXong));
-            hoaDon.ThoiGianDuKienPhut = PrepTimeEstimator.EstimateWithQueue(hoaDon.ChiTietHoaDons, brewingAhead);
-            hoaDon.TongTien = tongTien;
-            bool tableStatusChanged = false;
-            if (table.TrangThai == TableStatus.Trong)
+            catch (Exception ex)
             {
-                table.TrangThai = TableStatus.DangPhucVu;
-                tableStatusChanged = true;
+                return StatusCode(500, ApiResponse<OrderDto>.Fail($"Lỗi đặt món: {ex.Message}"));
             }
 
-            _db.HoaDons.Add(hoaDon);
-            await _db.SaveChangesAsync();
+            if (earlyFail != null)
+                return earlyFail;
 
-            var dto = await BuildOrderDtoAsync(hoaDon.MaHD);
+            if (hoaDon == null || lockedTable == null)
+                return StatusCode(500, ApiResponse<OrderDto>.Fail("Không thể tạo đơn hàng."));
 
-            // 3. Đồng bộ trạng thái bàn nếu vừa chuyển từ Trống -> Đang phục vụ
+            if (effectiveMaKH.HasValue && effectiveMaKH.Value > 0)
+                _tableSessions.SetOwner(req.MaBan, effectiveMaKH.Value, preserveExistingStart: true);
+
+            var dto = await OrderIngredientHelper.BuildOrderDtoAsync(_db, hoaDon.MaHD);
+
+            // 3. Đồng bộ trạng thái bàn nếu có chuyển đổi
             if (tableStatusChanged)
             {
                 await _hub.Clients.All.SendAsync(SignalREvents.UpdateTableStatus, new TableStatusChangedEvent
                 {
-                    MaBan = table.MaBan,
-                    TenBan = table.TenBan,
-                    TrangThai = table.TrangThai
+                    MaBan = lockedTable.MaBan,
+                    TenBan = lockedTable.TenBan,
+                    TrangThai = lockedTable.TrangThai
                 });
             }
 
@@ -195,7 +292,7 @@ namespace CafeServer.Controllers
             await _hub.Clients.Group(SignalREvents.GroupKDS)
                 .SendAsync(SignalREvents.ReceiveNewOrder, dto);
 
-            Console.WriteLine($"[ORDER] Ban {table.TenBan} vua dat don #{hoaDon.MaHD} - Tong: {hoaDon.TongTien:N0}d - ETA: {hoaDon.ThoiGianDuKienPhut}p");
+            Console.WriteLine($"[ORDER] Ban {lockedTable.TenBan} vua dat don #{hoaDon.MaHD} - Tong: {hoaDon.TongTien:N0}d - ETA: {hoaDon.ThoiGianDuKienPhut}p");
 
             return Ok(ApiResponse<OrderDto>.Ok(dto!, $"Đặt món thành công! Mã đơn #{hoaDon.MaHD} đã gửi xuống quầy (dự kiến ~{hoaDon.ThoiGianDuKienPhut} phút)."));
         }
@@ -204,18 +301,32 @@ namespace CafeServer.Controllers
         [HttpGet("by-table/{maBan}")]
         public async Task<IActionResult> GetOrdersByTable(int maBan)
         {
-            var recentCutoff = DateTime.Now.AddMinutes(-90);
+            bool isStaff = CallerClaimsHelper.IsStaff(User);
+            int? callerId = CallerClaimsHelper.GetUserId(User);
+            if (!isStaff)
+            {
+                if (callerId == null || callerId <= 0)
+                    return Unauthorized(ApiResponse<List<OrderDto>>.Fail("Phiên đăng nhập không hợp lệ."));
+                if (!await _tableSessions.IsTableOwnedByCustomerAsync(_db, maBan, callerId.Value))
+                    return StatusCode(403, ApiResponse<List<OrderDto>>.Fail("Bạn không có quyền xem đơn hàng của bàn này."));
+            }
+
+            var sessionStartLocal = _tableSessions.GetSessionStart(maBan)?.ToLocalTime().AddSeconds(-2);
+            var recentCutoff = sessionStartLocal ?? DateTime.Now.AddMinutes(-90);
+            int? scopeCustomerId = !isStaff ? callerId : null;
+
             var orders = await _db.HoaDons
                 .Include(h => h.Ban)
                 .Include(h => h.KhachHang)
                 .Include(h => h.ChiTietHoaDons).ThenInclude(c => c.MonAn).ThenInclude(m => m!.DanhMuc)
                 .Where(h => h.MaBan == maBan
                             && h.TrangThaiDon != OrderStatus.DaThanhToan
-                            && (h.TrangThaiDon != OrderStatus.DaHuy || h.NgayLap >= recentCutoff))
+                            && (h.TrangThaiDon != OrderStatus.DaHuy
+                                || (h.NgayLap >= recentCutoff && (scopeCustomerId == null || h.MaKH == null || h.MaKH == scopeCustomerId))))
                 .OrderByDescending(h => h.NgayLap)
                 .ToListAsync();
 
-            var result = orders.Select(MapOrderDto).ToList();
+            var result = orders.Select(OrderIngredientHelper.MapOrderDto).ToList();
             return Ok(ApiResponse<List<OrderDto>>.Ok(result));
         }
 
@@ -238,7 +349,7 @@ namespace CafeServer.Controllers
                 .ThenBy(h => h.NgayLap)
                 .ToListAsync();
 
-            return Ok(ApiResponse<List<OrderDto>>.Ok(orders.Select(MapOrderDto).ToList()));
+            return Ok(ApiResponse<List<OrderDto>>.Ok(orders.Select(OrderIngredientHelper.MapOrderDto).ToList()));
         }
 
         // UC09: Quản lý hoặc Barista duyệt đơn -> Kiểm tra định lượng -> Khóa & Trừ kho -> Chuyển DangPhaChe -> PushToKDS
@@ -255,17 +366,21 @@ namespace CafeServer.Controllers
                     await using var tx = await _db.Database.BeginTransactionAsync(IsolationLevel.ReadCommitted);
                     try
                     {
-                        var hd = await _db.HoaDons
-                            .Include(h => h.Ban)
-                            .Include(h => h.KhachHang)
-                            .Include(h => h.ChiTietHoaDons).ThenInclude(c => c.MonAn).ThenInclude(m => m!.DanhMuc)
-                            .FirstOrDefaultAsync(h => h.MaHD == maHD);
+                        var lockedHd = await _db.HoaDons
+                            .FromSqlInterpolated($"SELECT * FROM HOADON WITH (UPDLOCK, ROWLOCK) WHERE MaHD = {maHD}")
+                            .FirstOrDefaultAsync();
 
-                        if (hd == null)
+                        if (lockedHd == null)
                         {
                             await tx.RollbackAsync();
                             return NotFound(ApiResponse<OrderApprovalResultDto>.Fail("Không tìm thấy đơn hàng."));
                         }
+
+                        var hd = await _db.HoaDons
+                            .Include(h => h.Ban)
+                            .Include(h => h.KhachHang)
+                            .Include(h => h.ChiTietHoaDons).ThenInclude(c => c.MonAn).ThenInclude(m => m!.DanhMuc)
+                            .FirstOrDefaultAsync(h => h.MaHD == maHD) ?? lockedHd;
 
                         if (hd.TrangThaiDon != OrderStatus.ChoXacNhan)
                         {
@@ -275,7 +390,7 @@ namespace CafeServer.Controllers
                         }
 
                         // Tính tổng nguyên liệu tiêu hao (Món + Topping)
-                        var neededIngredients = await ComputeOrderIngredientsAsync(hd.ChiTietHoaDons);
+                        var neededIngredients = await OrderIngredientHelper.ComputeRequiredIngredientsAsync(_db, hd.ChiTietHoaDons);
                         var lowStockAlerts = new List<LowStockAlertDto>();
 
                         if (neededIngredients.Count > 0)
@@ -343,7 +458,7 @@ namespace CafeServer.Controllers
                         await _db.SaveChangesAsync();
                         await tx.CommitAsync();
 
-                        var dto = MapOrderDto(hd);
+                        var dto = OrderIngredientHelper.MapOrderDto(hd);
 
                         // 1. Đẩy sang màn hình KDS (Pha chế)
                         await _hub.Clients.Group(SignalREvents.GroupKDS)
@@ -402,40 +517,83 @@ namespace CafeServer.Controllers
         [Authorize(Roles = "1,2,3")]
         public async Task<IActionResult> RejectOrder(int maHD, [FromBody] RejectOrderRequest? req = null)
         {
-            var hd = await _db.HoaDons.Include(h => h.Ban).FirstOrDefaultAsync(h => h.MaHD == maHD);
-            if (hd == null)
-                return NotFound(ApiResponse<string>.Fail("Không tìm thấy đơn hàng."));
+            HoaDon? rejectedOrder = null;
+            IActionResult? earlyResult = null;
 
-            if (hd.TrangThaiDon != OrderStatus.ChoXacNhan)
-                return BadRequest(ApiResponse<string>.Fail("Chỉ có thể từ chối đơn đang ở trạng thái Chờ xác nhận."));
+            var strategy = _db.Database.CreateExecutionStrategy();
+            try
+            {
+                await strategy.ExecuteAsync(async () =>
+                {
+                    _db.ChangeTracker.Clear();
+                    rejectedOrder = null;
+                    earlyResult = null;
 
-            hd.TrangThaiDon = OrderStatus.DaHuy;
-            hd.DaPhaCheXong = true;
-            if (req?.MaNV.HasValue == true)
-                hd.MaNV = req.MaNV.Value;
-            await _db.SaveChangesAsync();
+                    await using var tx = await _db.Database.BeginTransactionAsync(IsolationLevel.ReadCommitted);
+                    try
+                    {
+                        var lockedHd = await _db.HoaDons
+                            .FromSqlInterpolated($"SELECT * FROM HOADON WITH (UPDLOCK, ROWLOCK) WHERE MaHD = {maHD}")
+                            .FirstOrDefaultAsync();
+                        if (lockedHd == null)
+                        {
+                            await tx.RollbackAsync();
+                            earlyResult = NotFound(ApiResponse<string>.Fail("Không tìm thấy đơn hàng."));
+                            return;
+                        }
 
-            await ReleaseTableIfNoActiveOrdersAndDisconnectedAsync(hd.MaBan);
+                        var hd = await _db.HoaDons.Include(h => h.Ban).FirstOrDefaultAsync(h => h.MaHD == maHD) ?? lockedHd;
+                        if (hd.TrangThaiDon != OrderStatus.ChoXacNhan)
+                        {
+                            await tx.RollbackAsync();
+                            earlyResult = BadRequest(ApiResponse<string>.Fail("Chỉ có thể từ chối đơn đang ở trạng thái Chờ xác nhận."));
+                            return;
+                        }
+
+                        hd.TrangThaiDon = OrderStatus.DaHuy;
+                        hd.DaPhaCheXong = true;
+                        if (req?.MaNV.HasValue == true)
+                            hd.MaNV = req.MaNV.Value;
+                        await _db.SaveChangesAsync();
+                        await tx.CommitAsync();
+                        rejectedOrder = hd;
+                    }
+                    catch
+                    {
+                        await tx.RollbackAsync();
+                        throw;
+                    }
+                });
+            }
+            catch (Exception ex)
+            {
+                return StatusCode(500, ApiResponse<string>.Fail($"Lỗi từ chối đơn: {ex.Message}"));
+            }
+
+            if (earlyResult != null) return earlyResult;
+            if (rejectedOrder == null) return NotFound(ApiResponse<string>.Fail("Không tìm thấy đơn hàng."));
+
+            await ReleaseTableIfNoActiveOrdersAndDisconnectedAsync(rejectedOrder.MaBan);
 
             string reason = string.IsNullOrWhiteSpace(req?.LyDo)
                 ? "Quầy đã từ chối đơn (nguyên liệu tạm hết hoặc cần đổi món)."
-                : $"Từ chối đơn #{hd.MaHD}: {req.LyDo.Trim()}";
+                : $"Từ chối đơn #{rejectedOrder.MaHD}: {req.LyDo.Trim()}";
 
             var evt = new OrderStatusChangedEvent
             {
-                MaHD = hd.MaHD,
-                MaBan = hd.MaBan,
-                TrangThaiDon = hd.TrangThaiDon,
+                MaHD = rejectedOrder.MaHD,
+                MaBan = rejectedOrder.MaBan,
+                TrangThaiDon = rejectedOrder.TrangThaiDon,
                 DaPhaCheXong = true,
                 Message = reason
             };
 
-            await _hub.Clients.Group(SignalREvents.TableGroup(hd.MaBan)).SendAsync(SignalREvents.UpdateOrderStatus, evt);
+            await _hub.Clients.Group(SignalREvents.TableGroup(rejectedOrder.MaBan)).SendAsync(SignalREvents.UpdateOrderStatus, evt);
             await _hub.Clients.Group(SignalREvents.GroupQuanLy).SendAsync(SignalREvents.UpdateOrderStatus, evt);
             await _hub.Clients.Group(SignalREvents.GroupKDS).SendAsync(SignalREvents.UpdateOrderStatus, evt);
 
-            Console.WriteLine($"[REJECT] Don #{hd.MaHD} bi tu choi: {reason}");
-            return Ok(ApiResponse<string>.Ok("OK", $"Đã từ chối đơn #{hd.MaHD} và gửi thông báo về {hd.Ban?.TenBan ?? $"Bàn {hd.MaBan}"}."));
+            Console.WriteLine($"[REJECT] Don #{rejectedOrder.MaHD} bi tu choi: {reason}");
+            return Ok(ApiResponse<string>.Ok("OK", $"Đã từ chối đơn #{rejectedOrder.MaHD} và gửi thông báo về {rejectedOrder.Ban?.TenBan ?? $"Bàn {rejectedOrder.MaBan}"}."));
         }
 
         // UC09 (luồng thay thế 5.1/5.2): Hủy đơn đã duyệt (DangPhaChe) -> Cộng hoàn trả nguyên liệu vào kho (Rollback)
@@ -452,16 +610,20 @@ namespace CafeServer.Controllers
                     await using var tx = await _db.Database.BeginTransactionAsync(IsolationLevel.ReadCommitted);
                     try
                     {
-                        var hd = await _db.HoaDons
-                            .Include(h => h.Ban)
-                            .Include(h => h.ChiTietHoaDons)
-                            .FirstOrDefaultAsync(h => h.MaHD == maHD);
+                        var lockedHd = await _db.HoaDons
+                            .FromSqlInterpolated($"SELECT * FROM HOADON WITH (UPDLOCK, ROWLOCK) WHERE MaHD = {maHD}")
+                            .FirstOrDefaultAsync();
 
-                        if (hd == null)
+                        if (lockedHd == null)
                         {
                             await tx.RollbackAsync();
                             return NotFound(ApiResponse<string>.Fail("Không tìm thấy đơn hàng."));
                         }
+
+                        var hd = await _db.HoaDons
+                            .Include(h => h.Ban)
+                            .Include(h => h.ChiTietHoaDons)
+                            .FirstOrDefaultAsync(h => h.MaHD == maHD) ?? lockedHd;
 
                         if (hd.TrangThaiDon != OrderStatus.DangPhaChe)
                         {
@@ -470,15 +632,7 @@ namespace CafeServer.Controllers
                                 "Chỉ có thể hủy hoàn kho (Rollback) đối với đơn đang ở trạng thái Đang pha chế."));
                         }
 
-                        var refundIngredients = await ComputeOrderIngredientsAsync(hd.ChiTietHoaDons);
-                        foreach (int maNL in refundIngredients.Keys.OrderBy(id => id))
-                        {
-                            var nl = await _db.NguyenLieus
-                                .FromSqlInterpolated($"SELECT * FROM NGUYENLIEU WITH (UPDLOCK, ROWLOCK) WHERE MaNL = {maNL}")
-                                .FirstOrDefaultAsync();
-                            if (nl != null)
-                                nl.SoLuongTon += refundIngredients[maNL];
-                        }
+                        await OrderIngredientHelper.RefundIngredientsAsync(_db, hd.ChiTietHoaDons);
 
                         hd.TrangThaiDon = OrderStatus.DaHuy;
                         hd.DaPhaCheXong = true;
@@ -507,7 +661,7 @@ namespace CafeServer.Controllers
                         await _hub.Clients.Group(SignalREvents.TableGroup(hd.MaBan)).SendAsync(SignalREvents.UpdateOrderStatus, evt);
                         await _hub.Clients.Group(SignalREvents.GroupQuanLy).SendAsync(SignalREvents.UpdateOrderStatus, evt);
 
-                        Console.WriteLine($"[ROLLBACK] Don #{hd.MaHD} da huy va hoan kho ({refundIngredients.Count} nguyen lieu).");
+                        Console.WriteLine($"[ROLLBACK] Don #{hd.MaHD} da huy va hoan kho nguyen lieu.");
                         return Ok(ApiResponse<string>.Ok("OK", $"Đã hủy đơn #{hd.MaHD}, cộng hoàn trả nguyên liệu vào kho (Rollback) và gỡ khỏi KDS!"));
                     }
                     catch
@@ -527,33 +681,92 @@ namespace CafeServer.Controllers
         [HttpPost("cancel-by-customer/{maHD}")]
         public async Task<IActionResult> CancelByCustomer(int maHD)
         {
-            var hd = await _db.HoaDons.Include(h => h.Ban).FirstOrDefaultAsync(h => h.MaHD == maHD);
-            if (hd == null)
-                return NotFound(ApiResponse<string>.Fail("Không tìm thấy đơn hàng."));
+            bool isStaff = CallerClaimsHelper.IsStaff(User);
+            int? callerId = CallerClaimsHelper.GetUserId(User);
+            HoaDon? cancelledOrder = null;
+            IActionResult? earlyResult = null;
 
-            if (hd.TrangThaiDon != OrderStatus.ChoXacNhan)
-                return BadRequest(ApiResponse<string>.Fail("Đơn hàng đang được pha chế hoặc đã hoàn thành, không thể hủy!"));
+            var strategy = _db.Database.CreateExecutionStrategy();
+            try
+            {
+                await strategy.ExecuteAsync(async () =>
+                {
+                    _db.ChangeTracker.Clear();
+                    cancelledOrder = null;
+                    earlyResult = null;
 
-            hd.TrangThaiDon = OrderStatus.DaHuy;
-            hd.DaPhaCheXong = true;
-            await _db.SaveChangesAsync();
+                    await using var tx = await _db.Database.BeginTransactionAsync(IsolationLevel.ReadCommitted);
+                    try
+                    {
+                        var lockedHd = await _db.HoaDons
+                            .FromSqlInterpolated($"SELECT * FROM HOADON WITH (UPDLOCK, ROWLOCK) WHERE MaHD = {maHD}")
+                            .FirstOrDefaultAsync();
+                        if (lockedHd == null)
+                        {
+                            await tx.RollbackAsync();
+                            earlyResult = NotFound(ApiResponse<string>.Fail("Không tìm thấy đơn hàng."));
+                            return;
+                        }
 
-            await ReleaseTableIfNoActiveOrdersAndDisconnectedAsync(hd.MaBan);
+                        var hd = await _db.HoaDons.Include(h => h.Ban).FirstOrDefaultAsync(h => h.MaHD == maHD) ?? lockedHd;
+
+                        if (!isStaff)
+                        {
+                            bool canCancel = callerId.HasValue && (hd.MaKH.HasValue
+                                ? hd.MaKH.Value == callerId.Value
+                                : await _tableSessions.IsTableOwnedByCustomerAsync(_db, hd.MaBan, callerId.Value));
+                            if (!canCancel)
+                            {
+                                await tx.RollbackAsync();
+                                earlyResult = StatusCode(403, ApiResponse<string>.Fail("Bạn không có quyền hủy đơn hàng này."));
+                                return;
+                            }
+                        }
+
+                        if (hd.TrangThaiDon != OrderStatus.ChoXacNhan)
+                        {
+                            await tx.RollbackAsync();
+                            earlyResult = BadRequest(ApiResponse<string>.Fail("Đơn hàng đang được pha chế hoặc đã hoàn thành, không thể hủy!"));
+                            return;
+                        }
+
+                        hd.TrangThaiDon = OrderStatus.DaHuy;
+                        hd.DaPhaCheXong = true;
+                        await _db.SaveChangesAsync();
+                        await tx.CommitAsync();
+                        cancelledOrder = hd;
+                    }
+                    catch
+                    {
+                        await tx.RollbackAsync();
+                        throw;
+                    }
+                });
+            }
+            catch (Exception ex)
+            {
+                return StatusCode(500, ApiResponse<string>.Fail($"Lỗi hủy đơn hàng: {ex.Message}"));
+            }
+
+            if (earlyResult != null) return earlyResult;
+            if (cancelledOrder == null) return NotFound(ApiResponse<string>.Fail("Không tìm thấy đơn hàng."));
+
+            await ReleaseTableIfNoActiveOrdersAndDisconnectedAsync(cancelledOrder.MaBan);
 
             var evt = new OrderStatusChangedEvent
             {
-                MaHD = hd.MaHD,
-                MaBan = hd.MaBan,
-                TrangThaiDon = hd.TrangThaiDon,
+                MaHD = cancelledOrder.MaHD,
+                MaBan = cancelledOrder.MaBan,
+                TrangThaiDon = cancelledOrder.TrangThaiDon,
                 DaPhaCheXong = true,
-                Message = $"Khách tại {hd.Ban?.TenBan} đã hủy đơn #{hd.MaHD}"
+                Message = $"Khách tại {cancelledOrder.Ban?.TenBan} đã hủy đơn #{cancelledOrder.MaHD}"
             };
 
             await _hub.Clients.Group(SignalREvents.GroupQuanLy).SendAsync(SignalREvents.UpdateOrderStatus, evt);
             await _hub.Clients.Group(SignalREvents.GroupKDS).SendAsync(SignalREvents.UpdateOrderStatus, evt);
-            await _hub.Clients.Group(SignalREvents.TableGroup(hd.MaBan)).SendAsync(SignalREvents.UpdateOrderStatus, evt);
+            await _hub.Clients.Group(SignalREvents.TableGroup(cancelledOrder.MaBan)).SendAsync(SignalREvents.UpdateOrderStatus, evt);
 
-            return Ok(ApiResponse<string>.Ok("OK", $"Đã hủy đơn hàng #{hd.MaHD} thành công."));
+            return Ok(ApiResponse<string>.Ok("OK", $"Đã hủy đơn hàng #{cancelledOrder.MaHD} thành công."));
         }
 
         private async Task ReleaseTableIfNoActiveOrdersAndDisconnectedAsync(int maBan)
@@ -571,6 +784,7 @@ namespace CafeServer.Controllers
             {
                 table.TrangThai = TableStatus.Trong;
                 await _db.SaveChangesAsync();
+                _tableSessions.RemoveTable(maBan);
                 await _hub.Clients.All.SendAsync(SignalREvents.UpdateTableStatus, new TableStatusChangedEvent
                 {
                     MaBan = table.MaBan,
@@ -579,96 +793,6 @@ namespace CafeServer.Controllers
                 });
                 Console.WriteLine($"[ORDER] Tu dong giai phong {table.TenBan} do da huy het don va khong con khach ket noi.");
             }
-        }
-
-        private async Task<Dictionary<int, decimal>> ComputeOrderIngredientsAsync(IEnumerable<ChiTietHoaDon> lines)
-        {
-            var lineList = lines.ToList();
-            var needed = new Dictionary<int, decimal>();
-            if (lineList.Count == 0) return needed;
-
-            var monIds = lineList.Select(c => c.MaMon).Distinct().ToList();
-            var recipes = await _db.CongThucDinhLuongs
-                .Where(r => monIds.Contains(r.MaMon))
-                .ToListAsync();
-
-            var allToppings = await _db.Toppings.ToListAsync();
-            var toppingRecipes = await _db.NguyenLieuToppings.ToListAsync();
-
-            foreach (var line in lineList)
-            {
-                foreach (var r in recipes.Where(x => x.MaMon == line.MaMon))
-                {
-                    needed[r.MaNL] = needed.GetValueOrDefault(r.MaNL) + (r.SoLuongCan * line.SoLuong);
-                }
-
-                // Tách danh sách Topping đã ghi trong ChiTietHoaDon.GhiChu ("... | Topping: A, B | ...")
-                if (!string.IsNullOrWhiteSpace(line.GhiChu))
-                {
-                    var parts = line.GhiChu.Split('|', StringSplitOptions.TrimEntries);
-                    var topPart = parts.FirstOrDefault(p => p.StartsWith("Topping:", StringComparison.OrdinalIgnoreCase));
-                    if (topPart != null)
-                    {
-                        var names = topPart["Topping:".Length..]
-                            .Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
-
-                        foreach (var name in names)
-                        {
-                            var tp = allToppings.FirstOrDefault(t => t.TenTopping.Equals(name, StringComparison.OrdinalIgnoreCase));
-                            if (tp == null) continue;
-
-                            foreach (var tr in toppingRecipes.Where(x => x.MaTopping == tp.MaTopping))
-                            {
-                                needed[tr.MaNL] = needed.GetValueOrDefault(tr.MaNL) + (tr.SoLuongCan * line.SoLuong);
-                            }
-                        }
-                    }
-                }
-            }
-
-            return needed;
-        }
-
-        private async Task<OrderDto?> BuildOrderDtoAsync(int maHD)
-        {
-            var hd = await _db.HoaDons
-                .Include(h => h.Ban)
-                .Include(h => h.KhachHang)
-                .Include(h => h.ChiTietHoaDons).ThenInclude(c => c.MonAn).ThenInclude(m => m!.DanhMuc)
-                .FirstOrDefaultAsync(h => h.MaHD == maHD);
-
-            return hd == null ? null : MapOrderDto(hd);
-        }
-
-        private static OrderDto MapOrderDto(HoaDon h)
-        {
-            var (etaMinutes, readyAt) = PrepTimeEstimator.ResolveForOrder(h);
-            return new OrderDto
-            {
-                MaHD = h.MaHD,
-                NgayLap = h.NgayLap,
-                MaBan = h.MaBan,
-                TenBan = h.Ban?.TenBan ?? $"Bàn {h.MaBan}",
-                MaKH = h.MaKH,
-                TenKH = h.KhachHang?.TenKH ?? "Khách lẻ",
-                TongTien = h.TongTien,
-                TienGiam = h.TienGiam,
-                TrangThaiDon = h.TrangThaiDon,
-                PhuongThucTT = h.PhuongThucTT,
-                ThoiGianDuKienPhut = etaMinutes,
-                ThoiGianDuKienXong = readyAt,
-                DaPhaCheXong = h.DaPhaCheXong,
-                Items = h.ChiTietHoaDons.Select(c => new OrderItemDto
-                {
-                    MaCTHD = c.MaCTHD,
-                    MaMon = c.MaMon,
-                    TenMon = c.MonAn?.TenMon ?? $"Món #{c.MaMon}",
-                    SoLuong = c.SoLuong,
-                    DonGia = c.DonGia,
-                    GiaTopping = c.GiaTopping,
-                    GhiChu = c.GhiChu
-                }).ToList()
-            };
         }
     }
 }

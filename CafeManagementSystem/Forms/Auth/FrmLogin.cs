@@ -434,13 +434,15 @@ namespace CafeManagementSystem.Forms.Auth
                 Hide();
                 if (res.Data.RoleId == 0)
                 {
+                    bool firstTableLoad = true;
                     while (AppSession.CurrentUser != null)
                     {
                         TableDto? selectedTable;
                         bool startOnTrackingTab;
 
-                        using (var tableForm = new FrmTableSelection())
+                        using (var tableForm = new FrmTableSelection(allowAutoResume: firstTableLoad))
                         {
+                            firstTableLoad = false;
                             if (tableForm.ShowDialog() != DialogResult.OK || tableForm.SelectedTable == null)
                                 break;
 
@@ -453,16 +455,27 @@ namespace CafeManagementSystem.Forms.Auth
                         await SignalRService.JoinTableGroupAsync(selectedTable.MaBan);
 
                         DialogResult mainResult;
+                        bool returnToTableSelection;
                         using (var mainForm = new FrmCustomerMain(startOnTrackingTab))
                         {
                             mainResult = mainForm.ShowDialog();
+                            returnToTableSelection = mainForm.ReturnToTableSelection;
+                        }
+
+                        if (mainResult != DialogResult.OK && mainResult != DialogResult.Abort && !returnToTableSelection)
+                        {
+                            try
+                            {
+                                await ApiService.PostAsync<object, string>($"api/tables/release/{selectedTable.MaBan}", new { });
+                            }
+                            catch { }
                         }
 
                         await SignalRService.LeaveTableGroupAsync(selectedTable.MaBan);
                         AppSession.CurrentTableId = null;
                         AppSession.CurrentTableName = null;
 
-                        if (mainResult == DialogResult.Abort)
+                        if (mainResult == DialogResult.Abort || (mainResult != DialogResult.OK && !returnToTableSelection))
                             break;
                     }
                 }
@@ -582,7 +595,8 @@ namespace CafeManagementSystem.Forms.Auth
                     Font = CafeTheme.FontSmall(8.6f),
                     ForeColor = CafeTheme.TextSecondary,
                     Location = new Point(22, 148),
-                    Size = new Size(416, 20)
+                    Size = new Size(416, 20),
+                    UseMnemonic = false
                 };
 
                 _btnTest = new RoundedButton

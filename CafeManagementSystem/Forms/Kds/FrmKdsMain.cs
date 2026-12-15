@@ -36,6 +36,7 @@ namespace CafeManagementSystem.Forms.Kds
             SignalRService.OnNewOrderReceived += HandleNewOrderReceived;
             SignalRService.OnOrderPushedToKds += HandleOrderPushed;
             SignalRService.OnOrderStatusChanged += HandleOrderStatusChanged;
+            SignalRService.OnTableTransferred += HandleTableTransferred;
             SignalRService.OnConnectionStateChanged += HandleConnectionChanged;
 
             FormClosed += (s, e) =>
@@ -43,6 +44,7 @@ namespace CafeManagementSystem.Forms.Kds
                 SignalRService.OnNewOrderReceived -= HandleNewOrderReceived;
                 SignalRService.OnOrderPushedToKds -= HandleOrderPushed;
                 SignalRService.OnOrderStatusChanged -= HandleOrderStatusChanged;
+                SignalRService.OnTableTransferred -= HandleTableTransferred;
                 SignalRService.OnConnectionStateChanged -= HandleConnectionChanged;
                 _waitTimer?.Stop();
                 _waitTimer?.Dispose();
@@ -311,6 +313,30 @@ namespace CafeManagementSystem.Forms.Kds
             });
         }
 
+        private void HandleTableTransferred(TableTransferredEvent evt)
+        {
+            if (!IsHandleCreated || IsDisposed) return;
+
+            BeginInvoke(() =>
+            {
+                if (IsDisposed) return;
+                bool changed = false;
+
+                foreach (var card in _brewingOrders.Concat(_pendingOrders))
+                {
+                    if (card.MaBan == evt.FromMaBan)
+                    {
+                        card.MaBan = evt.ToMaBan;
+                        card.TenBan = evt.ToTenBan;
+                        changed = true;
+                    }
+                }
+
+                if (changed)
+                    RenderQueue();
+            });
+        }
+
         private void HandleOrderStatusChanged(OrderStatusChangedEvent evt)
         {
             if (!IsHandleCreated || IsDisposed) return;
@@ -318,6 +344,12 @@ namespace CafeManagementSystem.Forms.Kds
             BeginInvoke(async () =>
             {
                 if (IsDisposed) return;
+
+                if (evt.RequiresRefresh)
+                {
+                    await LoadAllKdsDataAsync();
+                    return;
+                }
 
                 // Nếu Quản lý đã thanh toán trước khi Barista pha xong -> cập nhật nhãn "ĐÃ THANH TOÁN" chứ KHÔNG xóa thẻ!
                 if (evt.TrangThaiDon == OrderStatus.DaThanhToan && !evt.DaPhaCheXong)
@@ -904,7 +936,8 @@ namespace CafeManagementSystem.Forms.Kds
                     Font = CafeTheme.FontBodyBold(9.2f),
                     ForeColor = CafeTheme.TextPrimary,
                     Location = new Point(20, 14),
-                    Size = new Size(400, 42)
+                    Size = new Size(400, 42),
+                    UseMnemonic = false
                 };
 
                 var list = new ListBox

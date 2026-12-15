@@ -1,4 +1,6 @@
 using CafeManagementSystem.UI;
+using System.Globalization;
+using System.Text.RegularExpressions;
 
 namespace CafeManagementSystem.Forms.Admin
 {
@@ -142,6 +144,28 @@ namespace CafeManagementSystem.Forms.Admin
             btn.ForeColor = active ? Color.White : CafeTheme.TextPrimary;
             btn.BorderColor = active ? CafeTheme.CoffeePrimary : CafeTheme.BorderNormal;
             btn.Invalidate();
+        }
+
+        private static readonly Regex ThousandCommaNumberRegex = new(@"^[1-9]\d{0,2}(,\d{3})+(\.\d+)?$", RegexOptions.Compiled);
+
+        public static bool ParseQuantity(string? raw, out decimal value)
+        {
+            string trimmed = (raw ?? string.Empty).Trim();
+            if (string.IsNullOrEmpty(trimmed))
+            {
+                value = 0m;
+                return false;
+            }
+
+            string normalized = ThousandCommaNumberRegex.IsMatch(trimmed)
+                ? trimmed.Replace(",", string.Empty)
+                : trimmed.Replace(',', '.');
+
+            return decimal.TryParse(
+                normalized,
+                NumberStyles.AllowLeadingSign | NumberStyles.AllowDecimalPoint,
+                CultureInfo.InvariantCulture,
+                out value);
         }
     }
 }
