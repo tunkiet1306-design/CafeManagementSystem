@@ -166,6 +166,8 @@ namespace CafeServer.Services
                         {
                             hd.MaKM = km?.MaKM;
                             hd.MaNV = maNV ?? hd.MaNV;
+                            if (hd.TrangThaiDon == OrderStatus.DaHoanThanh)
+                                hd.DaPhaCheXong = true;
                             hd.TrangThaiDon = OrderStatus.DaThanhToan;
                             hd.PhuongThucTT = phuongThucTT;
                             hd.MaGiaoDich = maGiaoDich;
@@ -325,6 +327,10 @@ namespace CafeServer.Services
                             customer.HangThanhVien = GetMembershipTier(customer.DiemTichLuy);
                         }
 
+                        bool allSplitAlreadyBrewed = splitDetails.All(d =>
+                            activeOrders.FirstOrDefault(o => o.MaHD == d.Source.MaHD)?.TrangThaiDon == OrderStatus.DaHoanThanh
+                            || activeOrders.FirstOrDefault(o => o.MaHD == d.Source.MaHD)?.DaPhaCheXong == true);
+
                         var splitOrder = new HoaDon
                         {
                             NgayLap = DateTime.Now,
@@ -335,6 +341,7 @@ namespace CafeServer.Services
                             MaKM = km?.MaKM,
                             TienGiam = giamVoucher + giamDiem,
                             TrangThaiDon = OrderStatus.DaThanhToan,
+                            DaPhaCheXong = allSplitAlreadyBrewed,
                             PhuongThucTT = phuongThucTT,
                             MaGiaoDich = req.MaGiaoDich
                         };
@@ -633,6 +640,7 @@ namespace CafeServer.Services
                 };
                 await _hub.Clients.Group(SignalREvents.TableGroup(table.MaBan)).SendAsync(SignalREvents.UpdateOrderStatus, orderEvt);
                 await _hub.Clients.Group(SignalREvents.GroupQuanLy).SendAsync(SignalREvents.UpdateOrderStatus, orderEvt);
+                await _hub.Clients.Group(SignalREvents.GroupKDS).SendAsync(SignalREvents.UpdateOrderStatus, orderEvt);
             }
         }
     }

@@ -23,6 +23,8 @@ namespace CafeManagementSystem.Services
         public static event Action<LowStockAlertDto>? OnLowStockWarning;
         public static event Action<PaymentSuccessEvent>? OnPaymentSuccess;
         public static event Action<ItemOutOfStockEvent>? OnItemOutOfStock;
+        public static event Action<TableSessionEndedEvent>? OnTableSessionEnded;
+        public static event Action<TableTransferredEvent>? OnTableTransferred;
         public static event Action<bool, string>? OnConnectionStateChanged;
 
         public static async Task<(bool Success, string Message)> ConnectAsync(string roleGroup)
@@ -94,6 +96,8 @@ namespace CafeManagementSystem.Services
                 Connection.On<LowStockAlertDto>(SignalREvents.LowStockWarning, evt => OnLowStockWarning?.Invoke(evt));
                 Connection.On<PaymentSuccessEvent>(SignalREvents.NotifyPaymentSuccess, evt => OnPaymentSuccess?.Invoke(evt));
                 Connection.On<ItemOutOfStockEvent>(SignalREvents.NotifyItemOutOfStock, evt => OnItemOutOfStock?.Invoke(evt));
+                Connection.On<TableSessionEndedEvent>(SignalREvents.NotifyTableSessionEnded, evt => OnTableSessionEnded?.Invoke(evt));
+                Connection.On<TableTransferredEvent>(SignalREvents.NotifyTableTransferred, evt => OnTableTransferred?.Invoke(evt));
 
                 await Connection.StartAsync();
                 await Connection.InvokeAsync("JoinRoleGroup", roleGroup);
@@ -119,8 +123,17 @@ namespace CafeManagementSystem.Services
         {
             if (_currentTableId == maBan)
                 _currentTableId = null;
-            if (Connection?.State == HubConnectionState.Connected)
-                await Connection.InvokeAsync("LeaveTableGroup", maBan);
+
+            var conn = Connection;
+            if (conn?.State == HubConnectionState.Connected)
+            {
+                try
+                {
+                    using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(2));
+                    await conn.InvokeAsync("LeaveTableGroup", maBan, cts.Token);
+                }
+                catch { }
+            }
         }
 
         public static async Task SendPingAsync(string clientName)
@@ -133,14 +146,17 @@ namespace CafeManagementSystem.Services
         {
             _currentRoleGroup = null;
             _currentTableId = null;
-            if (Connection != null)
+            var conn = Connection;
+            Connection = null;
+
+            if (conn != null)
             {
                 try
                 {
-                    await Connection.DisposeAsync();
+                    var disposeTask = conn.DisposeAsync().AsTask();
+                    await Task.WhenAny(disposeTask, Task.Delay(TimeSpan.FromSeconds(2.5)));
                 }
                 catch { }
-                Connection = null;
             }
         }
     }

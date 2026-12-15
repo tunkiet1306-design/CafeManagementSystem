@@ -12,6 +12,10 @@ namespace CafeManagementSystem.Forms.Customer
         private Label lblStatusCount = null!;
         private List<TableDto> _tables = new();
         private bool _autoResumeChecked;
+        private bool _isSelectingTable;
+
+        public TableDto? SelectedTable { get; private set; }
+        public bool StartOnTrackingTab { get; private set; }
 
         public FrmTableSelection()
         {
@@ -36,7 +40,7 @@ namespace CafeManagementSystem.Forms.Customer
 
                 if (ownTable != null)
                 {
-                    await EnterTableAsync(ownTable, startOnTrackingTab: true);
+                    EnterTable(ownTable, startOnTrackingTab: true);
                 }
             }
         }
@@ -307,63 +311,57 @@ namespace CafeManagementSystem.Forms.Customer
 
         private async Task OnTableClickedAsync(TableDto tb)
         {
-            int currentUserId = AppSession.CurrentUser?.UserId ?? -1;
-            bool isOwnTable = tb.TrangThai != TableStatus.Trong && tb.ActiveCustomerId == currentUserId;
-
-            if (tb.TrangThai != TableStatus.Trong && !isOwnTable)
+            if (_isSelectingTable) return;
+            _isSelectingTable = true;
+            try
             {
-                MessageBox.Show($"{tb.TenBan} hiện đang có khách khác hoặc chờ thanh toán. Vui lòng chọn bàn màu xanh!",
-                    "Bàn không trống", MessageBoxButtons.OK, MessageBoxIcon.Information);
-                return;
+                int currentUserId = AppSession.CurrentUser?.UserId ?? -1;
+                bool isOwnTable = tb.TrangThai != TableStatus.Trong && tb.ActiveCustomerId == currentUserId;
+
+                if (tb.TrangThai != TableStatus.Trong && !isOwnTable)
+                {
+                    MessageBox.Show($"{tb.TenBan} hiện đang có khách khác hoặc chờ thanh toán. Vui lòng chọn bàn màu xanh!",
+                        "Bàn không trống", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                    return;
+                }
+
+                if (!isOwnTable)
+                {
+                    var confirm = MessageBox.Show($"Bạn xác nhận ngồi tại {tb.TenBan} để bắt đầu gọi món?",
+                        "Xác nhận chọn bàn", MessageBoxButtons.YesNo, MessageBoxIcon.Question);
+                    if (confirm != DialogResult.Yes) return;
+                }
+
+                var res = await ApiService.PostAsync<SelectTableRequest, TableDto>("api/tables/select", new SelectTableRequest
+                {
+                    MaBan = tb.MaBan,
+                    MaKH = currentUserId
+                });
+
+                if (IsDisposed || Disposing) return;
+
+                if (!res.Success || res.Data == null)
+                {
+                    // Xung đột Concurrency (UC05): báo lỗi và làm mới sơ đồ bàn
+                    MessageBox.Show(res.Message, "Không thể chọn bàn", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    await LoadTablesAsync();
+                    return;
+                }
+
+                EnterTable(res.Data, startOnTrackingTab: isOwnTable);
             }
-
-            if (!isOwnTable)
+            finally
             {
-                var confirm = MessageBox.Show($"Bạn xác nhận ngồi tại {tb.TenBan} để bắt đầu gọi món?",
-                    "Xác nhận chọn bàn", MessageBoxButtons.YesNo, MessageBoxIcon.Question);
-                if (confirm != DialogResult.Yes) return;
+                _isSelectingTable = false;
             }
-
-            var res = await ApiService.PostAsync<SelectTableRequest, TableDto>("api/tables/select", new SelectTableRequest
-            {
-                MaBan = tb.MaBan,
-                MaKH = currentUserId
-            });
-
-            if (!res.Success || res.Data == null)
-            {
-                // Xung đột Concurrency (UC05): báo lỗi và làm mới sơ đồ bàn
-                MessageBox.Show(res.Message, "Không thể chọn bàn", MessageBoxButtons.OK, MessageBoxIcon.Warning);
-                await LoadTablesAsync();
-                return;
-            }
-
-            await EnterTableAsync(res.Data, startOnTrackingTab: isOwnTable);
         }
 
-        private async Task EnterTableAsync(TableDto table, bool startOnTrackingTab)
+        private void EnterTable(TableDto table, bool startOnTrackingTab)
         {
-            AppSession.CurrentTableId = table.MaBan;
-            AppSession.CurrentTableName = table.TenBan;
-            await SignalRService.JoinTableGroupAsync(table.MaBan);
-
-            Hide();
-            using var mainForm = new FrmCustomerMain(startOnTrackingTab);
-            var result = mainForm.ShowDialog();
-
-            await SignalRService.LeaveTableGroupAsync(table.MaBan);
-            AppSession.CurrentTableId = null;
-            AppSession.CurrentTableName = null;
-
-            // Nếu khách bấm Đăng xuất ở FrmCustomerMain -> đóng luôn màn chọn bàn quay về Login
-            if (result == DialogResult.Abort)
-            {
-                Close();
-                return;
-            }
-
-            Show();
-            await LoadTablesAsync();
+            SelectedTable = table;
+            StartOnTrackingTab = startOnTrackingTab;
+            DialogResult = DialogResult.OK;
+            Close();
         }
     }
 }

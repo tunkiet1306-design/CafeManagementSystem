@@ -15,7 +15,7 @@ namespace CafeManagementSystem.Forms.Customer
         private FlowLayoutPanel flpMenuItems = null!;
         private FlowLayoutPanel flpCart = null!;
         private TextBox txtSearch = null!;
-        private Label lblCartTotal = null!, lblCartCount = null!;
+        private Label lblCartTitle = null!, lblCartTotal = null!, lblCartCount = null!, lblCartEta = null!;
         private RoundedButton btnPlaceOrder = null!;
 
         // Tab Theo dõi đơn
@@ -30,6 +30,7 @@ namespace CafeManagementSystem.Forms.Customer
         private readonly List<CartLineItem> _cart = new();
         private int _selectedCategoryId = 0;
         private bool _isInPaymentDialog = false;
+        private bool _isClosing = false;
 
         private readonly bool _startOnTrackingTab;
 
@@ -44,12 +45,19 @@ namespace CafeManagementSystem.Forms.Customer
             SignalRService.OnMenuRefreshed += HandleMenuRefreshed;
             SignalRService.OnPaymentSuccess += HandlePaymentSuccess;
             SignalRService.OnConnectionStateChanged += HandleConnectionChanged;
+            SignalRService.OnTableSessionEnded += HandleTableSessionEnded;
+            SignalRService.OnTableTransferred += HandleTableTransferred;
+            SignalRService.OnItemOutOfStock += HandleItemOutOfStock;
+            FormClosing += (s, e) => _isClosing = true;
             FormClosed += (s, e) =>
             {
                 SignalRService.OnOrderStatusChanged -= HandleOrderStatusChanged;
                 SignalRService.OnMenuRefreshed -= HandleMenuRefreshed;
                 SignalRService.OnPaymentSuccess -= HandlePaymentSuccess;
                 SignalRService.OnConnectionStateChanged -= HandleConnectionChanged;
+                SignalRService.OnTableSessionEnded -= HandleTableSessionEnded;
+                SignalRService.OnTableTransferred -= HandleTableTransferred;
+                SignalRService.OnItemOutOfStock -= HandleItemOutOfStock;
             };
         }
 
@@ -196,14 +204,15 @@ namespace CafeManagementSystem.Forms.Customer
             var cartCard = new RoundedPanel { Dock = DockStyle.Fill, BorderRadius = 14, FillColor = Color.White, BorderColor = CafeTheme.BorderNormal };
 
             var cartHeader = new Panel { Dock = DockStyle.Top, Height = 52, BackColor = Color.Transparent };
-            cartHeader.Controls.Add(new Label
+            lblCartTitle = new Label
             {
                 Text = $"GIỎ HÀNG ({AppSession.CurrentTableName})",
                 Font = CafeTheme.FontSubHeading(11.5f),
                 ForeColor = CafeTheme.EspressoDark,
                 Location = new Point(16, 15),
                 AutoSize = true
-            });
+            };
+            cartHeader.Controls.Add(lblCartTitle);
             lblCartCount = new Label
             {
                 Text = "0 món",
@@ -216,7 +225,7 @@ namespace CafeManagementSystem.Forms.Customer
             };
             cartHeader.Controls.Add(lblCartCount);
 
-            var cartFooter = new Panel { Dock = DockStyle.Bottom, Height = 112, BackColor = Color.Transparent, Padding = new Padding(14, 12, 14, 14) };
+            var cartFooter = new Panel { Dock = DockStyle.Bottom, Height = 132, BackColor = Color.Transparent, Padding = new Padding(14, 10, 14, 14) };
             cartFooter.Paint += (s, e) =>
             {
                 using var p = new Pen(CafeTheme.BorderNormal);
@@ -228,7 +237,16 @@ namespace CafeManagementSystem.Forms.Customer
                 Font = CafeTheme.FontHeading(13f),
                 ForeColor = CafeTheme.CoffeePrimary,
                 Dock = DockStyle.Top,
-                Height = 34,
+                Height = 32,
+                TextAlign = ContentAlignment.MiddleLeft
+            };
+            lblCartEta = new Label
+            {
+                Text = "⏱ Thời gian dự kiến: —",
+                Font = CafeTheme.FontSmall(8.8f),
+                ForeColor = CafeTheme.InfoBlue,
+                Dock = DockStyle.Top,
+                Height = 22,
                 TextAlign = ContentAlignment.MiddleLeft
             };
             btnPlaceOrder = new RoundedButton
@@ -243,6 +261,7 @@ namespace CafeManagementSystem.Forms.Customer
             };
             btnPlaceOrder.Click += BtnPlaceOrder_Click;
             cartFooter.Controls.Add(btnPlaceOrder);
+            cartFooter.Controls.Add(lblCartEta);
             cartFooter.Controls.Add(lblCartTotal);
 
             flpCart = new FlowLayoutPanel
@@ -689,14 +708,32 @@ namespace CafeManagementSystem.Forms.Customer
             decimal totalMoney = _cart.Sum(x => x.LineTotal);
             lblCartCount.Text = $"{totalQty} ly/món";
             lblCartTotal.Text = $"Tổng cộng: {totalMoney:N0} đ";
+            int estMins = EstimateCartMinutes();
+            lblCartEta.Text = totalQty > 0
+                ? $"⏱ Dự kiến pha chế: ~{estMins} phút"
+                : "⏱ Thời gian dự kiến: —";
             btnPlaceOrder.Enabled = _cart.Count > 0;
 
             flpCart.ResumeLayout();
         }
 
+        private int EstimateCartMinutes()
+        {
+            if (_cart.Count == 0) return 0;
+            double mins = 2.0;
+            foreach (var c in _cart)
+            {
+                double perItem = c.TenMon.Contains("Freeze", StringComparison.OrdinalIgnoreCase) || c.TenMon.Contains("Đá Xay", StringComparison.OrdinalIgnoreCase)
+                    ? 3.0
+                    : c.TenMon.Contains("Bánh", StringComparison.OrdinalIgnoreCase) ? 1.0 : 1.8;
+                mins += perItem * c.SoLuong + (c.SelectedToppings.Count > 0 ? 0.5 * c.SoLuong : 0);
+            }
+            return Math.Clamp((int)Math.Ceiling(mins), 2, 45);
+        }
+
         private async void BtnPlaceOrder_Click(object? sender, EventArgs e)
         {
-            if (_cart.Count == 0) return;
+            if (_isClosing || _cart.Count == 0 || !AppSession.CurrentTableId.HasValue || AppSession.CurrentUser == null) return;
 
             btnPlaceOrder.Enabled = false;
             btnPlaceOrder.Text = "Đang gửi đơn...";
@@ -704,8 +741,8 @@ namespace CafeManagementSystem.Forms.Customer
             {
                 var req = new PlaceOrderRequest
                 {
-                    MaBan = AppSession.CurrentTableId!.Value,
-                    MaKH = AppSession.CurrentUser!.UserId,
+                    MaBan = AppSession.CurrentTableId.Value,
+                    MaKH = AppSession.CurrentUser.UserId,
                     Items = _cart.Select(c => new CartItemRequest
                     {
                         MaMon = c.MaMon,
@@ -719,6 +756,8 @@ namespace CafeManagementSystem.Forms.Customer
                 };
 
                 var res = await ApiService.PostAsync<PlaceOrderRequest, OrderDto>("api/orders/place", req);
+                if (_isClosing || IsDisposed || Disposing) return;
+
                 if (!res.Success)
                 {
                     MessageBox.Show(res.Message, "Không thể đặt món", MessageBoxButtons.OK, MessageBoxIcon.Warning);
@@ -729,14 +768,19 @@ namespace CafeManagementSystem.Forms.Customer
                 RenderCart();
                 MessageBox.Show(res.Message, "Đặt món thành công", MessageBoxButtons.OK, MessageBoxIcon.Information);
 
+                if (_isClosing || IsDisposed || Disposing) return;
+
                 // UC07: Tự động chuyển sang màn hình Theo dõi trạng thái đơn
                 SwitchTab(false);
                 await LoadMyOrdersAsync();
             }
             finally
             {
-                btnPlaceOrder.Text = "GỬI ĐƠN ĐẶT MÓN";
-                btnPlaceOrder.Enabled = _cart.Count > 0;
+                if (!IsDisposed && !Disposing)
+                {
+                    btnPlaceOrder.Text = "GỬI ĐƠN ĐẶT MÓN";
+                    btnPlaceOrder.Enabled = !_isClosing && _cart.Count > 0;
+                }
             }
         }
 
@@ -786,7 +830,10 @@ namespace CafeManagementSystem.Forms.Customer
             };
 
             int cardW = Math.Max(S(760), flpOrders.ClientSize.Width - SystemInformation.VerticalScrollBarWidth - S(24));
-            int cardH = S(142) + order.Items.Count * S(38);
+            bool showEta = (order.TrangThaiDon == OrderStatus.ChoXacNhan || order.TrangThaiDon == OrderStatus.DangPhaChe)
+                           && order.ThoiGianDuKienPhut > 0;
+            int etaRowH = showEta ? S(30) : 0;
+            int cardH = S(142) + etaRowH + order.Items.Count * S(38);
             var card = new RoundedPanel
             {
                 Size = new Size(cardW, cardH),
@@ -834,8 +881,24 @@ namespace CafeManagementSystem.Forms.Customer
                 card.Controls.Add(lblStep);
             }
 
-            // Chi tiết từng món
             int iy = S(96);
+            if (showEta)
+            {
+                DateTime readyAt = order.ThoiGianDuKienXong ?? order.NgayLap.AddMinutes(order.ThoiGianDuKienPhut);
+                int remainMin = Math.Max(0, (int)Math.Ceiling((readyAt - DateTime.Now).TotalMinutes));
+                string etaText = remainMin > 0
+                    ? $"⏱ Thời gian dự kiến làm món: ~{order.ThoiGianDuKienPhut} phút  •  Xong khoảng {readyAt:HH:mm} (còn ~{remainMin} phút)"
+                    : $"⏱ Thời gian dự kiến làm món: ~{order.ThoiGianDuKienPhut} phút  •  Sắp hoàn tất (dự kiến {readyAt:HH:mm})";
+                card.Controls.Add(new Label
+                {
+                    Text = etaText,
+                    Font = CafeTheme.FontBodyBold(9.2f),
+                    ForeColor = CafeTheme.InfoBlue,
+                    Location = new Point(S(22), S(92)),
+                    Size = new Size(cardW - S(44), S(24))
+                });
+                iy += etaRowH;
+            }
             foreach (var item in order.Items)
             {
                 card.Controls.Add(new Label
@@ -921,6 +984,78 @@ namespace CafeManagementSystem.Forms.Customer
             });
         }
 
+        private void HandleTableSessionEnded(TableSessionEndedEvent evt)
+        {
+            if (!IsHandleCreated || IsDisposed || _isClosing) return;
+            if (evt.MaBan != AppSession.CurrentTableId) return;
+
+            BeginInvoke(() =>
+            {
+                if (_isClosing || IsDisposed) return;
+                _isClosing = true;
+                MessageBox.Show(
+                    string.IsNullOrWhiteSpace(evt.Reason)
+                        ? $"Quầy đã giải phóng {evt.TenBan}. Phiên đặt món đã kết thúc."
+                        : evt.Reason,
+                    "Phiên bàn đã kết thúc",
+                    MessageBoxButtons.OK,
+                    MessageBoxIcon.Information);
+
+                if (!IsDisposed)
+                {
+                    DialogResult = DialogResult.Cancel;
+                    Close();
+                }
+            });
+        }
+
+        private void HandleTableTransferred(TableTransferredEvent evt)
+        {
+            if (!IsHandleCreated || IsDisposed || _isClosing) return;
+            if (evt.FromMaBan != AppSession.CurrentTableId) return;
+
+            BeginInvoke(async () =>
+            {
+                if (_isClosing || IsDisposed) return;
+
+                await SignalRService.LeaveTableGroupAsync(evt.FromMaBan);
+                AppSession.CurrentTableId = evt.ToMaBan;
+                AppSession.CurrentTableName = evt.ToTenBan;
+                await SignalRService.JoinTableGroupAsync(evt.ToMaBan);
+
+                var user = AppSession.CurrentUser;
+                Text = $"Đặt món tại bàn — {evt.ToTenBan} | The UIT Coffee";
+                lblCartTitle.Text = $"GIỎ HÀNG ({evt.ToTenBan})";
+                if (user != null)
+                    lblUserSub.Text = $"{evt.ToTenBan}  •  {user.FullName} ({user.DiemTichLuy} điểm • {user.HangThanhVien ?? "Thành viên"})";
+
+                await LoadMyOrdersAsync();
+
+                if (!_isInPaymentDialog && !IsDisposed)
+                {
+                    MessageBox.Show(evt.Message, evt.IsMerge ? "Đã gộp bàn" : "Đã chuyển bàn",
+                        MessageBoxButtons.OK, MessageBoxIcon.Information);
+                }
+            });
+        }
+
+        private void HandleItemOutOfStock(ItemOutOfStockEvent evt)
+        {
+            if (!IsHandleCreated || IsDisposed || _isClosing) return;
+            if (evt.MaBan.HasValue && evt.MaBan.Value != AppSession.CurrentTableId) return;
+
+            BeginInvoke(async () =>
+            {
+                if (_isClosing || IsDisposed) return;
+                await InitializeDataAsync();
+                MessageBox.Show(
+                    evt.Message + "\n\nQuý khách vui lòng chọn món khác trên thực đơn nhé!",
+                    "Thông báo hết món",
+                    MessageBoxButtons.OK,
+                    MessageBoxIcon.Warning);
+            });
+        }
+
         private void HandlePaymentSuccess(PaymentSuccessEvent evt)
         {
             if (!IsHandleCreated || IsDisposed) return;
@@ -943,13 +1078,15 @@ namespace CafeManagementSystem.Forms.Customer
                     : "";
 
                 MessageBox.Show(
-                    $"Cảm ơn Quý khách đã thanh toán {evt.TongThanhToan:N0} đ ({evt.PhuongThucTT})!{pts}\nHẹn gặp lại Quý khách tại The UIT Coffee!",
+                    $"Cảm ơn Quý khách đã thanh toán {evt.TongThanhToan:N0} đ ({evt.PhuongThucTT})!{pts}\n" +
+                    "Bạn có thể chọn bàn mới để tiếp tục đặt món bất cứ lúc nào!",
                     "Thanh toán hoàn tất",
                     MessageBoxButtons.OK,
                     MessageBoxIcon.Information);
 
                 if (evt.TableReleased)
                 {
+                    _isClosing = true;
                     DialogResult = DialogResult.OK;
                     Close();
                 }
@@ -958,7 +1095,7 @@ namespace CafeManagementSystem.Forms.Customer
 
         private void BtnRequestPayment_Click(object? sender, EventArgs e)
         {
-            if (!AppSession.CurrentTableId.HasValue) return;
+            if (_isClosing || !AppSession.CurrentTableId.HasValue) return;
             _isInPaymentDialog = true;
             try
             {
@@ -966,6 +1103,7 @@ namespace CafeManagementSystem.Forms.Customer
                 dlg.ShowDialog(this);
                 if (dlg.PaidSuccessfully)
                 {
+                    _isClosing = true;
                     DialogResult = DialogResult.OK;
                     Close();
                 }
@@ -978,22 +1116,53 @@ namespace CafeManagementSystem.Forms.Customer
 
         private async void BtnLeaveTable_Click(object? sender, EventArgs e)
         {
-            var res = await ApiService.PostAsync<object, string>($"api/tables/release/{AppSession.CurrentTableId}", new { });
-            if (!res.Success)
+            if (_isClosing) return;
+            if (sender is Control ctrl) ctrl.Enabled = false;
+            try
             {
-                MessageBox.Show(res.Message, "Không thể rời bàn", MessageBoxButtons.OK, MessageBoxIcon.Warning);
-                return;
+                if (AppSession.CurrentTableId.HasValue)
+                {
+                    var res = await ApiService.PostAsync<object, string>($"api/tables/release/{AppSession.CurrentTableId.Value}", new { });
+                    if (_isClosing || IsDisposed || Disposing) return;
+                    if (!res.Success)
+                    {
+                        MessageBox.Show(res.Message, "Không thể rời bàn", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                        return;
+                    }
+                }
+                _isClosing = true;
+                DialogResult = DialogResult.Cancel;
+                Close();
             }
-            DialogResult = DialogResult.Cancel;
-            Close();
+            finally
+            {
+                if (!IsDisposed && !Disposing && !_isClosing && sender is Control c)
+                    c.Enabled = true;
+            }
         }
 
         private async void BtnLogout_Click(object? sender, EventArgs e)
         {
-            // Nếu chưa đặt món nào thì tự giải phóng bàn trước khi đăng xuất
-            await ApiService.PostAsync<object, string>($"api/tables/release/{AppSession.CurrentTableId}", new { });
-            DialogResult = DialogResult.Abort;
-            Close();
+            if (_isClosing) return;
+            _isClosing = true;
+            if (sender is Control ctrl) ctrl.Enabled = false;
+            btnPlaceOrder.Enabled = false;
+
+            try
+            {
+                // Nếu chưa đặt món nào thì tự giải phóng bàn trước khi đăng xuất
+                if (AppSession.CurrentTableId.HasValue)
+                {
+                    await ApiService.PostAsync<object, string>($"api/tables/release/{AppSession.CurrentTableId.Value}", new { });
+                }
+            }
+            catch { }
+
+            if (!IsDisposed && !Disposing)
+            {
+                DialogResult = DialogResult.Abort;
+                Close();
+            }
         }
     }
 }

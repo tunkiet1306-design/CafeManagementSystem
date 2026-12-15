@@ -10,7 +10,7 @@ namespace CafeManagementSystem.Forms.Manager
     {
         private static readonly HttpClient _qrHttp = new() { Timeout = TimeSpan.FromSeconds(8) };
 
-        private readonly int _maBan;
+        private int _maBan;
 
         private Label lblHeaderSub = null!;
         private Label lblCustomerInfo = null!;
@@ -67,9 +67,11 @@ namespace CafeManagementSystem.Forms.Manager
 
             Load += async (s, e) => await LoadBillAsync();
             SignalRService.OnPaymentSuccess += HandlePaymentSuccessSignalR;
+            SignalRService.OnTableTransferred += HandleTableTransferredSignalR;
             FormClosed += (s, e) =>
             {
                 SignalRService.OnPaymentSuccess -= HandlePaymentSuccessSignalR;
+                SignalRService.OnTableTransferred -= HandleTableTransferredSignalR;
                 _pollTimer?.Stop();
                 _pollTimer?.Dispose();
                 _qrBitmap?.Dispose();
@@ -107,18 +109,40 @@ namespace CafeManagementSystem.Forms.Manager
                 Location = new Point(24, 41),
                 Size = new Size(780, 22)
             };
+            var hdrRight = new FlowLayoutPanel
+            {
+                Dock = DockStyle.Right,
+                Width = 260,
+                FlowDirection = FlowDirection.RightToLeft,
+                Padding = new Padding(0, 17, 20, 0),
+                BackColor = Color.Transparent,
+                WrapContents = false
+            };
+
             var btnReload = new RoundedButton
             {
                 Text = "Tải lại",
-                Location = new Point(952, 17),
-                Size = new Size(104, 38),
+                Size = new Size(96, 38),
+                Margin = new Padding(8, 0, 0, 0),
                 NormalColor = CafeTheme.EspressoMid,
                 HoverColor = CafeTheme.CoffeePrimary,
                 BorderColor = CafeTheme.CaramelAccent,
                 BorderThickness = 1f
             };
             btnReload.Click += async (s, e) => await LoadBillAsync();
-            header.Controls.AddRange(new Control[] { lblHeaderSub, btnReload });
+
+            var btnSwitchTable = new RoundedButton
+            {
+                Text = "Chuyển bàn",
+                Size = new Size(124, 38),
+                Margin = new Padding(0),
+                NormalColor = CafeTheme.InfoBlue,
+                HoverColor = Color.FromArgb(32, 86, 145)
+            };
+            btnSwitchTable.Click += async (s, e) => await SwitchTableDuringPaymentAsync();
+
+            hdrRight.Controls.AddRange(new Control[] { btnReload, btnSwitchTable });
+            header.Controls.AddRange(new Control[] { lblHeaderSub, hdrRight });
 
             // ================= CỘT TRÁI: CHI TIẾT BILL + VOUCHER + CRM =================
             var leftCard = new RoundedPanel
@@ -1048,6 +1072,122 @@ namespace CafeManagementSystem.Forms.Manager
                 chkSplitMode.Checked = false;
                 await LoadBillAsync();
             }
+        }
+
+        private async Task SwitchTableDuringPaymentAsync()
+        {
+            var tablesRes = await ApiService.GetAsync<List<TableDto>>("api/tables");
+            if (IsDisposed || !IsHandleCreated) return;
+            if (!tablesRes.Success || tablesRes.Data == null)
+            {
+                MessageBox.Show(tablesRes.Message, "Không tải được danh sách bàn", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return;
+            }
+
+            var emptyTables = tablesRes.Data
+                .Where(t => t.MaBan != _maBan && t.TrangThai == CafeShared.Constants.TableStatus.Trong)
+                .ToList();
+
+            if (emptyTables.Count == 0)
+            {
+                MessageBox.Show("Hiện không còn bàn Trống nào để chuyển sang!", "Hết bàn trống", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                return;
+            }
+
+            using var picker = new Form
+            {
+                Text = "Chuyển bàn trong lúc thanh toán",
+                ClientSize = new Size(380, 220),
+                StartPosition = FormStartPosition.CenterParent,
+                FormBorderStyle = FormBorderStyle.FixedDialog,
+                MaximizeBox = false,
+                MinimizeBox = false,
+                BackColor = CafeTheme.CreamBg,
+                Font = CafeTheme.FontBody(10f)
+            };
+            var lbl = new Label
+            {
+                Text = $"Chọn bàn trống để chuyển từ {_bill?.TenBan ?? $"Bàn #{_maBan}"} sang:",
+                Location = new Point(20, 20),
+                Size = new Size(340, 42),
+                Font = CafeTheme.FontBodyBold(9.5f),
+                ForeColor = CafeTheme.TextPrimary
+            };
+            var cbo = new ComboBox
+            {
+                Location = new Point(20, 72),
+                Size = new Size(340, 34),
+                DropDownStyle = ComboBoxStyle.DropDownList,
+                DataSource = emptyTables,
+                DisplayMember = nameof(TableDto.TenBan),
+                ValueMember = nameof(TableDto.MaBan)
+            };
+            var btnOk = new RoundedButton
+            {
+                Text = "Xác nhận chuyển bàn",
+                Location = new Point(20, 140),
+                Size = new Size(200, 42),
+                NormalColor = CafeTheme.InfoBlue,
+                HoverColor = Color.FromArgb(32, 86, 145)
+            };
+            btnOk.Click += (s, e) => { picker.DialogResult = DialogResult.OK; picker.Close(); };
+
+            var btnCancel = new RoundedButton
+            {
+                Text = "Hủy",
+                Location = new Point(232, 140),
+                Size = new Size(128, 42),
+                NormalColor = CafeTheme.EspressoMid,
+                HoverColor = CafeTheme.CoffeePrimary
+            };
+            btnCancel.Click += (s, e) => picker.Close();
+
+            picker.Controls.AddRange(new Control[] { lbl, cbo, btnOk, btnCancel });
+            if (picker.ShowDialog(this) != DialogResult.OK || cbo.SelectedItem is not TableDto target) return;
+
+            var trRes = await ApiService.PostAsync<TransferTableRequest, string>("api/tables/transfer", new TransferTableRequest
+            {
+                FromMaBan = _maBan,
+                ToMaBan = target.MaBan
+            });
+            if (IsDisposed || !IsHandleCreated) return;
+
+            if (!trRes.Success)
+            {
+                MessageBox.Show(trRes.Message, "Không thể chuyển bàn", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return;
+            }
+
+            _maBan = target.MaBan;
+            if (_bill != null)
+            {
+                _bill.MaBan = target.MaBan;
+                _bill.TenBan = target.TenBan;
+            }
+            Text = $"Thanh toán {target.TenBan} — The UIT Coffee";
+            lblHeaderSub.Text = $"{target.TenBan}  •  Gồm {string.Join(", ", (_bill?.OrderIds ?? new List<int>()).Select(x => $"Đơn #{x}"))}";
+            MessageBox.Show(
+                $"{trRes.Message}\n(Nếu đã tạo mã VietQR trước đó, mã QR vẫn tiếp tục tự động xác nhận cho {target.TenBan}!)",
+                "Chuyển bàn thành công",
+                MessageBoxButtons.OK,
+                MessageBoxIcon.Information);
+        }
+
+        private void HandleTableTransferredSignalR(TableTransferredEvent evt)
+        {
+            if (!IsHandleCreated || IsDisposed || evt.FromMaBan != _maBan) return;
+            BeginInvoke(() =>
+            {
+                if (IsDisposed) return;
+                _maBan = evt.ToMaBan;
+                if (_bill != null)
+                {
+                    _bill.MaBan = evt.ToMaBan;
+                    _bill.TenBan = evt.ToTenBan;
+                }
+                Text = $"Thanh toán {evt.ToTenBan} — The UIT Coffee";
+                lblHeaderSub.Text = $"{evt.ToTenBan}  •  Gồm {string.Join(", ", (_bill?.OrderIds ?? new List<int>()).Select(x => $"Đơn #{x}"))}";
+            });
         }
 
         private void HandlePaymentSuccessSignalR(PaymentSuccessEvent evt)

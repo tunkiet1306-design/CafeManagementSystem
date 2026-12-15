@@ -9,9 +9,10 @@ namespace CafeManagementSystem.Forms.Customer
     {
         private static readonly HttpClient _qrHttp = new() { Timeout = TimeSpan.FromSeconds(8) };
 
-        private readonly int _maBan;
-        private readonly string _tenBan;
+        private int _maBan;
+        private string _tenBan;
 
+        private Label lblHeaderTitle = null!;
         private Label lblSub = null!;
         private DataGridView dgvItems = null!;
         private Label lblTotal = null!;
@@ -48,9 +49,13 @@ namespace CafeManagementSystem.Forms.Customer
 
             Load += async (s, e) => await LoadBillAndAutoCreateQrAsync();
             SignalRService.OnPaymentSuccess += HandlePaymentSuccess;
+            SignalRService.OnTableTransferred += HandleTableTransferred;
+            SignalRService.OnTableSessionEnded += HandleTableSessionEnded;
             FormClosed += (s, e) =>
             {
                 SignalRService.OnPaymentSuccess -= HandlePaymentSuccess;
+                SignalRService.OnTableTransferred -= HandleTableTransferred;
+                SignalRService.OnTableSessionEnded -= HandleTableSessionEnded;
                 _pollTimer?.Stop();
                 _pollTimer?.Dispose();
                 _elapsedTimer?.Stop();
@@ -74,14 +79,15 @@ namespace CafeManagementSystem.Forms.Customer
             Font = CafeTheme.FontBody(10f);
 
             var header = new Panel { Dock = DockStyle.Top, Height = 68, BackColor = CafeTheme.EspressoDark };
-            header.Controls.Add(new Label
+            lblHeaderTitle = new Label
             {
                 Text = $"THANH TOÁN TẠI BÀN — {_tenBan.ToUpper()}",
                 Font = CafeTheme.FontHeading(14f),
                 ForeColor = Color.White,
                 Location = new Point(22, 10),
                 AutoSize = true
-            });
+            };
+            header.Controls.Add(lblHeaderTitle);
             lblSub = new Label
             {
                 Text = "Quét mã VietQR bằng App Ngân hàng — Hệ thống tự động xác nhận ngay khi nhận tiền!",
@@ -523,6 +529,30 @@ namespace CafeManagementSystem.Forms.Customer
         {
             if (IsDisposed || !IsHandleCreated || evt.MaBan != _maBan) return;
             BeginInvoke(() => ShowSuccessScreen(evt.Receipt, evt.MaGiaoDich ?? evt.TxnRef));
+        }
+
+        private void HandleTableTransferred(TableTransferredEvent evt)
+        {
+            if (IsDisposed || !IsHandleCreated || _paymentCompleted || evt.FromMaBan != _maBan) return;
+            BeginInvoke(() =>
+            {
+                if (IsDisposed || _paymentCompleted) return;
+                _maBan = evt.ToMaBan;
+                _tenBan = evt.ToTenBan;
+                Text = $"Thanh toán tại bàn — {_tenBan}";
+                lblHeaderTitle.Text = $"THANH TOÁN TẠI BÀN — {_tenBan.ToUpper()}";
+                lblSub.Text = $"Đã chuyển sang {_tenBan} — Mã VietQR hiện tại vẫn tiếp tục tự động xác nhận!";
+            });
+        }
+
+        private void HandleTableSessionEnded(TableSessionEndedEvent evt)
+        {
+            if (IsDisposed || !IsHandleCreated || _paymentCompleted || evt.MaBan != _maBan) return;
+            BeginInvoke(() =>
+            {
+                if (IsDisposed || _paymentCompleted) return;
+                Close();
+            });
         }
 
         private void ShowSuccessScreen(CheckoutResultDto? receipt, string? txCode)

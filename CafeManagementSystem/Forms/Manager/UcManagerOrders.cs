@@ -213,13 +213,18 @@ namespace CafeManagementSystem.Forms.Manager
             };
             card.Controls.Add(badge);
 
+            string etaPart = (order.TrangThaiDon == OrderStatus.ChoXacNhan || order.TrangThaiDon == OrderStatus.DangPhaChe) && order.ThoiGianDuKienPhut > 0
+                ? $"  •  ⏱ ~{order.ThoiGianDuKienPhut}p (xong {(order.ThoiGianDuKienXong ?? order.NgayLap.AddMinutes(order.ThoiGianDuKienPhut)):HH:mm})"
+                : "";
+
             card.Controls.Add(new Label
             {
-                Text = $"Khách: {order.TenKH ?? "Khách lẻ"}  •  {order.Items.Sum(x => x.SoLuong)} món",
+                Text = $"Khách: {order.TenKH ?? "Khách lẻ"}  •  {order.Items.Sum(x => x.SoLuong)} món{etaPart}",
                 Font = CafeTheme.FontSmall(8.8f),
                 ForeColor = CafeTheme.TextSecondary,
                 Location = new Point(pad, S(48)),
-                Size = new Size(innerW, S(22))
+                Size = new Size(innerW, S(22)),
+                AutoEllipsis = true
             });
 
             card.Controls.Add(new Panel { Location = new Point(pad, S(74)), Size = new Size(innerW, 1), BackColor = CafeTheme.BorderNormal });

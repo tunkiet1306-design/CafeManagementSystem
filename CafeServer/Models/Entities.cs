@@ -156,6 +156,8 @@ namespace CafeServer.Models
         public string TrangThaiDon { get; set; } = "ChoXacNhan";
         public string? PhuongThucTT { get; set; }
         public string? MaGiaoDich { get; set; }
+        public int? ThoiGianDuKienPhut { get; set; }
+        public bool DaPhaCheXong { get; set; } = false;
 
         [ForeignKey("MaBan")] public Ban? Ban { get; set; }
         [ForeignKey("MaKH")] public KhachHang? KhachHang { get; set; }

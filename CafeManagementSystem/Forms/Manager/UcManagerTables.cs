@@ -224,7 +224,7 @@ namespace CafeManagementSystem.Forms.Manager
             btnSplit = new RoundedButton { Text = "Tách bàn", Dock = DockStyle.Fill, Margin = new Padding(0, 4, 4, 0), NormalColor = CafeTheme.CoffeePrimary, HoverColor = CafeTheme.CoffeeHover, Font = CafeTheme.FontBodyBold(9f), Enabled = false };
             btnSplit.Click += async (s, e) => await SplitTableAsync();
 
-            btnRelease = new RoundedButton { Text = "Giải phóng bàn", Dock = DockStyle.Fill, Margin = new Padding(4, 4, 0, 0), NormalColor = CafeTheme.EspressoMid, HoverColor = CafeTheme.EspressoDark, Font = CafeTheme.FontBodyBold(9f), Enabled = false };
+            btnRelease = new RoundedButton { Text = "Giải phóng / Kick", Dock = DockStyle.Fill, Margin = new Padding(4, 4, 0, 0), NormalColor = CafeTheme.EspressoMid, HoverColor = CafeTheme.DangerRed, Font = CafeTheme.FontBodyBold(9f), Enabled = false };
             btnRelease.Click += async (s, e) => await ReleaseTableAsync();
 
             actionGrid.Controls.Add(btnTransfer, 0, 0);
@@ -454,7 +454,7 @@ namespace CafeManagementSystem.Forms.Manager
             btnTransfer.Enabled = occupied;
             btnMerge.Enabled = occupied;
             btnSplit.Enabled = tb.ActiveOrderCount > 0;
-            btnRelease.Enabled = occupied && tb.ActiveOrderCount == 0;
+            btnRelease.Enabled = occupied;
 
             var res = await ApiService.GetAsync<List<OrderDto>>($"api/orders/by-table/{tb.MaBan}");
             if (IsDisposed || !IsHandleCreated) return;
@@ -614,7 +614,24 @@ namespace CafeManagementSystem.Forms.Manager
         private async Task ReleaseTableAsync()
         {
             if (!_selectedMaBan.HasValue) return;
-            var res = await ApiService.PostAsync<object, string>($"api/tables/release/{_selectedMaBan.Value}", new { });
+            var tb = _tables.FirstOrDefault(t => t.MaBan == _selectedMaBan.Value);
+            if (tb == null) return;
+
+            bool force = tb.ActiveOrderCount > 0;
+            string confirmMsg = force
+                ? $"{tb.TenBan} hiện đang có {tb.ActiveOrderCount} đơn chưa thanh toán ({tb.CurrentTotal:N0} đ).\n\n" +
+                  "Bạn có chắc muốn HỦY toàn bộ đơn đó (tự động hoàn kho nguyên liệu), ĐÓNG phiên máy Khách và giải phóng bàn về Trống không?"
+                : $"Giải phóng {tb.TenBan} về trạng thái Trống và đóng phiên đặt món hiện tại của Khách (nếu đang mở)?";
+
+            if (MessageBox.Show(confirmMsg, "Xác nhận giải phóng / Kick bàn",
+                MessageBoxButtons.YesNo, force ? MessageBoxIcon.Warning : MessageBoxIcon.Question) != DialogResult.Yes)
+                return;
+
+            string endpoint = force
+                ? $"api/tables/release/{_selectedMaBan.Value}?force=true"
+                : $"api/tables/release/{_selectedMaBan.Value}";
+
+            var res = await ApiService.PostAsync<object, string>(endpoint, new { });
             MessageBox.Show(res.Message, res.Success ? "Đã giải phóng bàn" : "Không thể giải phóng",
                 MessageBoxButtons.OK, res.Success ? MessageBoxIcon.Information : MessageBoxIcon.Warning);
 

@@ -74,6 +74,7 @@ namespace CafeManagementSystem.Forms.Auth
             var lblTagline = new Label
             {
                 Text = "Kiến trúc Client–Server Internet & LAN • HTTPS • SignalR",
+                UseMnemonic = false,
                 Font = CafeTheme.FontSmall(9f),
                 ForeColor = Color.FromArgb(215, 198, 185),
                 BackColor = Color.Transparent,
@@ -381,6 +382,7 @@ namespace CafeManagementSystem.Forms.Auth
             var lblT = new Label
             {
                 Text = title,
+                UseMnemonic = false,
                 Font = CafeTheme.FontBodyBold(10f),
                 ForeColor = Color.White,
                 BackColor = Color.Transparent,
@@ -392,6 +394,7 @@ namespace CafeManagementSystem.Forms.Auth
             var lblD = new Label
             {
                 Text = desc,
+                UseMnemonic = false,
                 Font = CafeTheme.FontSmall(8.5f),
                 ForeColor = Color.FromArgb(205, 190, 178),
                 BackColor = Color.Transparent,
@@ -497,8 +500,37 @@ namespace CafeManagementSystem.Forms.Auth
                 Hide();
                 if (AppSession.DeviceMode == DeviceModes.ClientKhachHang)
                 {
-                    using var tableForm = new FrmTableSelection();
-                    tableForm.ShowDialog();
+                    while (AppSession.CurrentUser != null)
+                    {
+                        TableDto? selectedTable;
+                        bool startOnTrackingTab;
+
+                        using (var tableForm = new FrmTableSelection())
+                        {
+                            if (tableForm.ShowDialog() != DialogResult.OK || tableForm.SelectedTable == null)
+                                break;
+
+                            selectedTable = tableForm.SelectedTable;
+                            startOnTrackingTab = tableForm.StartOnTrackingTab;
+                        }
+
+                        AppSession.CurrentTableId = selectedTable.MaBan;
+                        AppSession.CurrentTableName = selectedTable.TenBan;
+                        await SignalRService.JoinTableGroupAsync(selectedTable.MaBan);
+
+                        DialogResult mainResult;
+                        using (var mainForm = new FrmCustomerMain(startOnTrackingTab))
+                        {
+                            mainResult = mainForm.ShowDialog();
+                        }
+
+                        await SignalRService.LeaveTableGroupAsync(selectedTable.MaBan);
+                        AppSession.CurrentTableId = null;
+                        AppSession.CurrentTableName = null;
+
+                        if (mainResult == DialogResult.Abort)
+                            break;
+                    }
                 }
                 else if (AppSession.DeviceMode == DeviceModes.ClientKDS)
                 {
@@ -514,12 +546,17 @@ namespace CafeManagementSystem.Forms.Auth
                 await SignalRService.DisconnectAsync();
                 AppSession.Clear();
                 txtPassword.ClearValue();
-                Show();
             }
             finally
             {
                 btnLogin.Enabled = true;
                 btnLogin.Text = "ĐĂNG NHẬP NGAY";
+                if (!Visible && !IsDisposed)
+                {
+                    Show();
+                    Activate();
+                    Refresh();
+                }
             }
         }
 

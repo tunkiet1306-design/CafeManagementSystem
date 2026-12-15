@@ -10,7 +10,16 @@ namespace CafeShared.DTOs
         public string TenBan { get; set; } = string.Empty;
         public string? TenKH { get; set; }
         public string TrangThaiDon { get; set; } = string.Empty;
+        public int ThoiGianDuKienPhut { get; set; }
+        public DateTime? ThoiGianDuKienXong { get; set; }
+        public bool DaThanhToan { get; set; }
+        public bool DaPhaCheXong { get; set; }
         public List<OrderItemDto> Items { get; set; } = new();
+    }
+
+    public class UpdateOrderEtaRequest
+    {
+        public int ThoiGianDuKienPhut { get; set; }
     }
 
     public class ReportOutOfStockRequest
@@ -27,6 +36,7 @@ namespace CafeShared.DTOs
         public int? MaBan { get; set; }
         public string? TenBan { get; set; }
         public List<int> AffectedOrderIds { get; set; } = new();
+        public List<int> AutoCancelledOrderIds { get; set; } = new();
         public string Message { get; set; } = string.Empty;
         public DateTime ThoiGianBao { get; set; } = DateTime.Now;
     }

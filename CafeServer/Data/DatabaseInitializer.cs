@@ -169,6 +169,8 @@ BEGIN
         [TrangThaiDon] NVARCHAR(30) NOT NULL DEFAULT N'ChoXacNhan',
         [PhuongThucTT] NVARCHAR(30) NULL,
         [MaGiaoDich] NVARCHAR(100) NULL,
+        [ThoiGianDuKienPhut] INT NULL,
+        [DaPhaCheXong] BIT NOT NULL DEFAULT 0,
         CONSTRAINT [FK_HOADON_BAN] FOREIGN KEY ([MaBan]) REFERENCES [dbo].[BAN]([MaBan]),
         CONSTRAINT [FK_HOADON_KHACHHANG] FOREIGN KEY ([MaKH]) REFERENCES [dbo].[KHACHHANG]([MaKH]),
         CONSTRAINT [FK_HOADON_NHANVIEN] FOREIGN KEY ([MaNV]) REFERENCES [dbo].[NHANVIEN]([MaNV]),
@@ -228,6 +230,17 @@ BEGIN
         [ThoiGianHetHan] DATETIME NOT NULL,
         [DaSuDung] BIT NOT NULL DEFAULT 0
     );
+END;
+
+IF COL_LENGTH(N'dbo.HOADON', N'ThoiGianDuKienPhut') IS NULL
+BEGIN
+    ALTER TABLE [dbo].[HOADON] ADD [ThoiGianDuKienPhut] INT NULL;
+END;
+
+IF COL_LENGTH(N'dbo.HOADON', N'DaPhaCheXong') IS NULL
+BEGIN
+    ALTER TABLE [dbo].[HOADON] ADD [DaPhaCheXong] BIT NOT NULL CONSTRAINT [DF_HOADON_DaPhaCheXong] DEFAULT(0);
+    EXEC(N'UPDATE [dbo].[HOADON] SET [DaPhaCheXong] = 1 WHERE [TrangThaiDon] IN (N''DaHoanThanh'', N''DaThanhToan'', N''DaHuy'')');
 END;";
 
             await db.Database.ExecuteSqlRawAsync(ddl);

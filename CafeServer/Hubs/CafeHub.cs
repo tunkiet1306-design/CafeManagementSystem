@@ -15,6 +15,27 @@ namespace CafeServer.Hubs
         private static readonly ConcurrentDictionary<string, int> _connectionTables = new();
         private readonly IServiceScopeFactory _scopeFactory;
 
+        public static bool HasActiveConnectionOnTable(int maBan)
+            => _connectionTables.Values.Contains(maBan);
+
+        public static void MoveTableConnections(int fromMaBan, int toMaBan)
+        {
+            foreach (var kv in _connectionTables.ToArray())
+            {
+                if (kv.Value == fromMaBan)
+                    _connectionTables.TryUpdate(kv.Key, toMaBan, fromMaBan);
+            }
+        }
+
+        public static void ClearTableConnections(int maBan)
+        {
+            foreach (var kv in _connectionTables.ToArray())
+            {
+                if (kv.Value == maBan)
+                    _connectionTables.TryRemove(kv.Key, out _);
+            }
+        }
+
         public CafeHub(IServiceScopeFactory scopeFactory)
         {
             _scopeFactory = scopeFactory;

@@ -118,6 +118,24 @@ namespace CafeServer.Services
 
         public bool HasPendingSessions => !_pendingSessions.IsEmpty;
 
+        public void TransferPendingSessions(int fromMaBan, int toMaBan)
+        {
+            foreach (var session in _pendingSessions.Values)
+            {
+                if (session.MaBan == fromMaBan)
+                    session.MaBan = toMaBan;
+            }
+        }
+
+        public void RemovePendingSessionsForTable(int maBan)
+        {
+            foreach (var kv in _pendingSessions.ToArray())
+            {
+                if (kv.Value.MaBan == maBan)
+                    _pendingSessions.TryRemove(kv.Key, out _);
+            }
+        }
+
         public bool TryGetPendingSession(string txnRef, out VnPayPendingSession? session)
             => _pendingSessions.TryGetValue(txnRef, out session);
 
