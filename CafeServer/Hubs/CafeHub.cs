@@ -17,6 +17,7 @@ namespace CafeServer.Hubs
         private static readonly ConcurrentDictionary<int, CancellationTokenSource> _pendingReleaseTimers = new();
         private readonly IServiceScopeFactory _scopeFactory;
         private readonly TableSessionRegistry _tableSessions;
+        private readonly StaffPresenceRegistry _staffPresence;
 
         public static bool HasActiveConnectionOnTable(int maBan)
             => _connectionTables.Values.Contains(maBan);
@@ -55,10 +56,11 @@ namespace CafeServer.Hubs
             }
         }
 
-        public CafeHub(IServiceScopeFactory scopeFactory, TableSessionRegistry tableSessions)
+        public CafeHub(IServiceScopeFactory scopeFactory, TableSessionRegistry tableSessions, StaffPresenceRegistry staffPresence)
         {
             _scopeFactory = scopeFactory;
             _tableSessions = tableSessions;
+            _staffPresence = staffPresence;
         }
 
         public async Task JoinRoleGroup(string groupName)
@@ -142,15 +144,30 @@ namespace CafeServer.Hubs
             await Clients.Caller.SendAsync("Pong", $"Server nhận kết nối từ {clientName} lúc {DateTime.Now:HH:mm:ss}");
         }
 
-        public override Task OnConnectedAsync()
+        public override async Task OnConnectedAsync()
         {
             Console.WriteLine($"[SignalR] Client kết nối: {Context.ConnectionId}");
-            return base.OnConnectedAsync();
+
+            if (CallerClaimsHelper.IsStaff(Context.User) && CallerClaimsHelper.GetUserId(Context.User) is int maNV)
+            {
+                bool becameOnline = _staffPresence.MarkConnected(maNV, Context.ConnectionId);
+                if (becameOnline)
+                {
+                    await BroadcastStaffPresenceAsync(maNV, isOnline: true);
+                }
+            }
+
+            await base.OnConnectedAsync();
         }
 
         public override async Task OnDisconnectedAsync(Exception? exception)
         {
             Console.WriteLine($"[SignalR] Client ngắt kết nối: {Context.ConnectionId}");
+
+            if (_staffPresence.MarkDisconnected(Context.ConnectionId, out int disconnectedStaffId))
+            {
+                await BroadcastStaffPresenceAsync(disconnectedStaffId, isOnline: false);
+            }
 
             if (_connectionTables.TryRemove(Context.ConnectionId, out int maBan) && !HasActiveConnectionOnTable(maBan))
             {
@@ -214,6 +231,38 @@ namespace CafeServer.Hubs
             }
 
             await base.OnDisconnectedAsync(exception);
+        }
+
+        private async Task BroadcastStaffPresenceAsync(int maNV, bool isOnline)
+        {
+            try
+            {
+                using var scope = _scopeFactory.CreateScope();
+                var db = scope.ServiceProvider.GetRequiredService<CafeDbContext>();
+                var hubContext = scope.ServiceProvider.GetRequiredService<IHubContext<CafeHub>>();
+
+                var nv = await db.NhanViens.AsNoTracking().FirstOrDefaultAsync(x => x.MaNV == maNV);
+                if (nv == null) return;
+
+                bool isInShift = await db.ChamCongCas.AsNoTracking()
+                    .AnyAsync(c => c.MaNV == maNV && c.ThoiGianCheckOut == null);
+
+                await hubContext.Clients.Group(SignalREvents.GroupQuanLy).SendAsync(SignalREvents.StaffStatusChanged, new StaffStatusChangedEvent
+                {
+                    MaNV = nv.MaNV,
+                    HoTen = nv.HoTen,
+                    TrangThai = nv.TrangThai,
+                    IsOnline = isOnline,
+                    IsInShift = isInShift,
+                    ActivityStatusText = StaffPresenceRegistry.ComputeActivityStatus(nv.TrangThai, isOnline, isInShift),
+                    EventMessage = null,
+                    Timestamp = DateTime.Now
+                });
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine($"[SignalR] Lỗi đồng bộ trạng thái nhân viên #{maNV}: {ex.Message}");
+            }
         }
     }
 }

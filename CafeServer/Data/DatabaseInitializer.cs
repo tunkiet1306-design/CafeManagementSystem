@@ -112,7 +112,31 @@ BEGIN
         [Username] NVARCHAR(50) NOT NULL UNIQUE,
         [Password] NVARCHAR(255) NOT NULL,
         [CaLamViec] NVARCHAR(50) NULL,
+        [LuongTheoCa] DECIMAL(18,2) NOT NULL DEFAULT 200000,
         [TrangThai] BIT NOT NULL DEFAULT 1
+    );
+END;
+
+IF OBJECT_ID(N'[dbo].[CHAMCONG_CA]', N'U') IS NULL
+BEGIN
+    CREATE TABLE [dbo].[CHAMCONG_CA](
+        [MaChamCong] INT IDENTITY(1,1) NOT NULL PRIMARY KEY,
+        [MaNV] INT NOT NULL,
+        [NgayLam] DATE NOT NULL,
+        [TenCa] NVARCHAR(50) NOT NULL,
+        [GioBatDauCa] NVARCHAR(10) NOT NULL DEFAULT N'07:00',
+        [GioKetThucCa] NVARCHAR(10) NOT NULL DEFAULT N'12:00',
+        [ThoiGianCheckIn] DATETIME NOT NULL DEFAULT GETDATE(),
+        [ThoiGianCheckOut] DATETIME NULL,
+        [AnhCheckIn] NVARCHAR(MAX) NULL,
+        [AnhCheckOut] NVARCHAR(MAX) NULL,
+        [TrangThaiCheckIn] NVARCHAR(60) NOT NULL DEFAULT N'Đúng giờ',
+        [SoPhutTre] INT NOT NULL DEFAULT 0,
+        [TrangThaiCheckOut] NVARCHAR(60) NULL,
+        [LuongCa] DECIMAL(18,2) NOT NULL DEFAULT 0,
+        [TienThuong] DECIMAL(18,2) NOT NULL DEFAULT 0,
+        [GhiChuQuanLy] NVARCHAR(300) NULL,
+        CONSTRAINT [FK_CHAMCONG_NHANVIEN] FOREIGN KEY ([MaNV]) REFERENCES [dbo].[NHANVIEN]([MaNV])
     );
 END;
 
@@ -248,9 +272,20 @@ BEGIN
     ALTER TABLE [dbo].[CHITIETHOADON] ALTER COLUMN [GhiChu] NVARCHAR(500) NULL;
 END;
 
-IF COL_LENGTH(N'dbo.YEUCAUHOTRO', N'NoiDungYeuCau') IS NOT NULL AND COL_LENGTH(N'dbo.YEUCAUHOTRO', N'NoiDungYeuCau') < 600
+IF COL_LENGTH(N'dbo.YEUCAUHOTRO', N'NoiDungYeuCau') IS NOT NULL AND COL_LENGTH(N'dbo.YEUCAUHOTRO', N'NoiDungYeuCau') < 1000
 BEGIN
-    ALTER TABLE [dbo].[YEUCAUHOTRO] ALTER COLUMN [NoiDungYeuCau] NVARCHAR(300) NOT NULL;
+    ALTER TABLE [dbo].[YEUCAUHOTRO] ALTER COLUMN [NoiDungYeuCau] NVARCHAR(500) NOT NULL;
+END;
+
+IF COL_LENGTH(N'dbo.NHANVIEN', N'CaLamViec') IS NOT NULL AND COL_LENGTH(N'dbo.NHANVIEN', N'CaLamViec') < 100
+BEGIN
+    ALTER TABLE [dbo].[NHANVIEN] ALTER COLUMN [CaLamViec] NVARCHAR(50) NULL;
+END;
+
+IF COL_LENGTH(N'dbo.NHANVIEN', N'LuongTheoCa') IS NULL
+BEGIN
+    ALTER TABLE [dbo].[NHANVIEN] ADD [LuongTheoCa] DECIMAL(18,2) NOT NULL CONSTRAINT [DF_NHANVIEN_LuongTheoCa] DEFAULT(200000);
+    EXEC(N'UPDATE [dbo].[NHANVIEN] SET [LuongTheoCa] = CASE [RoleID] WHEN 1 THEN 350000 WHEN 3 THEN 220000 ELSE 200000 END');
 END;
 
 IF COL_LENGTH(N'dbo.HOADON', N'MaGiaoDich') IS NOT NULL AND COL_LENGTH(N'dbo.HOADON', N'MaGiaoDich') < 200
@@ -279,9 +314,9 @@ END;";
             if (!await db.NhanViens.AnyAsync())
             {
                 db.NhanViens.AddRange(
-                    new NhanVien { HoTen = "Nguyễn Văn Quản Lý", SDT = "0901000001", ChucVu = "Quản lý", RoleID = 1, Username = "admin", Password = defaultPassHash, CaLamViec = "Full-time", TrangThai = true },
-                    new NhanVien { HoTen = "Trần Thị Thu Ngân", SDT = "0901000002", ChucVu = "Thu ngân", RoleID = 2, Username = "thungan", Password = defaultPassHash, CaLamViec = "Ca Sáng", TrangThai = true },
-                    new NhanVien { HoTen = "Lê Văn Pha Chế", SDT = "0901000003", ChucVu = "Pha chế", RoleID = 3, Username = "barista", Password = defaultPassHash, CaLamViec = "Ca Sáng", TrangThai = true }
+                    new NhanVien { HoTen = "Nguyễn Văn Quản Lý", SDT = "0901000001", ChucVu = "Quản lý", RoleID = 1, Username = "admin", Password = defaultPassHash, CaLamViec = "Full-time", LuongTheoCa = 350000m, TrangThai = true },
+                    new NhanVien { HoTen = "Trần Thị Thu Ngân", SDT = "0901000002", ChucVu = "Thu ngân", RoleID = 2, Username = "thungan", Password = defaultPassHash, CaLamViec = "Ca Sáng", LuongTheoCa = 200000m, TrangThai = true },
+                    new NhanVien { HoTen = "Lê Văn Pha Chế", SDT = "0901000003", ChucVu = "Pha chế", RoleID = 3, Username = "barista", Password = defaultPassHash, CaLamViec = "Ca Sáng", LuongTheoCa = 220000m, TrangThai = true }
                 );
                 await db.SaveChangesAsync();
             }

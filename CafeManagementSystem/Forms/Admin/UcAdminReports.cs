@@ -11,11 +11,13 @@ namespace CafeManagementSystem.Forms.Admin
         private DateTimePicker dtpFrom = null!, dtpTo = null!;
         private CheckBox chkTopSelling = null!;
         private CheckBox chkDonutMode = null!;
-        private RoundedButton btnViewCharts = null!, btnViewInvoices = null!;
-        private Label lblKpiRevenue = null!, lblKpiOrders = null!, lblKpiAvg = null!, lblKpiDiscount = null!;
+        private RoundedButton btnViewCharts = null!, btnViewInvoices = null!, btnViewPayroll = null!;
+        private Label lblKpiRevenue = null!, lblKpiOrders = null!, lblKpiAvg = null!, lblKpiPayroll = null!, lblKpiNetProfit = null!;
+        private Label lblPayrollSummary = null!;
         private Panel pnlRevenueChart = null!, pnlTopItemsChart = null!;
-        private Panel pnlChartsHost = null!, pnlInvoicesHost = null!;
-        private DataGridView dgvInvoices = null!;
+        private Panel pnlChartsHost = null!, pnlInvoicesHost = null!, pnlPayrollHost = null!;
+        private DataGridView dgvInvoices = null!, dgvPayroll = null!;
+        private int _activeTab = 0; // 0: Charts, 1: Invoices, 2: Payroll
 
         private RevenueReportDto? _report;
 
@@ -34,29 +36,35 @@ namespace CafeManagementSystem.Forms.Admin
             Font = CafeTheme.FontBody(10f);
 
             var header = AdminUiHelper.CreatePageHeader(
-                "BÁO CÁO DOANH THU & MÓN BÁN CHẠY",
-                "Thống kê doanh thu, món bán chạy, tỷ trọng thanh toán và xuất báo cáo Excel/CSV");
+                "BÁO CÁO DOANH THU & LƯƠNG NHÂN VIÊN",
+                "Thống kê doanh thu, món bán chạy, hóa đơn và bảng lương tính theo ca xác nhận");
 
             var hdrRight = new FlowLayoutPanel
             {
                 Dock = DockStyle.Right,
-                Width = 470,
+                Width = 610,
                 FlowDirection = FlowDirection.RightToLeft,
                 Padding = new Padding(0, 16, 18, 0),
                 BackColor = Color.Transparent,
                 WrapContents = false
             };
 
+            btnViewPayroll = AdminUiHelper.CreateTabButton("3. Lương nhân viên", false);
+            btnViewPayroll.Size = new Size(188, 36);
+            btnViewPayroll.Margin = new Padding(8, 0, 0, 0);
+            btnViewPayroll.Click += (s, e) => SwitchView(2);
+
             btnViewInvoices = AdminUiHelper.CreateTabButton("2. Hóa đơn chi tiết", false);
-            btnViewInvoices.Size = new Size(190, 36);
-            btnViewInvoices.Margin = new Padding(10, 0, 0, 0);
-            btnViewInvoices.Click += (s, e) => SwitchView(showCharts: false);
+            btnViewInvoices.Size = new Size(184, 36);
+            btnViewInvoices.Margin = new Padding(8, 0, 0, 0);
+            btnViewInvoices.Click += (s, e) => SwitchView(1);
 
             btnViewCharts = AdminUiHelper.CreateTabButton("1. Biểu đồ thống kê", true);
-            btnViewCharts.Size = new Size(190, 36);
+            btnViewCharts.Size = new Size(184, 36);
             btnViewCharts.Margin = new Padding(0);
-            btnViewCharts.Click += (s, e) => SwitchView(showCharts: true);
+            btnViewCharts.Click += (s, e) => SwitchView(0);
 
+            hdrRight.Controls.Add(btnViewPayroll);
             hdrRight.Controls.Add(btnViewInvoices);
             hdrRight.Controls.Add(btnViewCharts);
             header.Controls.Add(hdrRight);
@@ -188,22 +196,23 @@ namespace CafeManagementSystem.Forms.Admin
             });
             filterCard.Controls.Add(flpFilter);
 
-            // 2. Hàng 4 thẻ KPI
+            // 2. Hàng 5 thẻ KPI (bao gồm Tổng lương nhân viên & Thực thu sau lương)
             var kpiWrap = new Panel { Dock = DockStyle.Top, Height = 108, Padding = new Padding(0, 12, 0, 10), BackColor = Color.Transparent };
             var kpiGrid = new TableLayoutPanel
             {
                 Dock = DockStyle.Fill,
-                ColumnCount = 4,
+                ColumnCount = 5,
                 RowCount = 1,
                 BackColor = Color.Transparent
             };
-            for (int i = 0; i < 4; i++)
-                kpiGrid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 25f));
+            for (int i = 0; i < 5; i++)
+                kpiGrid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 20f));
 
-            kpiGrid.Controls.Add(CreateKpiCard("TỔNG DOANH THU", "0 đ", CafeTheme.SuccessGreen, out lblKpiRevenue, 0), 0, 0);
-            kpiGrid.Controls.Add(CreateKpiCard("SỐ HÓA ĐƠN ĐÃ TT", "0", CafeTheme.InfoBlue, out lblKpiOrders, 1), 1, 0);
-            kpiGrid.Controls.Add(CreateKpiCard("GIÁ TRỊ TB / ĐƠN", "0 đ", CafeTheme.CaramelAccent, out lblKpiAvg, 2), 2, 0);
-            kpiGrid.Controls.Add(CreateKpiCard("TỔNG TIỀN GIẢM GIÁ", "0 đ", CafeTheme.WarningAmber, out lblKpiDiscount, 3), 3, 0);
+            kpiGrid.Controls.Add(CreateKpiCard("TỔNG DOANH THU", "0 đ", CafeTheme.SuccessGreen, out lblKpiRevenue, 0, 5), 0, 0);
+            kpiGrid.Controls.Add(CreateKpiCard("SỐ HÓA ĐƠN ĐÃ TT", "0", CafeTheme.InfoBlue, out lblKpiOrders, 1, 5), 1, 0);
+            kpiGrid.Controls.Add(CreateKpiCard("GIÁ TRỊ TB / ĐƠN", "0 đ", CafeTheme.CaramelAccent, out lblKpiAvg, 2, 5), 2, 0);
+            kpiGrid.Controls.Add(CreateKpiCard("TỔNG LƯƠNG NHÂN VIÊN", "0 đ", CafeTheme.DangerRed, out lblKpiPayroll, 3, 5), 3, 0);
+            kpiGrid.Controls.Add(CreateKpiCard("DOANH THU SAU LƯƠNG", "0 đ", CafeTheme.CoffeePrimary, out lblKpiNetProfit, 4, 5), 4, 0);
             kpiWrap.Controls.Add(kpiGrid);
 
             // 3A. Khu vực 2 Biểu đồ GDI+
@@ -299,9 +308,57 @@ namespace CafeManagementSystem.Forms.Admin
             pnlInvoicesHost.Controls.Add(dgvInvoices);
             dgvInvoices.BringToFront();
 
+            // 3C. Bảng tính tiền lương nhân viên theo ca
+            pnlPayrollHost = new RoundedPanel
+            {
+                Dock = DockStyle.Fill,
+                Padding = new Padding(16),
+                BorderRadius = 14,
+                FillColor = Color.White,
+                BorderColor = CafeTheme.BorderNormal,
+                Visible = false
+            };
+
+            var payrollTop = new Panel { Dock = DockStyle.Top, Height = 58, BackColor = Color.Transparent };
+            payrollTop.Controls.Add(new Label
+            {
+                Text = "BẢNG TÍNH TIỀN LƯƠNG NHÂN VIÊN THEO CA LÀM VIỆC",
+                Location = new Point(0, 0),
+                AutoSize = true,
+                Font = CafeTheme.FontSubHeading(10.5f),
+                ForeColor = CafeTheme.EspressoDark
+            });
+            lblPayrollSummary = new Label
+            {
+                Text = "Lương được tính cố định theo số ca nhân viên xác nhận vô ca (không tính theo giờ check-in/out). Dữ liệu đi sớm/trễ dùng tham khảo xét thưởng.",
+                Location = new Point(0, 26),
+                AutoSize = true,
+                Font = CafeTheme.FontSmall(8.6f),
+                ForeColor = CafeTheme.InfoBlue
+            };
+            payrollTop.Controls.Add(lblPayrollSummary);
+
+            dgvPayroll = AdminUiHelper.CreateFlatGrid();
+            dgvPayroll.Columns.Add(new DataGridViewTextBoxColumn { Name = "MaNV", HeaderText = "Mã", FillWeight = 7 });
+            dgvPayroll.Columns.Add(new DataGridViewTextBoxColumn { Name = "HoTen", HeaderText = "Họ tên nhân viên", FillWeight = 20 });
+            dgvPayroll.Columns.Add(new DataGridViewTextBoxColumn { Name = "ChucVu", HeaderText = "Chức vụ", FillWeight = 12 });
+            dgvPayroll.Columns.Add(new DataGridViewTextBoxColumn { Name = "LuongTheoCa", HeaderText = "Lương/ca", FillWeight = 12 });
+            dgvPayroll.Columns.Add(new DataGridViewTextBoxColumn { Name = "SoCaLam", HeaderText = "Số ca", FillWeight = 9 });
+            dgvPayroll.Columns.Add(new DataGridViewTextBoxColumn { Name = "DungGio", HeaderText = "Đúng giờ / Sớm", FillWeight = 13 });
+            dgvPayroll.Columns.Add(new DataGridViewTextBoxColumn { Name = "DiTre", HeaderText = "Đi trễ (TK)", FillWeight = 11 });
+            dgvPayroll.Columns.Add(new DataGridViewTextBoxColumn { Name = "TongLuongCa", HeaderText = "Lương theo ca", FillWeight = 14 });
+            dgvPayroll.Columns.Add(new DataGridViewTextBoxColumn { Name = "TongThuong", HeaderText = "Thưởng", FillWeight = 11 });
+            dgvPayroll.Columns.Add(new DataGridViewTextBoxColumn { Name = "TongThucLanh", HeaderText = "Tổng thực lãnh", FillWeight = 15 });
+            dgvPayroll.CellFormatting += DgvPayroll_CellFormatting;
+
+            pnlPayrollHost.Controls.Add(dgvPayroll);
+            pnlPayrollHost.Controls.Add(payrollTop);
+            dgvPayroll.BringToFront();
+
             var contentStack = new Panel { Dock = DockStyle.Fill, BackColor = Color.Transparent };
             contentStack.Controls.Add(pnlChartsHost);
             contentStack.Controls.Add(pnlInvoicesHost);
+            contentStack.Controls.Add(pnlPayrollHost);
 
             body.Controls.Add(contentStack);
             body.Controls.Add(kpiWrap);
@@ -316,12 +373,30 @@ namespace CafeManagementSystem.Forms.Admin
             PerformLayout();
         }
 
-        private void SwitchView(bool showCharts)
+        private void SwitchView(int tabIndex)
         {
-            pnlChartsHost.Visible = showCharts;
-            pnlInvoicesHost.Visible = !showCharts;
-            AdminUiHelper.SetTabButtonState(btnViewCharts, showCharts);
-            AdminUiHelper.SetTabButtonState(btnViewInvoices, !showCharts);
+            _activeTab = tabIndex;
+            pnlChartsHost.Visible = tabIndex == 0;
+            pnlInvoicesHost.Visible = tabIndex == 1;
+            pnlPayrollHost.Visible = tabIndex == 2;
+            AdminUiHelper.SetTabButtonState(btnViewCharts, tabIndex == 0);
+            AdminUiHelper.SetTabButtonState(btnViewInvoices, tabIndex == 1);
+            AdminUiHelper.SetTabButtonState(btnViewPayroll, tabIndex == 2);
+        }
+
+        private void DgvPayroll_CellFormatting(object? sender, DataGridViewCellFormattingEventArgs e)
+        {
+            string col = dgvPayroll.Columns[e.ColumnIndex].Name;
+            if (col == "TongThucLanh")
+            {
+                e.CellStyle!.ForeColor = CafeTheme.SuccessGreen;
+                e.CellStyle.Font = CafeTheme.FontBodyBold(9.4f);
+            }
+            else if (col == "DiTre" && e.Value != null && int.TryParse(e.Value.ToString(), out int late) && late > 0)
+            {
+                e.CellStyle!.ForeColor = CafeTheme.DangerRed;
+                e.CellStyle.Font = CafeTheme.FontBodyBold(9f);
+            }
         }
 
         private static RoundedButton CreateQuickRangeBtn(string text) => new()
@@ -338,12 +413,12 @@ namespace CafeManagementSystem.Forms.Admin
             BorderThickness = 1f
         };
 
-        private static RoundedPanel CreateKpiCard(string title, string initialVal, Color accent, out Label valueLabel, int index)
+        private static RoundedPanel CreateKpiCard(string title, string initialVal, Color accent, out Label valueLabel, int index, int totalCount = 4)
         {
             var card = new RoundedPanel
             {
                 Dock = DockStyle.Fill,
-                Margin = new Padding(index == 0 ? 0 : 6, 0, index == 3 ? 0 : 6, 0),
+                Margin = new Padding(index == 0 ? 0 : 5, 0, index == totalCount - 1 ? 0 : 5, 0),
                 BorderRadius = 12,
                 FillColor = Color.White,
                 BorderColor = CafeTheme.BorderNormal,
@@ -354,19 +429,20 @@ namespace CafeManagementSystem.Forms.Admin
             var lblTitle = new Label
             {
                 Text = title,
-                Font = CafeTheme.FontSmall(8.4f),
+                Font = CafeTheme.FontSmall(8.1f),
                 ForeColor = CafeTheme.TextSecondary,
-                Location = new Point(16, 16),
+                Location = new Point(14, 15),
                 AutoSize = true
             };
 
             valueLabel = new Label
             {
                 Text = initialVal,
-                Font = CafeTheme.FontHeading(14.5f),
+                Font = CafeTheme.FontHeading(13.2f),
                 ForeColor = accent,
-                Location = new Point(16, 38),
-                Size = new Size(210, 34)
+                Location = new Point(14, 38),
+                Size = new Size(190, 34),
+                AutoEllipsis = true
             };
 
             card.Controls.Add(valueLabel);
@@ -378,7 +454,7 @@ namespace CafeManagementSystem.Forms.Admin
         {
             if (dtpFrom.Value.Date > dtpTo.Value.Date)
             {
-                MessageBox.Show("Ngày bắt đầu phải nhỏ hơn hoặc bằng ngày kết thúc.", "Khoảng thời gian không hợp lệ", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                NotificationService.Push("Khoảng thời gian không hợp lệ", "Ngày bắt đầu phải nhỏ hơn hoặc bằng ngày kết thúc.", NotificationKind.Warning, "reports");
                 return;
             }
 
@@ -389,7 +465,7 @@ namespace CafeManagementSystem.Forms.Admin
             if (IsDisposed || !IsHandleCreated) return;
             if (!res.Success || res.Data == null)
             {
-                MessageBox.Show(res.Message, "Không thể tải báo cáo", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                NotificationService.Push("Không thể tải báo cáo", res.Message, NotificationKind.Warning, "reports");
                 return;
             }
 
@@ -397,7 +473,9 @@ namespace CafeManagementSystem.Forms.Admin
             lblKpiRevenue.Text = $"{_report.TongDoanhThu:N0} đ";
             lblKpiOrders.Text = $"{_report.TongSoDon:N0} đơn";
             lblKpiAvg.Text = $"{_report.GiaTriTrungBinh:N0} đ";
-            lblKpiDiscount.Text = $"{_report.TongTienGiam:N0} đ";
+            lblKpiPayroll.Text = $"{_report.TongLuongNhanVien:N0} đ";
+            lblKpiNetProfit.Text = $"{_report.LoiNhuanUocTinh:N0} đ";
+            lblKpiNetProfit.ForeColor = _report.LoiNhuanUocTinh >= 0 ? CafeTheme.CoffeePrimary : CafeTheme.DangerRed;
 
             dgvInvoices.Rows.Clear();
             foreach (var inv in _report.PaidInvoices)
@@ -413,16 +491,51 @@ namespace CafeManagementSystem.Forms.Admin
                     $"{inv.ThucThu:N0} đ");
             }
 
+            dgvPayroll.Rows.Clear();
+            int totalShifts = 0;
+            decimal totalBaseSalary = 0;
+            foreach (var p in _report.StaffPayrolls)
+            {
+                totalShifts += p.SoCaLam;
+                totalBaseSalary += p.TongLuongCa;
+                dgvPayroll.Rows.Add(
+                    p.MaNV,
+                    p.HoTen,
+                    p.ChucVu,
+                    $"{p.LuongTheoCa:N0} đ",
+                    p.SoCaLam,
+                    $"{p.SoCaDungGioHoacSom} ca",
+                    p.SoCaDiTre,
+                    $"{p.TongLuongCa:N0} đ",
+                    $"{p.TongThuong:N0} đ",
+                    $"{p.TongThucLanh:N0} đ");
+            }
+            lblPayrollSummary.Text =
+                $"Kỳ {_report.FromDate:dd/MM/yyyy} - {_report.ToDate:dd/MM/yyyy}: Tổng {totalShifts} ca xác nhận  •  " +
+                $"Lương ca: {totalBaseSalary:N0} đ  •  Thưởng: {_report.TongThuongNhanVien:N0} đ  •  " +
+                $"Tổng chi lương: {_report.TongLuongNhanVien:N0} đ  (Lương tính theo ca, không phụ thuộc giờ check-in/out)";
+
             pnlRevenueChart.Invalidate();
             pnlTopItemsChart.Invalidate();
         }
 
         private void BtnExportCsv_Click(object? sender, EventArgs e)
         {
-            if (_report == null || _report.PaidInvoices.Count == 0)
+            if (_report == null)
             {
-                MessageBox.Show("Không có hóa đơn nào trong khoảng thời gian đã chọn để xuất CSV.", "Trống dữ liệu",
-                    MessageBoxButtons.OK, MessageBoxIcon.Information);
+                NotificationService.Push("Trống dữ liệu", "Chưa có dữ liệu báo cáo để xuất CSV.", NotificationKind.Warning, "reports");
+                return;
+            }
+
+            if (_activeTab == 2)
+            {
+                ExportPayrollCsv();
+                return;
+            }
+
+            if (_report.PaidInvoices.Count == 0 && _report.StaffPayrolls.All(p => p.SoCaLam == 0))
+            {
+                NotificationService.Push("Trống dữ liệu", "Không có hóa đơn hay chấm công nào trong khoảng thời gian đã chọn để xuất CSV.", NotificationKind.Warning, "reports");
                 return;
             }
 
@@ -450,19 +563,72 @@ namespace CafeManagementSystem.Forms.Admin
                     inv.ThucThu.ToString("0")));
             }
 
+            sb.AppendLine();
+            sb.AppendLine("BANG LUONG NHAN VIEN THEO CA");
+            sb.AppendLine("MaNV,HoTen,ChucVu,LuongTheoCa,SoCaLam,SoCaDungGioHoacSom,SoCaDiTre,TongLuongCa,TongThuong,TongThucLanh");
+            foreach (var p in _report.StaffPayrolls)
+            {
+                sb.AppendLine(string.Join(",",
+                    p.MaNV,
+                    FormatCsvField(p.HoTen),
+                    FormatCsvField(p.ChucVu),
+                    p.LuongTheoCa.ToString("0"),
+                    p.SoCaLam,
+                    p.SoCaDungGioHoacSom,
+                    p.SoCaDiTre,
+                    p.TongLuongCa.ToString("0"),
+                    p.TongThuong.ToString("0"),
+                    p.TongThucLanh.ToString("0")));
+            }
+
+            WriteCsvFile(sfd.FileName, sb.ToString());
+        }
+
+        private void ExportPayrollCsv()
+        {
+            if (_report == null || _report.StaffPayrolls.Count == 0)
+            {
+                NotificationService.Push("Trống dữ liệu", "Không có dữ liệu bảng lương để xuất CSV.", NotificationKind.Warning, "reports");
+                return;
+            }
+
+            using var sfd = new SaveFileDialog
+            {
+                Filter = "CSV File (*.csv)|*.csv",
+                FileName = $"BangLuongNhanVien_{_report.FromDate:yyyyMMdd}_{_report.ToDate:yyyyMMdd}.csv"
+            };
+            if (sfd.ShowDialog(FindForm()) != DialogResult.OK) return;
+
+            var sb = new StringBuilder();
+            sb.AppendLine("MaNV,HoTen,ChucVu,LuongTheoCa,SoCaLam,SoCaDungGioHoacSom,SoCaDiTre,TongLuongCa,TongThuong,TongThucLanh");
+            foreach (var p in _report.StaffPayrolls)
+            {
+                sb.AppendLine(string.Join(",",
+                    p.MaNV,
+                    FormatCsvField(p.HoTen),
+                    FormatCsvField(p.ChucVu),
+                    p.LuongTheoCa.ToString("0"),
+                    p.SoCaLam,
+                    p.SoCaDungGioHoacSom,
+                    p.SoCaDiTre,
+                    p.TongLuongCa.ToString("0"),
+                    p.TongThuong.ToString("0"),
+                    p.TongThucLanh.ToString("0")));
+            }
+
+            WriteCsvFile(sfd.FileName, sb.ToString());
+        }
+
+        private static void WriteCsvFile(string fileName, string content)
+        {
             try
             {
-                File.WriteAllText(sfd.FileName, sb.ToString(), new UTF8Encoding(encoderShouldEmitUTF8Identifier: true));
-                MessageBox.Show($"Đã xuất báo cáo thành công:\n{sfd.FileName}", "Xuất CSV thành công",
-                    MessageBoxButtons.OK, MessageBoxIcon.Information);
+                File.WriteAllText(fileName, content, new UTF8Encoding(encoderShouldEmitUTF8Identifier: true));
+                NotificationService.Push("Xuất CSV thành công", $"Đã lưu file báo cáo tại: {fileName}", NotificationKind.Success, "reports");
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
-                MessageBox.Show(
-                    $"Không thể ghi file báo cáo: {ex.Message}\n\nVui lòng đóng file CSV nếu đang mở trong Excel hoặc chọn vị trí lưu khác.",
-                    "Lỗi xuất CSV",
-                    MessageBoxButtons.OK,
-                    MessageBoxIcon.Warning);
+                NotificationService.Push("Lỗi xuất CSV", $"Không thể ghi file: {ex.Message}", NotificationKind.Warning, "reports");
             }
         }
 

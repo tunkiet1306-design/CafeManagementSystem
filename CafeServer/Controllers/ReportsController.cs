@@ -143,6 +143,60 @@ namespace CafeServer.Controllers
                 .Take(10)
                 .ToList();
 
+            var staffList = await _db.NhanViens
+                .AsNoTracking()
+                .OrderBy(nv => nv.RoleID)
+                .ThenBy(nv => nv.MaNV)
+                .ToListAsync();
+
+            var shiftsInRange = await _db.ChamCongCas
+                .AsNoTracking()
+                .Where(c => c.NgayLam >= fromDate && c.NgayLam <= toDate)
+                .Select(c => new
+                {
+                    c.MaNV,
+                    c.SoPhutTre,
+                    c.ThoiGianCheckOut,
+                    c.LuongCa,
+                    c.TienThuong
+                })
+                .ToListAsync();
+
+            var shiftsByStaff = shiftsInRange
+                .GroupBy(c => c.MaNV)
+                .ToDictionary(g => g.Key, g => g.ToList());
+
+            // Tính lương theo số ca nhân viên đã xác nhận vô ca (không tính theo giờ check-in/out; đi sớm/trễ chỉ dùng tham khảo xét thưởng)
+            var staffPayrolls = staffList.Select(nv =>
+            {
+                var records = shiftsByStaff.GetValueOrDefault(nv.MaNV);
+                int soCa = records?.Count ?? 0;
+                int dungGio = records?.Count(r => r.SoPhutTre <= 5) ?? 0;
+                int diTre = records?.Count(r => r.SoPhutTre > 5) ?? 0;
+                int chuaCheckOut = records?.Count(r => r.ThoiGianCheckOut == null) ?? 0;
+                decimal tongLuongCa = records?.Sum(r => r.LuongCa) ?? 0m;
+                decimal tongThuong = records?.Sum(r => r.TienThuong) ?? 0m;
+
+                return new StaffPayrollSummaryDto
+                {
+                    MaNV = nv.MaNV,
+                    HoTen = nv.HoTen,
+                    ChucVu = nv.ChucVu,
+                    CaLamViec = nv.CaLamViec,
+                    LuongTheoCa = nv.LuongTheoCa,
+                    SoCaLam = soCa,
+                    SoCaDungGioHoacSom = dungGio,
+                    SoCaDiTre = diTre,
+                    SoCaChuaCheckOut = chuaCheckOut,
+                    TongLuongCa = tongLuongCa,
+                    TongThuong = tongThuong,
+                    TongThucLanh = tongLuongCa + tongThuong
+                };
+            }).ToList();
+
+            decimal totalStaffPayroll = staffPayrolls.Sum(s => s.TongThucLanh);
+            decimal totalStaffBonus = staffPayrolls.Sum(s => s.TongThuong);
+
             var report = new RevenueReportDto
             {
                 FromDate = fromDate,
@@ -151,6 +205,9 @@ namespace CafeServer.Controllers
                 TongSoDon = totalOrders,
                 GiaTriTrungBinh = avgValue,
                 TongTienGiam = totalDiscount,
+                TongLuongNhanVien = totalStaffPayroll,
+                TongThuongNhanVien = totalStaffBonus,
+                LoiNhuanUocTinh = totalRevenue - totalStaffPayroll,
                 DailyRevenues = dailyRevenues,
                 TopSellingItems = topItems,
                 PaidInvoices = paidOrders.Select(o => new PaidInvoiceRowDto
@@ -165,7 +222,8 @@ namespace CafeServer.Controllers
                     ThucThu = o.NetRevenue,
                     PhuongThucTT = o.PhuongThucTT,
                     MaKM = o.MaKM
-                }).ToList()
+                }).ToList(),
+                StaffPayrolls = staffPayrolls
             };
 
             return Ok(ApiResponse<RevenueReportDto>.Ok(report));

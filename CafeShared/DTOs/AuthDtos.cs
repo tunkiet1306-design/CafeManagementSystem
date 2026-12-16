@@ -31,6 +31,13 @@ namespace CafeShared.DTOs
         public string SignalRGroup { get; set; } = string.Empty;
         public string AccessToken { get; set; } = string.Empty;
         public DateTime TokenExpiresAt { get; set; }
+        public string? CaLamViec { get; set; }
+        public decimal LuongTheoCa { get; set; }
+    }
+
+    public class LogoutRequest
+    {
+        public string? ConnectionId { get; set; }
     }
 
     public class SendOtpRequest

@@ -542,7 +542,7 @@ namespace CafeManagementSystem.Forms.Manager
             if (!_selectedMaBan.HasValue || cboTargetTable.SelectedItem is not TargetTableItem target) return;
             if (target.TrangThai != TableStatus.Trong)
             {
-                MessageBox.Show("Để Chuyển bàn, vui lòng chọn bàn đích có trạng thái (Trống).", "Bàn đích không trống", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                NotificationService.Push("Chưa thể chuyển bàn", "Để Chuyển bàn, vui lòng chọn bàn đích có trạng thái (Trống).", NotificationKind.Warning, "tables");
                 return;
             }
 
@@ -551,8 +551,11 @@ namespace CafeManagementSystem.Forms.Manager
                 FromMaBan = _selectedMaBan.Value,
                 ToMaBan = target.MaBan
             });
-            MessageBox.Show(res.Message, res.Success ? "Chuyển bàn thành công" : "Không thể chuyển bàn",
-                MessageBoxButtons.OK, res.Success ? MessageBoxIcon.Information : MessageBoxIcon.Warning);
+            NotificationService.Push(
+                res.Success ? "Chuyển bàn thành công" : "Không thể chuyển bàn",
+                res.Message,
+                res.Success ? NotificationKind.Success : NotificationKind.Warning,
+                "tables");
 
             if (res.Success)
             {
@@ -567,20 +570,20 @@ namespace CafeManagementSystem.Forms.Manager
             if (!_selectedMaBan.HasValue || cboTargetTable.SelectedItem is not TargetTableItem target) return;
             if (target.TrangThai == TableStatus.Trong)
             {
-                MessageBox.Show("Để Gộp bàn, vui lòng chọn bàn đích đang Có khách!", "Bàn đích đang trống", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                NotificationService.Push("Chưa thể gộp bàn", "Để Gộp bàn, vui lòng chọn bàn đích đang Có khách!", NotificationKind.Warning, "tables");
                 return;
             }
-
-            if (MessageBox.Show($"Gộp toàn bộ đơn từ bàn #{_selectedMaBan} sang {target.Label}?", "Xác nhận gộp bàn",
-                MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
 
             var res = await ApiService.PostAsync<MergeTableRequest, string>("api/tables/merge", new MergeTableRequest
             {
                 FromMaBan = _selectedMaBan.Value,
                 ToMaBan = target.MaBan
             });
-            MessageBox.Show(res.Message, res.Success ? "Gộp bàn thành công" : "Không thể gộp bàn",
-                MessageBoxButtons.OK, res.Success ? MessageBoxIcon.Information : MessageBoxIcon.Warning);
+            NotificationService.Push(
+                res.Success ? "Gộp bàn thành công" : "Không thể gộp bàn",
+                res.Message,
+                res.Success ? NotificationKind.Success : NotificationKind.Warning,
+                "tables");
 
             if (res.Success)
             {
@@ -599,7 +602,7 @@ namespace CafeManagementSystem.Forms.Manager
             var emptyTables = _tables.Where(t => t.TrangThai == TableStatus.Trong).ToList();
             if (emptyTables.Count == 0)
             {
-                MessageBox.Show("Hiện không còn bàn Trống nào để tách sang!", "Hết bàn trống", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                NotificationService.Push("Hết bàn trống", "Hiện không còn bàn Trống nào để tách sang!", NotificationKind.Warning, "tables");
                 return;
             }
 
@@ -618,22 +621,26 @@ namespace CafeManagementSystem.Forms.Manager
             if (tb == null) return;
 
             bool force = tb.ActiveOrderCount > 0;
-            string confirmMsg = force
-                ? $"{tb.TenBan} hiện đang có {tb.ActiveOrderCount} đơn chưa thanh toán ({tb.CurrentTotal:N0} đ).\n\n" +
-                  "Bạn có chắc muốn HỦY toàn bộ đơn đó (tự động hoàn kho nguyên liệu), ĐÓNG phiên máy Khách và giải phóng bàn về Trống không?"
-                : $"Giải phóng {tb.TenBan} về trạng thái Trống và đóng phiên đặt món hiện tại của Khách (nếu đang mở)?";
-
-            if (MessageBox.Show(confirmMsg, "Xác nhận giải phóng / Kick bàn",
-                MessageBoxButtons.YesNo, force ? MessageBoxIcon.Warning : MessageBoxIcon.Question) != DialogResult.Yes)
-                return;
+            if (force)
+            {
+                string confirmMsg =
+                    $"{tb.TenBan} hiện đang có {tb.ActiveOrderCount} đơn chưa thanh toán ({tb.CurrentTotal:N0} đ).\n\n" +
+                    "Bạn có chắc muốn HỦY toàn bộ đơn đó (tự động hoàn kho nguyên liệu), ĐÓNG phiên máy Khách và giải phóng bàn về Trống không?";
+                if (MessageBox.Show(confirmMsg, "Xác nhận giải phóng bàn đang có đơn",
+                    MessageBoxButtons.YesNo, MessageBoxIcon.Warning) != DialogResult.Yes)
+                    return;
+            }
 
             string endpoint = force
                 ? $"api/tables/release/{_selectedMaBan.Value}?force=true"
                 : $"api/tables/release/{_selectedMaBan.Value}";
 
             var res = await ApiService.PostAsync<object, string>(endpoint, new { });
-            MessageBox.Show(res.Message, res.Success ? "Đã giải phóng bàn" : "Không thể giải phóng",
-                MessageBoxButtons.OK, res.Success ? MessageBoxIcon.Information : MessageBoxIcon.Warning);
+            NotificationService.Push(
+                res.Success ? "Đã giải phóng bàn" : "Không thể giải phóng bàn",
+                res.Message,
+                res.Success ? NotificationKind.Success : NotificationKind.Warning,
+                "tables");
 
             if (res.Success)
             {

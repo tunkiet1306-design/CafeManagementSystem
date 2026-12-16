@@ -1,4 +1,5 @@
 using CafeManagementSystem.Forms.Admin;
+using CafeManagementSystem.Forms.Staff;
 using CafeManagementSystem.Services;
 using CafeManagementSystem.UI;
 using CafeShared.Constants;
@@ -24,6 +25,11 @@ namespace CafeManagementSystem.Forms.Kds
         private readonly Dictionary<int, RoundedPanel> _timerCards = new();
         private PillBadge badgeConn = null!;
         private RoundedButton btnSound = null!;
+        private RoundedButton btnShiftAction = null!;
+        private NotificationBellButton btnNotif = null!;
+        private NotificationListDrawer pnlNotifDrawer = null!;
+        private Label lblUser = null!;
+        private StaffCurrentShiftDto? _shiftState;
         private bool _soundEnabled = true;
         private int _completedSessionCount = 0;
 
@@ -32,12 +38,13 @@ namespace CafeManagementSystem.Forms.Kds
             DoubleBuffered = true;
             BuildUI();
 
-            Load += async (s, e) => await LoadAllKdsDataAsync();
+            Load += async (s, e) => await Task.WhenAll(LoadAllKdsDataAsync(), RefreshShiftStateAsync());
             SignalRService.OnNewOrderReceived += HandleNewOrderReceived;
             SignalRService.OnOrderPushedToKds += HandleOrderPushed;
             SignalRService.OnOrderStatusChanged += HandleOrderStatusChanged;
             SignalRService.OnTableTransferred += HandleTableTransferred;
             SignalRService.OnConnectionStateChanged += HandleConnectionChanged;
+            NotificationService.OnNotificationsChanged += HandleNotificationsChanged;
 
             FormClosed += (s, e) =>
             {
@@ -46,6 +53,7 @@ namespace CafeManagementSystem.Forms.Kds
                 SignalRService.OnOrderStatusChanged -= HandleOrderStatusChanged;
                 SignalRService.OnTableTransferred -= HandleTableTransferred;
                 SignalRService.OnConnectionStateChanged -= HandleConnectionChanged;
+                NotificationService.OnNotificationsChanged -= HandleNotificationsChanged;
                 _waitTimer?.Stop();
                 _waitTimer?.Dispose();
             };
@@ -57,8 +65,8 @@ namespace CafeManagementSystem.Forms.Kds
 
             var user = AppSession.CurrentUser!;
             Text = "Quầy pha chế — The UIT Coffee";
-            ClientSize = new Size(1340, 790);
-            MinimumSize = new Size(1060, 640);
+            ClientSize = new Size(1360, 790);
+            MinimumSize = new Size(1160, 640);
             StartPosition = FormStartPosition.CenterScreen;
             BackColor = CafeTheme.CreamBg;
             Font = CafeTheme.FontBody(10f);
@@ -68,30 +76,30 @@ namespace CafeManagementSystem.Forms.Kds
 
             var lblTitle = new Label
             {
-                Text = "QUẦY PHA CHẾ • DANH SÁCH ĐƠN CHẾ BIẾN",
+                Text = "QUẦY PHA CHẾ (KDS)",
                 UseMnemonic = false,
-                Font = CafeTheme.FontHeading(15.5f),
+                Font = CafeTheme.FontHeading(14.5f),
                 ForeColor = Color.White,
-                Location = new Point(26, 12),
+                Location = new Point(24, 12),
                 AutoSize = true
             };
 
-            var lblUser = new Label
+            lblUser = new Label
             {
-                Text = $"Nhân viên pha chế: {user.FullName}  •  Đang trong ca làm việc",
+                Text = $"Nhân viên pha chế: {user.FullName}  •  Chưa xác nhận vô ca",
                 UseMnemonic = false,
-                Font = CafeTheme.FontSmall(9.2f),
+                Font = CafeTheme.FontSmall(8.8f),
                 ForeColor = CafeTheme.CaramelAccent,
-                Location = new Point(26, 44),
+                Location = new Point(24, 44),
                 AutoSize = true
             };
 
             var hdrRight = new FlowLayoutPanel
             {
                 Dock = DockStyle.Right,
-                Width = 650,
+                Width = 880,
                 FlowDirection = FlowDirection.RightToLeft,
-                Padding = new Padding(0, 18, 22, 0),
+                Padding = new Padding(0, 18, 20, 0),
                 BackColor = Color.Transparent,
                 WrapContents = false
             };
@@ -99,7 +107,7 @@ namespace CafeManagementSystem.Forms.Kds
             var btnLogout = new RoundedButton
             {
                 Text = "Đăng xuất",
-                Size = new Size(112, 40),
+                Size = new Size(98, 40),
                 Margin = new Padding(8, 0, 0, 0),
                 NormalColor = CafeTheme.DangerRed,
                 HoverColor = Color.FromArgb(175, 48, 48)
@@ -109,7 +117,7 @@ namespace CafeManagementSystem.Forms.Kds
             var btnRefresh = new RoundedButton
             {
                 Text = "Làm mới",
-                Size = new Size(106, 40),
+                Size = new Size(92, 40),
                 Margin = new Padding(8, 0, 0, 0),
                 NormalColor = CafeTheme.EspressoMid,
                 HoverColor = CafeTheme.CoffeePrimary,
@@ -121,11 +129,11 @@ namespace CafeManagementSystem.Forms.Kds
             btnSound = new RoundedButton
             {
                 Text = "Âm báo: BẬT",
-                Size = new Size(116, 40),
+                Size = new Size(106, 40),
                 Margin = new Padding(8, 0, 0, 0),
                 NormalColor = CafeTheme.CoffeePrimary,
                 HoverColor = CafeTheme.CoffeeHover,
-                Font = CafeTheme.FontSmall(8.8f)
+                Font = CafeTheme.FontSmall(8.5f)
             };
             btnSound.Click += (s, e) =>
             {
@@ -135,25 +143,44 @@ namespace CafeManagementSystem.Forms.Kds
                 btnSound.Invalidate();
             };
 
+            btnNotif = new NotificationBellButton("🔔 Thông báo")
+            {
+                Size = new Size(134, 40),
+                Margin = new Padding(8, 0, 0, 0),
+                UnreadCount = NotificationService.UnreadCount
+            };
+            btnNotif.Click += (s, e) => ToggleNotificationDrawer();
+
+            btnShiftAction = new RoundedButton
+            {
+                Text = "✓ Xác nhận vô ca",
+                Size = new Size(152, 40),
+                Margin = new Padding(8, 0, 0, 0),
+                NormalColor = CafeTheme.SuccessGreen,
+                HoverColor = CafeTheme.SuccessHover,
+                Font = CafeTheme.FontBodyBold(8.8f)
+            };
+            btnShiftAction.Click += async (s, e) => await OpenShiftDialogAsync();
+
             lblClock = new Label
             {
                 Text = DateTime.Now.ToString("HH:mm:ss"),
-                Font = CafeTheme.FontBodyBold(10.5f),
+                Font = CafeTheme.FontBodyBold(10f),
                 ForeColor = Color.FromArgb(235, 225, 215),
                 TextAlign = ContentAlignment.MiddleCenter,
-                Size = new Size(92, 40),
-                Margin = new Padding(8, 0, 0, 0)
+                Size = new Size(80, 40),
+                Margin = new Padding(6, 0, 0, 0)
             };
 
             badgeConn = new PillBadge
             {
                 Text = SignalRService.IsConnected ? "● Đang trực tuyến" : "● Mất kết nối",
                 FillColor = SignalRService.IsConnected ? CafeTheme.SuccessGreen : CafeTheme.WarningAmber,
-                Size = new Size(138, 28),
+                Size = new Size(128, 28),
                 Margin = new Padding(0, 6, 4, 0)
             };
 
-            hdrRight.Controls.AddRange(new Control[] { btnLogout, btnRefresh, btnSound, lblClock, badgeConn });
+            hdrRight.Controls.AddRange(new Control[] { btnLogout, btnRefresh, btnSound, btnNotif, btnShiftAction, lblClock, badgeConn });
             header.Controls.AddRange(new Control[] { lblTitle, lblUser, hdrRight });
 
             // ================= 2. TAB & STATUS BAR =================
@@ -211,9 +238,21 @@ namespace CafeManagementSystem.Forms.Kds
                 BackColor = CafeTheme.CreamBg
             };
 
+            pnlNotifDrawer = new NotificationListDrawer(tab =>
+            {
+                if (tab == "pending") SwitchTab(pendingTab: true);
+                else if (tab == "brewing") SwitchTab(pendingTab: false);
+            });
+            pnlNotifDrawer.Anchor = AnchorStyles.Top | AnchorStyles.Right;
+
             Controls.Add(flpQueue);
             Controls.Add(statusBar);
             Controls.Add(header);
+            Controls.Add(pnlNotifDrawer);
+            pnlNotifDrawer.BringToFront();
+
+            Resize += (s, e) => PositionNotifDrawer();
+            PositionNotifDrawer();
 
             _waitTimer = new System.Windows.Forms.Timer { Interval = 1000 };
             _waitTimer.Tick += (s, e) => RefreshWaitTimers();
@@ -249,6 +288,70 @@ namespace CafeManagementSystem.Forms.Kds
             return p;
         }
 
+        private void PositionNotifDrawer()
+        {
+            if (pnlNotifDrawer == null || IsDisposed) return;
+            int w = Math.Min(420, Math.Max(320, ClientSize.Width - 40));
+            int h = Math.Min(500, Math.Max(280, ClientSize.Height - 110));
+            pnlNotifDrawer.Size = new Size(w, h);
+            pnlNotifDrawer.Location = new Point(ClientSize.Width - w - 18, 82);
+        }
+
+        private void ToggleNotificationDrawer()
+        {
+            PositionNotifDrawer();
+            pnlNotifDrawer.Toggle();
+            btnNotif.UnreadCount = NotificationService.UnreadCount;
+        }
+
+        private void HandleNotificationsChanged()
+        {
+            if (!IsHandleCreated || IsDisposed) return;
+            BeginInvoke(() =>
+            {
+                if (IsDisposed) return;
+                btnNotif.UnreadCount = NotificationService.UnreadCount;
+                if (pnlNotifDrawer.Visible)
+                    pnlNotifDrawer.RenderItems();
+            });
+        }
+
+        private async Task RefreshShiftStateAsync()
+        {
+            var res = await ApiService.GetAsync<StaffCurrentShiftDto>("api/shifts/current");
+            if (IsDisposed || !IsHandleCreated) return;
+            if (!res.Success || res.Data == null) return;
+
+            _shiftState = res.Data;
+            var user = AppSession.CurrentUser!;
+            if (_shiftState.IsInShift && _shiftState.ActiveShift != null)
+            {
+                btnShiftAction.Text = $"● Tan ca ({_shiftState.ActiveShift.ThoiGianCheckIn:HH:mm})";
+                btnShiftAction.NormalColor = CafeTheme.WarningAmber;
+                btnShiftAction.HoverColor = Color.FromArgb(185, 108, 32);
+                lblUser.Text = $"Nhân viên pha chế: {user.FullName}  •  Đang trong {_shiftState.ActiveShift.TenCa} (vào {_shiftState.ActiveShift.ThoiGianCheckIn:HH:mm})";
+            }
+            else
+            {
+                btnShiftAction.Text = "✓ Xác nhận vô ca";
+                btnShiftAction.NormalColor = CafeTheme.SuccessGreen;
+                btnShiftAction.HoverColor = CafeTheme.SuccessHover;
+                lblUser.Text = $"Nhân viên pha chế: {user.FullName}  •  Chưa xác nhận vô ca";
+            }
+            btnShiftAction.Invalidate();
+        }
+
+        private async Task OpenShiftDialogAsync()
+        {
+            if (_shiftState == null)
+                await RefreshShiftStateAsync();
+            if (_shiftState == null) return;
+
+            using var dlg = new FrmShiftCheckInDialog(_shiftState, isCheckOut: _shiftState.IsInShift);
+            if (dlg.ShowDialog(this) == DialogResult.OK)
+                await RefreshShiftStateAsync();
+        }
+
         private async Task LoadAllKdsDataAsync()
         {
             var tQueue = ApiService.GetAsync<List<KdsOrderCardDto>>("api/kds/queue");
@@ -262,7 +365,7 @@ namespace CafeManagementSystem.Forms.Kds
 
             if (!qRes.Success || qRes.Data == null)
             {
-                MessageBox.Show(qRes.Message, "Lỗi tải hàng đợi KDS", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                NotificationService.Push("Lỗi tải hàng đợi KDS", qRes.Message, NotificationKind.Warning);
                 return;
             }
 
@@ -289,6 +392,11 @@ namespace CafeManagementSystem.Forms.Kds
                     _pendingOrders.Clear();
                     _pendingOrders.AddRange(sorted);
                     if (_soundEnabled) SystemSounds.Beep.Play();
+                    NotificationService.Push(
+                        $"Đơn mới chờ duyệt #{order.MaHD}",
+                        $"{order.TenBan} • {order.Items.Sum(i => i.SoLuong)} món chờ xác nhận.",
+                        NotificationKind.Warning,
+                        "pending");
                     RenderQueue();
                 }
             });
@@ -308,6 +416,11 @@ namespace CafeManagementSystem.Forms.Kds
                     _brewingOrders.Clear();
                     _brewingOrders.AddRange(sorted);
                     if (_soundEnabled) SystemSounds.Beep.Play();
+                    NotificationService.Push(
+                        $"Đơn mới cần pha #{order.MaHD}",
+                        $"{order.TenBan} • {order.Items.Sum(i => i.SoLuong)} món (dự kiến ~{order.ThoiGianDuKienPhut} phút).",
+                        NotificationKind.Info,
+                        "brewing");
                 }
                 RenderQueue();
             });
@@ -333,7 +446,14 @@ namespace CafeManagementSystem.Forms.Kds
                 }
 
                 if (changed)
+                {
+                    NotificationService.Push(
+                        evt.IsMerge ? "Đổi bàn (Gộp bàn)" : "Đổi bàn (Chuyển bàn)",
+                        $"Đơn đang pha đã chuyển từ {evt.FromTenBan} sang {evt.ToTenBan}.",
+                        NotificationKind.Info,
+                        "brewing");
                     RenderQueue();
+                }
             });
         }
 
@@ -396,7 +516,11 @@ namespace CafeManagementSystem.Forms.Kds
                 int removed = _brewingOrders.RemoveAll(x => x.MaHD == evt.MaHD)
                               + _pendingOrders.RemoveAll(x => x.MaHD == evt.MaHD);
                 if (removed > 0)
+                {
+                    if (evt.TrangThaiDon == OrderStatus.DaHuy)
+                        NotificationService.Push($"Đã hủy đơn #{evt.MaHD}", evt.Message, NotificationKind.Warning);
                     RenderQueue();
+                }
             });
         }
 
@@ -703,11 +827,12 @@ namespace CafeManagementSystem.Forms.Kds
 
                 if (!res.Success)
                 {
-                    MessageBox.Show(res.Message, "Không thể duyệt đơn", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    NotificationService.Push("Không thể duyệt đơn", res.Message, NotificationKind.Warning, "pending");
                     await LoadAllKdsDataAsync();
                     return;
                 }
 
+                NotificationService.Push($"Đã duyệt đơn #{order.MaHD}", $"Đã chuyển đơn #{order.MaHD} ({order.TenBan}) sang pha chế.", NotificationKind.Success, "brewing");
                 await LoadAllKdsDataAsync();
                 SwitchTab(pendingTab: false);
             }
@@ -733,8 +858,11 @@ namespace CafeManagementSystem.Forms.Kds
                         LyDo = "Pha chế từ chối đơn (tạm không thể phục vụ)"
                     });
 
-                MessageBox.Show(res.Message, res.Success ? "Đã hủy đơn" : "Không thể hủy",
-                    MessageBoxButtons.OK, res.Success ? MessageBoxIcon.Information : MessageBoxIcon.Warning);
+                NotificationService.Push(
+                    res.Success ? $"Đã hủy đơn #{order.MaHD}" : "Không thể hủy đơn",
+                    res.Message,
+                    res.Success ? NotificationKind.Info : NotificationKind.Warning,
+                    "pending");
                 await LoadAllKdsDataAsync();
             }
             finally
@@ -754,12 +882,13 @@ namespace CafeManagementSystem.Forms.Kds
 
                 if (!res.Success)
                 {
-                    MessageBox.Show(res.Message, "Không thể cập nhật thời gian", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    NotificationService.Push("Không thể cập nhật ETA", res.Message, NotificationKind.Warning);
                     return;
                 }
 
                 order.ThoiGianDuKienPhut = newMinutes;
                 order.ThoiGianDuKienXong = order.NgayLap.AddMinutes(newMinutes);
+                NotificationService.Push($"Gia hạn đơn #{order.MaHD}", $"Đã cập nhật thời gian dự kiến lên ~{newMinutes} phút.", NotificationKind.Info);
                 RenderQueue();
             }
             finally
@@ -777,13 +906,14 @@ namespace CafeManagementSystem.Forms.Kds
                 var res = await ApiService.PostAsync<object, OrderStatusChangedEvent>($"api/kds/complete/{order.MaHD}", new { });
                 if (!res.Success)
                 {
-                    MessageBox.Show(res.Message, "Không thể hoàn thành", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    NotificationService.Push("Không thể hoàn thành đơn", res.Message, NotificationKind.Warning);
                     await LoadAllKdsDataAsync();
                     return;
                 }
 
                 _completedSessionCount++;
                 _brewingOrders.RemoveAll(o => o.MaHD == order.MaHD);
+                NotificationService.Push($"Hoàn thành đơn #{order.MaHD}", $"Đã pha chế xong đơn #{order.MaHD} ({order.TenBan}).", NotificationKind.Success);
                 RenderQueue();
             }
             catch
@@ -843,11 +973,10 @@ namespace CafeManagementSystem.Forms.Kds
                         LyDo = $"Báo hết từ KDS (Đơn #{order.MaHD} - {order.TenBan})"
                     });
 
-                MessageBox.Show(
+                NotificationService.Push(
+                    res.Success ? $"Đã báo hết '{selectedTenMon}'" : "Lỗi báo hết món",
                     res.Message,
-                    res.Success ? "Đã báo hết món & tự động hủy đơn" : "Lỗi báo hết món",
-                    MessageBoxButtons.OK,
-                    res.Success ? MessageBoxIcon.Information : MessageBoxIcon.Warning);
+                    res.Success ? NotificationKind.Warning : NotificationKind.Urgent);
 
                 await LoadAllKdsDataAsync();
             }

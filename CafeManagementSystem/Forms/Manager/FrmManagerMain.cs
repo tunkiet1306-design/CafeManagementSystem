@@ -1,11 +1,11 @@
 using CafeManagementSystem.Forms.Admin;
 using CafeManagementSystem.Forms.Kds;
+using CafeManagementSystem.Forms.Staff;
 using CafeManagementSystem.Services;
 using CafeManagementSystem.UI;
 using CafeShared.Constants;
 using CafeShared.DTOs;
 using System.Drawing.Drawing2D;
-using System.Media;
 
 namespace CafeManagementSystem.Forms.Manager
 {
@@ -13,10 +13,12 @@ namespace CafeManagementSystem.Forms.Manager
     {
         private Panel pnlSidebar = null!;
         private Panel pnlContentHost = null!;
-        private Panel pnlToastBar = null!;
-        private Label lblToastMessage = null!;
+        private Panel pnlRightRoot = null!;
         private PillBadge badgeSignalR = null!;
         private Label lblClock = null!;
+        private RoundedButton btnShiftAction = null!;
+        private NotificationBellButton btnNotif = null!;
+        private NotificationListDrawer pnlNotifDrawer = null!;
 
         private readonly Dictionary<string, NavButton> _navButtons = new();
         private readonly Dictionary<string, UserControl> _views = new();
@@ -27,8 +29,7 @@ namespace CafeManagementSystem.Forms.Manager
         private UcManagerSupport _ucSupport = null!;
 
         private System.Windows.Forms.Timer _clockTimer = null!;
-        private System.Windows.Forms.Timer _toastHideTimer = null!;
-        private string? _toastTargetTab;
+        private StaffCurrentShiftDto? _shiftState;
 
         public FrmManagerMain()
         {
@@ -37,18 +38,18 @@ namespace CafeManagementSystem.Forms.Manager
 
             Load += async (s, e) =>
             {
-                await RefreshBadgesAsync();
+                await Task.WhenAll(RefreshBadgesAsync(), RefreshShiftStateAsync());
                 SelectNav("tables");
             };
 
             SubscribeSignalR();
+            NotificationService.OnNotificationsChanged += HandleNotificationsChanged;
             FormClosed += (s, e) =>
             {
                 UnsubscribeSignalR();
+                NotificationService.OnNotificationsChanged -= HandleNotificationsChanged;
                 _clockTimer?.Stop();
                 _clockTimer?.Dispose();
-                _toastHideTimer?.Stop();
-                _toastHideTimer?.Dispose();
             };
         }
 
@@ -75,16 +76,16 @@ namespace CafeManagementSystem.Forms.Manager
             };
             pnlSidebar.Paint += PnlSidebar_Paint;
 
-            // Brand top area
+            // Brand top area + Shift Check-In button + Notification Bell button
             var pnlBrand = new Panel
             {
                 Dock = DockStyle.Top,
-                Height = 148,
+                Height = 232,
                 BackColor = Color.Transparent
             };
             pnlBrand.Paint += (s, e) =>
             {
-                CafeTheme.DrawCoffeeLogo(e.Graphics, 18, 16, 46);
+                CafeTheme.DrawCoffeeLogo(e.Graphics, 18, 14, 46);
                 using var pen = new Pen(Color.FromArgb(65, 255, 255, 255), 1f);
                 e.Graphics.DrawLine(pen, 18, pnlBrand.Height - 1, pnlBrand.Width - 18, pnlBrand.Height - 1);
             };
@@ -95,7 +96,7 @@ namespace CafeManagementSystem.Forms.Manager
                 Font = new Font("Segoe UI", 12.5f, FontStyle.Bold),
                 ForeColor = Color.White,
                 BackColor = Color.Transparent,
-                Location = new Point(72, 18),
+                Location = new Point(72, 16),
                 AutoSize = true
             });
             pnlBrand.Controls.Add(new Label
@@ -104,15 +105,15 @@ namespace CafeManagementSystem.Forms.Manager
                 Font = CafeTheme.FontSmall(8.5f),
                 ForeColor = CafeTheme.CaramelAccent,
                 BackColor = Color.Transparent,
-                Location = new Point(73, 42),
+                Location = new Point(73, 40),
                 AutoSize = true
             });
 
             // User profile mini-card
             var pnlUser = new RoundedPanel
             {
-                Location = new Point(16, 76),
-                Size = new Size(216, 56),
+                Location = new Point(16, 72),
+                Size = new Size(216, 54),
                 BorderRadius = 10,
                 FillColor = Color.FromArgb(58, 39, 30),
                 BorderColor = Color.FromArgb(95, 68, 55)
@@ -124,7 +125,7 @@ namespace CafeManagementSystem.Forms.Manager
                 Font = CafeTheme.FontBodyBold(9.5f),
                 ForeColor = Color.White,
                 BackColor = Color.Transparent,
-                Location = new Point(12, 8),
+                Location = new Point(12, 7),
                 Size = new Size(192, 20)
             });
             pnlUser.Controls.Add(new Label
@@ -134,10 +135,34 @@ namespace CafeManagementSystem.Forms.Manager
                 Font = CafeTheme.FontSmall(8.2f),
                 ForeColor = CafeTheme.CaramelAccent,
                 BackColor = Color.Transparent,
-                Location = new Point(12, 29),
+                Location = new Point(12, 28),
                 Size = new Size(192, 18)
             });
             pnlBrand.Controls.Add(pnlUser);
+
+            // Nút Xác nhận vô ca / Tan ca (Check-in / Check-out nhận diện khuôn mặt)
+            btnShiftAction = new RoundedButton
+            {
+                Text = "✓ Xác nhận vô ca",
+                Location = new Point(16, 134),
+                Size = new Size(216, 38),
+                BorderRadius = 9,
+                NormalColor = CafeTheme.SuccessGreen,
+                HoverColor = CafeTheme.SuccessHover,
+                Font = CafeTheme.FontBodyBold(9f)
+            };
+            btnShiftAction.Click += async (s, e) => await OpenShiftDialogAsync();
+            pnlBrand.Controls.Add(btnShiftAction);
+
+            // Nút mở Danh sách thông báo (thay cho popup/toast)
+            btnNotif = new NotificationBellButton("🔔 Danh sách thông báo")
+            {
+                Location = new Point(16, 180),
+                Size = new Size(216, 38),
+                UnreadCount = NotificationService.UnreadCount
+            };
+            btnNotif.Click += (s, e) => ToggleNotificationDrawer();
+            pnlBrand.Controls.Add(btnNotif);
 
             // Sidebar bottom: Trạng thái kết nối + Đồng hồ + Đăng xuất
             var pnlBottom = new Panel
@@ -261,45 +286,7 @@ namespace CafeManagementSystem.Forms.Manager
             pnlSidebar.Controls.Add(pnlBrand);
 
             // ================= RIGHT MAIN AREA =================
-            var pnlRightRoot = new Panel { Dock = DockStyle.Fill, BackColor = CafeTheme.CreamBg };
-
-            // Toast notification bar (ẩn khi không có thông báo)
-            pnlToastBar = new Panel
-            {
-                Dock = DockStyle.Top,
-                Height = 46,
-                BackColor = CafeTheme.InfoBlue,
-                Visible = false,
-                Cursor = Cursors.Hand
-            };
-            lblToastMessage = new Label
-            {
-                Dock = DockStyle.Fill,
-                Font = CafeTheme.FontBodyBold(9.8f),
-                ForeColor = Color.White,
-                TextAlign = ContentAlignment.MiddleLeft,
-                Padding = new Padding(20, 0, 120, 0),
-                Cursor = Cursors.Hand
-            };
-            lblToastMessage.Click += (s, e) =>
-            {
-                pnlToastBar.Visible = false;
-                if (!string.IsNullOrEmpty(_toastTargetTab) && _navButtons.ContainsKey(_toastTargetTab))
-                    SelectNav(_toastTargetTab);
-            };
-            var btnCloseToast = new Label
-            {
-                Text = "✕ Đóng",
-                Dock = DockStyle.Right,
-                Width = 84,
-                Font = CafeTheme.FontBodyBold(9f),
-                ForeColor = Color.White,
-                TextAlign = ContentAlignment.MiddleCenter,
-                Cursor = Cursors.Hand
-            };
-            btnCloseToast.Click += (s, e) => pnlToastBar.Visible = false;
-            pnlToastBar.Controls.Add(lblToastMessage);
-            pnlToastBar.Controls.Add(btnCloseToast);
+            pnlRightRoot = new Panel { Dock = DockStyle.Fill, BackColor = CafeTheme.CreamBg };
 
             pnlContentHost = new Panel
             {
@@ -320,8 +307,17 @@ namespace CafeManagementSystem.Forms.Manager
             _views["orders"] = _ucOrders;
             _views["support"] = _ucSupport;
 
+            pnlNotifDrawer = new NotificationListDrawer(targetTab =>
+            {
+                if (!string.IsNullOrEmpty(targetTab) && _navButtons.ContainsKey(targetTab))
+                    SelectNav(targetTab);
+            });
+            pnlNotifDrawer.Anchor = AnchorStyles.Top | AnchorStyles.Bottom | AnchorStyles.Left;
+
             pnlRightRoot.Controls.Add(pnlContentHost);
-            pnlRightRoot.Controls.Add(pnlToastBar);
+            pnlRightRoot.Controls.Add(pnlNotifDrawer);
+            pnlNotifDrawer.BringToFront();
+            pnlRightRoot.Resize += (s, e) => PositionNotifDrawer();
 
             Controls.Add(pnlRightRoot);
             Controls.Add(pnlSidebar);
@@ -330,17 +326,11 @@ namespace CafeManagementSystem.Forms.Manager
             _clockTimer.Tick += (s, e) => lblClock.Text = DateTime.Now.ToString("HH:mm:ss  •  dd/MM/yyyy");
             _clockTimer.Start();
 
-            _toastHideTimer = new System.Windows.Forms.Timer { Interval = 9000 };
-            _toastHideTimer.Tick += (s, e) =>
-            {
-                _toastHideTimer.Stop();
-                pnlToastBar.Visible = false;
-            };
-
             AutoScaleDimensions = new SizeF(96F, 96F);
             AutoScaleMode = AutoScaleMode.Dpi;
             ResumeLayout(false);
             PerformLayout();
+            PositionNotifDrawer();
         }
 
         private void PnlSidebar_Paint(object? sender, PaintEventArgs e)
@@ -413,16 +403,69 @@ namespace CafeManagementSystem.Forms.Manager
             };
         }
 
-        private void ShowToast(string message, Color bgColor, string? targetTab = null, bool playSound = true)
+        private void PositionNotifDrawer()
+        {
+            if (pnlNotifDrawer == null || pnlRightRoot == null || IsDisposed) return;
+            int w = Math.Min(420, Math.Max(320, pnlRightRoot.ClientSize.Width - 28));
+            int h = Math.Max(280, pnlRightRoot.ClientSize.Height - 24);
+            pnlNotifDrawer.Location = new Point(12, 12);
+            pnlNotifDrawer.Size = new Size(w, h);
+        }
+
+        private void ToggleNotificationDrawer()
+        {
+            PositionNotifDrawer();
+            pnlNotifDrawer.Toggle();
+            btnNotif.UnreadCount = NotificationService.UnreadCount;
+        }
+
+        private void HandleNotificationsChanged()
         {
             if (IsDisposed || !IsHandleCreated) return;
-            lblToastMessage.Text = message + (targetTab != null ? "   (Nhấn để xem ngay →)" : "");
-            pnlToastBar.BackColor = bgColor;
-            _toastTargetTab = targetTab;
-            pnlToastBar.Visible = true;
-            _toastHideTimer.Stop();
-            _toastHideTimer.Start();
-            if (playSound) SystemSounds.Asterisk.Play();
+            BeginInvoke(() =>
+            {
+                if (IsDisposed) return;
+                btnNotif.UnreadCount = NotificationService.UnreadCount;
+                if (pnlNotifDrawer.Visible)
+                    pnlNotifDrawer.RenderItems();
+            });
+        }
+
+        private async Task RefreshShiftStateAsync()
+        {
+            var res = await ApiService.GetAsync<StaffCurrentShiftDto>("api/shifts/current");
+            if (IsDisposed || !IsHandleCreated) return;
+            if (!res.Success || res.Data == null) return;
+
+            _shiftState = res.Data;
+            if (_shiftState.IsInShift && _shiftState.ActiveShift != null)
+            {
+                btnShiftAction.Text = $"● Tan ca ({_shiftState.ActiveShift.ThoiGianCheckIn:HH:mm})";
+                btnShiftAction.NormalColor = CafeTheme.WarningAmber;
+                btnShiftAction.HoverColor = Color.FromArgb(185, 108, 32);
+            }
+            else
+            {
+                btnShiftAction.Text = "✓ Xác nhận vô ca";
+                btnShiftAction.NormalColor = CafeTheme.SuccessGreen;
+                btnShiftAction.HoverColor = CafeTheme.SuccessHover;
+            }
+            btnShiftAction.Invalidate();
+        }
+
+        private async Task OpenShiftDialogAsync()
+        {
+            if (_shiftState == null)
+                await RefreshShiftStateAsync();
+            if (_shiftState == null) return;
+
+            using var dlg = new FrmShiftCheckInDialog(_shiftState, isCheckOut: _shiftState.IsInShift);
+            if (dlg.ShowDialog(this) == DialogResult.OK)
+            {
+                await RefreshShiftStateAsync();
+                if (_views.TryGetValue("staff", out var staffView) && staffView is UcAdminStaff ucStaff)
+                    await ucStaff.RefreshAllAsync();
+            }
         }
 
         private async Task RefreshOperationalViewsAsync()
@@ -469,6 +512,7 @@ namespace CafeManagementSystem.Forms.Manager
             SignalRService.OnPaymentSuccess += HandlePaymentSuccess;
             SignalRService.OnItemOutOfStock += HandleItemOutOfStock;
             SignalRService.OnLowStockWarning += HandleLowStock;
+            SignalRService.OnStaffStatusChanged += HandleStaffStatusChanged;
         }
 
         private void UnsubscribeSignalR()
@@ -482,6 +526,7 @@ namespace CafeManagementSystem.Forms.Manager
             SignalRService.OnPaymentSuccess -= HandlePaymentSuccess;
             SignalRService.OnItemOutOfStock -= HandleItemOutOfStock;
             SignalRService.OnLowStockWarning -= HandleLowStock;
+            SignalRService.OnStaffStatusChanged -= HandleStaffStatusChanged;
         }
 
         private void HandleConnectionState(bool connected, string text)
@@ -506,8 +551,12 @@ namespace CafeManagementSystem.Forms.Manager
             if (IsDisposed || !IsHandleCreated) return;
             BeginInvoke(async () =>
             {
-                ShowToast($"🛎️ ĐƠN MỚI #{order.MaHD} từ {order.TenBan} ({order.Items.Sum(i => i.SoLuong)} món • {order.TongTien:N0} đ)!",
-                    CafeTheme.WarningAmber, "orders");
+                NotificationService.Push(
+                    $"Đơn mới #{order.MaHD} ({order.TenBan})",
+                    $"{order.Items.Sum(i => i.SoLuong)} món • {order.TongTien:N0} đ — Chờ xác nhận.",
+                    NotificationKind.Warning,
+                    "orders",
+                    playSound: true);
                 await RefreshOperationalViewsAsync();
             });
         }
@@ -519,11 +568,11 @@ namespace CafeManagementSystem.Forms.Manager
             {
                 if (evt.TrangThaiDon == OrderStatus.DaHoanThanh)
                 {
-                    ShowToast($"☕ PHA CHẾ XONG: {evt.Message}", CafeTheme.SuccessGreen, "tables");
+                    NotificationService.Push("Pha chế hoàn tất", evt.Message, NotificationKind.Success, "tables");
                 }
                 else if (evt.TrangThaiDon == OrderStatus.DaHuy)
                 {
-                    ShowToast($"⚠️ {evt.Message}", CafeTheme.EspressoMid, "orders", playSound: false);
+                    NotificationService.Push("Đơn hàng đã hủy", evt.Message, NotificationKind.Warning, "orders");
                 }
                 await RefreshOperationalViewsAsync();
             });
@@ -534,7 +583,12 @@ namespace CafeManagementSystem.Forms.Manager
             if (IsDisposed || !IsHandleCreated) return;
             BeginInvoke(async () =>
             {
-                ShowToast($"🔔 GỌI HỖ TRỢ từ {req.TenBan}: {req.NoiDungYeuCau}", CafeTheme.DangerRed, "support");
+                NotificationService.Push(
+                    $"Gọi hỗ trợ — {req.TenBan}",
+                    req.NoiDungYeuCau,
+                    NotificationKind.Urgent,
+                    "support",
+                    playSound: true);
                 await RefreshOperationalViewsAsync();
             });
         }
@@ -550,7 +604,7 @@ namespace CafeManagementSystem.Forms.Manager
             if (IsDisposed || !IsHandleCreated) return;
             BeginInvoke(async () =>
             {
-                ShowToast($"✅ THANH TOÁN: {evt.Message}", CafeTheme.SuccessGreen, "tables");
+                NotificationService.Push("Thanh toán hoàn tất", evt.Message, NotificationKind.Success, "tables");
                 await RefreshOperationalViewsAsync();
             });
         }
@@ -560,17 +614,40 @@ namespace CafeManagementSystem.Forms.Manager
             if (IsDisposed || !IsHandleCreated) return;
             BeginInvoke(() =>
             {
-                ShowToast($"🚨 KDS BÁO HẾT MÓN: {evt.Message}", CafeTheme.DangerRed, "orders");
+                NotificationService.Push("Quầy bar báo hết món", evt.Message, NotificationKind.Urgent, "orders", playSound: true);
             });
         }
 
         private void HandleLowStock(LowStockAlertDto evt)
         {
             if (IsDisposed || !IsHandleCreated) return;
+            // Theo vai trò: chỉ Quản lý (Role 1) mới cần nhận cảnh báo tồn kho quản trị
+            if (AppSession.CurrentUser?.RoleId != 1) return;
+
             BeginInvoke(async () =>
             {
-                ShowToast($"📦 {evt.Message}", CafeTheme.DangerRed, _navButtons.ContainsKey("inventory") ? "inventory" : null);
+                NotificationService.Push("Cảnh báo tồn kho thấp", evt.Message, NotificationKind.Urgent, "inventory");
                 await RefreshBadgesAsync();
+            });
+        }
+
+        private void HandleStaffStatusChanged(StaffStatusChangedEvent evt)
+        {
+            if (IsDisposed || !IsHandleCreated) return;
+            // Chỉ Quản lý (Role 1) quản lý nhân sự & chấm công
+            if (AppSession.CurrentUser?.RoleId != 1) return;
+
+            BeginInvoke(() =>
+            {
+                if (IsDisposed) return;
+                if (!string.IsNullOrWhiteSpace(evt.EventMessage) && evt.MaNV != AppSession.CurrentUser?.UserId)
+                {
+                    NotificationService.Push("Chấm công ca làm", evt.EventMessage, NotificationKind.Info, "staff");
+                }
+                if (_views.TryGetValue("staff", out var staffView) && staffView is UcAdminStaff ucStaff)
+                {
+                    ucStaff.ApplyLiveStaffStatus(evt);
+                }
             });
         }
 

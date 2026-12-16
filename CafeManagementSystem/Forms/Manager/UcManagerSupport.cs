@@ -189,10 +189,19 @@ namespace CafeManagementSystem.Forms.Manager
             bool isPayReq = req.NoiDungYeuCau.Contains("thanh toán", StringComparison.OrdinalIgnoreCase);
             Color accent = !isPending ? CafeTheme.SuccessGreen : (isPayReq ? CafeTheme.WarningAmber : CafeTheme.DangerRed);
 
-            int cw = S(396);
-            int ch = S(186);
+            int cw = S(412);
             int pad = S(16);
             int innerW = cw - pad * 2;
+
+            string formattedContent = req.NoiDungYeuCau.Contains(" • ")
+                ? string.Join("\n", req.NoiDungYeuCau.Split(" • ", StringSplitOptions.RemoveEmptyEntries).Select(p => $"• {p.Trim()}"))
+                : req.NoiDungYeuCau;
+
+            var contentFont = CafeTheme.FontBodyBold(9.8f);
+            int contentH = Math.Max(
+                S(44),
+                TextRenderer.MeasureText(formattedContent, contentFont, new Size(innerW, 0), TextFormatFlags.WordBreak).Height + S(8));
+            int ch = Math.Max(S(186), S(136) + contentH);
 
             var card = new RoundedPanel
             {
@@ -236,11 +245,12 @@ namespace CafeManagementSystem.Forms.Manager
 
             card.Controls.Add(new Label
             {
-                Text = req.NoiDungYeuCau,
-                Font = CafeTheme.FontBodyBold(10f),
+                Text = formattedContent,
+                UseMnemonic = false,
+                Font = contentFont,
                 ForeColor = CafeTheme.TextPrimary,
                 Location = new Point(pad, S(74)),
-                Size = new Size(innerW, S(48))
+                Size = new Size(innerW, contentH)
             });
 
             if (isPending)
@@ -301,10 +311,11 @@ namespace CafeManagementSystem.Forms.Manager
             var res = await ApiService.PostAsync<object, string>($"api/support/{req.MaYC}/resolve", new { });
             if (!res.Success)
             {
-                MessageBox.Show(res.Message, "Lỗi", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                NotificationService.Push("Lỗi xử lý hỗ trợ", res.Message, NotificationKind.Warning, "support");
                 return;
             }
 
+            NotificationService.Push("Đã hoàn tất hỗ trợ", res.Message, NotificationKind.Success, "support");
             _remindedIds.Remove(req.MaYC);
             await RefreshAsync();
             DataMutated?.Invoke();

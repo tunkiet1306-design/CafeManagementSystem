@@ -94,6 +94,7 @@
     {
         public int MaBan { get; set; }
         public string NoiDungYeuCau { get; set; } = string.Empty;
+        public List<string>? DanhSachYeuCau { get; set; }
     }
 
     public class SupportRequestDto

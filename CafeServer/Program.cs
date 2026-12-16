@@ -94,6 +94,7 @@ builder.Services.AddRateLimiter(options =>
 // Đăng ký các dịch vụ nghiệp vụ
 builder.Services.AddScoped<EmailService>();
 builder.Services.AddSingleton<TableSessionRegistry>();
+builder.Services.AddSingleton<StaffPresenceRegistry>();
 builder.Services.AddSingleton<VnPayService>();
 builder.Services.AddSingleton<SePayService>();
 builder.Services.AddScoped<PaymentSettlementService>();

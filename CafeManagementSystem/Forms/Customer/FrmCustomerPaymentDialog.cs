@@ -238,7 +238,7 @@ namespace CafeManagementSystem.Forms.Customer
             btnOpenVnPay.Click += (s, e) =>
             {
                 if (!PaymentHelper.TryOpenPaymentUrl(_paymentUrl, out string? err) && !string.IsNullOrEmpty(err))
-                    MessageBox.Show(err, "Không thể mở VNPAY", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    NotificationService.Push("Không thể mở cổng VNPAY", err, NotificationKind.Warning);
             };
             pnlOpenVnPaySpacer = new Panel { Dock = DockStyle.Right, Width = 6, BackColor = Color.Transparent, Visible = false };
             btnRefreshQr = new RoundedButton
@@ -410,7 +410,7 @@ namespace CafeManagementSystem.Forms.Customer
 
             if (!res.Success || res.Data == null)
             {
-                MessageBox.Show(res.Message, "Chưa thể thanh toán", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                NotificationService.Push("Chưa thể thanh toán", res.Message, NotificationKind.Warning);
                 BeginInvoke(Close);
                 return;
             }
@@ -434,8 +434,10 @@ namespace CafeManagementSystem.Forms.Customer
             try
             {
                 var res = await ApiService.PostAsync<object, string>($"api/tables/request-payment/{_maBan}", new { });
-                MessageBox.Show(res.Message, res.Success ? "Đã báo thu ngân" : "Thông báo",
-                    MessageBoxButtons.OK, res.Success ? MessageBoxIcon.Information : MessageBoxIcon.Warning);
+                NotificationService.Push(
+                    res.Success ? "Đã báo thu ngân" : "Chưa gửi được yêu cầu thanh toán",
+                    res.Message,
+                    res.Success ? NotificationKind.Success : NotificationKind.Warning);
                 if (res.Success) Close();
             }
             finally
@@ -469,7 +471,7 @@ namespace CafeManagementSystem.Forms.Customer
                     badgeAutoStatus.Text = "✕ Không tạo được mã QR";
                     badgeAutoStatus.FillColor = CafeTheme.DangerRed;
                     badgeAutoStatus.Invalidate();
-                    MessageBox.Show(res.Message, "Không thể tạo mã QR", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    NotificationService.Push("Không thể tạo mã QR", res.Message, NotificationKind.Warning);
                     return;
                 }
 
@@ -631,7 +633,10 @@ namespace CafeManagementSystem.Forms.Customer
 
             pnlSuccessOverlay.Visible = true;
             pnlSuccessOverlay.BringToFront();
-            System.Media.SystemSounds.Asterisk.Play();
+            NotificationService.Push(
+                "Thanh toán hoàn tất",
+                $"Đã thanh toán {amountText} cho {_tenBan} (Mã GD: {txCode ?? _txnRef ?? "-"}).{(receipt != null && receipt.DiemCongThem > 0 ? $" +{receipt.DiemCongThem} điểm thưởng." : "")}",
+                NotificationKind.Success);
         }
     }
 }

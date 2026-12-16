@@ -496,13 +496,13 @@ namespace CafeManagementSystem.Forms.Admin
             var res = await ApiService.PostAsync<CreateStockSlipRequest, StockSlipDto>("api/admin/inventory/slips", req);
             if (!res.Success)
             {
-                MessageBox.Show(res.Message, "Không thể lập phiếu kho", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                NotificationService.Push("Không thể lập phiếu kho", res.Message, NotificationKind.Warning, "inventory");
                 return;
             }
 
             txtSlipQty.ClearValue();
             txtSlipNote.ClearValue();
-            MessageBox.Show(res.Message, "Lập phiếu thành công", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            NotificationService.Push("Lập phiếu kho thành công", res.Message, NotificationKind.Success, "inventory");
             await LoadAllAsync();
         }
 
@@ -541,11 +541,11 @@ namespace CafeManagementSystem.Forms.Admin
 
             if (!res.Success)
             {
-                MessageBox.Show(res.Message, "Lỗi nguyên liệu", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                NotificationService.Push("Lỗi nguyên liệu", res.Message, NotificationKind.Warning, "inventory");
                 return;
             }
 
-            MessageBox.Show(res.Message, "Thành công", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            NotificationService.Push("Cập nhật nguyên liệu", res.Message, NotificationKind.Success, "inventory");
             ClearIngredientForm();
             await LoadIngredientsAsync();
         }
@@ -559,11 +559,11 @@ namespace CafeManagementSystem.Forms.Admin
             var res = await ApiService.DeleteAsync<bool>($"api/admin/inventory/ingredients/{_selectedIngId.Value}");
             if (!res.Success)
             {
-                MessageBox.Show(res.Message, "Không thể xóa", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                NotificationService.Push("Không thể xóa nguyên liệu", res.Message, NotificationKind.Warning, "inventory");
                 return;
             }
 
-            MessageBox.Show(res.Message, "Thành công", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            NotificationService.Push("Đã xóa nguyên liệu", res.Message, NotificationKind.Success, "inventory");
             ClearIngredientForm();
             await LoadIngredientsAsync();
         }

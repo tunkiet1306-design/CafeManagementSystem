@@ -23,6 +23,8 @@ namespace CafeManagementSystem.Forms.Customer
         private Label lblOrderSummary = null!;
         private Label lblUserSub = null!;
         private PillBadge badgeConn = null!;
+        private NotificationBellButton btnNotif = null!;
+        private NotificationListDrawer pnlNotifDrawer = null!;
 
         private List<CategoryDto> _categories = new();
         private List<MenuItemDto> _allMenu = new();
@@ -50,6 +52,8 @@ namespace CafeManagementSystem.Forms.Customer
             SignalRService.OnTableSessionEnded += HandleTableSessionEnded;
             SignalRService.OnTableTransferred += HandleTableTransferred;
             SignalRService.OnItemOutOfStock += HandleItemOutOfStock;
+            SignalRService.OnSupportRequestResolved += HandleSupportResolved;
+            NotificationService.OnNotificationsChanged += HandleNotificationsChanged;
             FormClosing += (s, e) => _isClosing = true;
             FormClosed += (s, e) =>
             {
@@ -60,6 +64,8 @@ namespace CafeManagementSystem.Forms.Customer
                 SignalRService.OnTableSessionEnded -= HandleTableSessionEnded;
                 SignalRService.OnTableTransferred -= HandleTableTransferred;
                 SignalRService.OnItemOutOfStock -= HandleItemOutOfStock;
+                SignalRService.OnSupportRequestResolved -= HandleSupportResolved;
+                NotificationService.OnNotificationsChanged -= HandleNotificationsChanged;
             };
         }
 
@@ -99,7 +105,7 @@ namespace CafeManagementSystem.Forms.Customer
             var hdrRight = new FlowLayoutPanel
             {
                 Dock = DockStyle.Right,
-                Width = 520,
+                Width = 670,
                 FlowDirection = FlowDirection.RightToLeft,
                 Padding = new Padding(0, 17, 20, 0),
                 BackColor = Color.Transparent,
@@ -109,7 +115,7 @@ namespace CafeManagementSystem.Forms.Customer
             var btnLogout = new RoundedButton
             {
                 Text = "Đăng xuất",
-                Size = new Size(104, 38),
+                Size = new Size(100, 38),
                 Margin = new Padding(8, 0, 0, 0),
                 NormalColor = CafeTheme.DangerRed,
                 HoverColor = Color.FromArgb(175, 48, 48)
@@ -119,7 +125,7 @@ namespace CafeManagementSystem.Forms.Customer
             var btnLeaveTable = new RoundedButton
             {
                 Text = "Đổi bàn",
-                Size = new Size(96, 38),
+                Size = new Size(92, 38),
                 Margin = new Padding(8, 0, 0, 0),
                 NormalColor = CafeTheme.EspressoMid,
                 HoverColor = CafeTheme.CoffeePrimary,
@@ -131,7 +137,7 @@ namespace CafeManagementSystem.Forms.Customer
             var btnPay = new RoundedButton
             {
                 Text = "Thanh toán",
-                Size = new Size(128, 38),
+                Size = new Size(118, 38),
                 Margin = new Padding(8, 0, 0, 0),
                 NormalColor = CafeTheme.InfoBlue,
                 HoverColor = Color.FromArgb(32, 86, 145)
@@ -141,8 +147,8 @@ namespace CafeManagementSystem.Forms.Customer
             var btnSupport = new RoundedButton
             {
                 Text = "Gọi phục vụ",
-                Size = new Size(124, 38),
-                Margin = new Padding(0),
+                Size = new Size(118, 38),
+                Margin = new Padding(8, 0, 0, 0),
                 NormalColor = CafeTheme.WarningAmber,
                 HoverColor = Color.FromArgb(185, 108, 32)
             };
@@ -152,7 +158,15 @@ namespace CafeManagementSystem.Forms.Customer
                 dlg.ShowDialog(this);
             };
 
-            hdrRight.Controls.AddRange(new Control[] { btnLogout, btnLeaveTable, btnPay, btnSupport });
+            btnNotif = new NotificationBellButton("🔔 Thông báo")
+            {
+                Size = new Size(140, 38),
+                Margin = new Padding(0),
+                UnreadCount = NotificationService.UnreadCount
+            };
+            btnNotif.Click += (s, e) => ToggleNotificationDrawer();
+
+            hdrRight.Controls.AddRange(new Control[] { btnLogout, btnLeaveTable, btnPay, btnSupport, btnNotif });
             header.Controls.AddRange(new Control[] { lblBrand, lblUserSub, hdrRight });
 
             // ================= 2. TAB NAVIGATION BAR =================
@@ -373,11 +387,26 @@ namespace CafeManagementSystem.Forms.Customer
             pnlTrackView.Controls.Add(flpOrders);
             pnlTrackView.Controls.Add(trackTop);
 
+            pnlNotifDrawer = new NotificationListDrawer(tab =>
+            {
+                if (tab == "track")
+                {
+                    SwitchTab(false);
+                    _ = LoadMyOrdersAsync();
+                }
+            });
+            pnlNotifDrawer.Anchor = AnchorStyles.Top | AnchorStyles.Right;
+
             // Gắn các vùng vào Form
             Controls.Add(pnlMenuView);
             Controls.Add(pnlTrackView);
             Controls.Add(tabBar);
             Controls.Add(header);
+            Controls.Add(pnlNotifDrawer);
+            pnlNotifDrawer.BringToFront();
+
+            Resize += (s, e) => PositionNotifDrawer();
+            PositionNotifDrawer();
 
             SwitchTab(!_startOnTrackingTab);
             RenderCart();
@@ -762,14 +791,14 @@ namespace CafeManagementSystem.Forms.Customer
 
                 if (!res.Success)
                 {
-                    MessageBox.Show(res.Message, "Không thể đặt món", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    NotificationService.Push("Không thể đặt món", res.Message, NotificationKind.Warning);
                     await InitializeDataAsync();
                     return;
                 }
 
                 _cart.Clear();
                 RenderCart();
-                MessageBox.Show(res.Message, "Đặt món thành công", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                NotificationService.Push("Đặt món thành công", res.Message, NotificationKind.Success, "track");
 
                 if (_isClosing || IsDisposed || Disposing) return;
 
@@ -949,12 +978,13 @@ namespace CafeManagementSystem.Forms.Customer
                 };
                 btnCancel.Click += async (s, e) =>
                 {
-                    if (MessageBox.Show($"Bạn có chắc muốn hủy đơn hàng #{order.MaHD}?", "Xác nhận hủy đơn",
-                        MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
-
+                    btnCancel.Enabled = false;
                     var res = await ApiService.PostAsync<object, string>($"api/orders/cancel-by-customer/{order.MaHD}", new { });
-                    MessageBox.Show(res.Message, res.Success ? "Đã hủy đơn" : "Không thể hủy",
-                        MessageBoxButtons.OK, res.Success ? MessageBoxIcon.Information : MessageBoxIcon.Warning);
+                    NotificationService.Push(
+                        res.Success ? $"Đã hủy đơn #{order.MaHD}" : "Không thể hủy đơn",
+                        res.Message,
+                        res.Success ? NotificationKind.Info : NotificationKind.Warning,
+                        "track");
                     await LoadMyOrdersAsync();
                 };
                 card.Controls.Add(btnCancel);
@@ -963,12 +993,75 @@ namespace CafeManagementSystem.Forms.Customer
             return card;
         }
 
+        private void PositionNotifDrawer()
+        {
+            if (pnlNotifDrawer == null || IsDisposed) return;
+            int w = Math.Min(420, Math.Max(320, ClientSize.Width - 40));
+            int h = Math.Min(500, Math.Max(280, ClientSize.Height - 110));
+            pnlNotifDrawer.Size = new Size(w, h);
+            pnlNotifDrawer.Location = new Point(ClientSize.Width - w - 18, 78);
+        }
+
+        private void ToggleNotificationDrawer()
+        {
+            PositionNotifDrawer();
+            pnlNotifDrawer.Toggle();
+            btnNotif.UnreadCount = NotificationService.UnreadCount;
+        }
+
+        private void HandleNotificationsChanged()
+        {
+            if (!IsHandleCreated || IsDisposed) return;
+            BeginInvoke(() =>
+            {
+                if (IsDisposed) return;
+                btnNotif.UnreadCount = NotificationService.UnreadCount;
+                if (pnlNotifDrawer.Visible)
+                    pnlNotifDrawer.RenderItems();
+            });
+        }
+
+        private void HandleSupportResolved(SupportResolvedEvent evt)
+        {
+            if (!IsHandleCreated || IsDisposed || _isClosing) return;
+            if (evt.MaBan != AppSession.CurrentTableId) return;
+
+            BeginInvoke(() =>
+            {
+                if (IsDisposed || _isClosing) return;
+                NotificationService.Push(
+                    "Đã xử lý yêu cầu hỗ trợ",
+                    $"Nhân viên đã tiếp nhận và hoàn tất yêu cầu hỗ trợ #{evt.MaYC} tại {evt.TenBan}.",
+                    NotificationKind.Success);
+            });
+        }
+
         private void HandleOrderStatusChanged(OrderStatusChangedEvent evt)
         {
             if (!IsHandleCreated || IsDisposed) return;
             if (evt.MaBan != AppSession.CurrentTableId) return;
 
-            BeginInvoke(async () => await LoadMyOrdersAsync());
+            BeginInvoke(async () =>
+            {
+                if (!string.IsNullOrWhiteSpace(evt.Message) && evt.TrangThaiDon != OrderStatus.DaThanhToan)
+                {
+                    var kind = evt.TrangThaiDon switch
+                    {
+                        OrderStatus.DaHoanThanh => NotificationKind.Success,
+                        OrderStatus.DaHuy => NotificationKind.Warning,
+                        _ => NotificationKind.Info
+                    };
+                    string title = evt.TrangThaiDon switch
+                    {
+                        OrderStatus.DangPhaChe => $"Đơn #{evt.MaHD} đang pha chế",
+                        OrderStatus.DaHoanThanh => $"Đơn #{evt.MaHD} đã pha xong",
+                        OrderStatus.DaHuy => $"Đơn #{evt.MaHD} đã hủy",
+                        _ => $"Cập nhật đơn #{evt.MaHD}"
+                    };
+                    NotificationService.Push(title, evt.Message, kind, "track");
+                }
+                await LoadMyOrdersAsync();
+            });
         }
 
         private void HandleMenuRefreshed()
@@ -997,13 +1090,12 @@ namespace CafeManagementSystem.Forms.Customer
             {
                 if (_isClosing || IsDisposed) return;
                 _isClosing = true;
-                MessageBox.Show(
+                NotificationService.Push(
+                    "Phiên bàn đã kết thúc",
                     string.IsNullOrWhiteSpace(evt.Reason)
                         ? $"Quầy đã giải phóng {evt.TenBan}. Phiên đặt món đã kết thúc."
                         : evt.Reason,
-                    "Phiên bàn đã kết thúc",
-                    MessageBoxButtons.OK,
-                    MessageBoxIcon.Information);
+                    NotificationKind.Info);
 
                 if (!IsDisposed)
                 {
@@ -1036,11 +1128,11 @@ namespace CafeManagementSystem.Forms.Customer
 
                 await LoadMyOrdersAsync();
 
-                if (!_isInPaymentDialog && !IsDisposed)
-                {
-                    MessageBox.Show(evt.Message, evt.IsMerge ? "Đã gộp bàn" : "Đã chuyển bàn",
-                        MessageBoxButtons.OK, MessageBoxIcon.Information);
-                }
+                NotificationService.Push(
+                    evt.IsMerge ? "Đã gộp bàn" : "Đã chuyển bàn",
+                    evt.Message,
+                    NotificationKind.Info,
+                    "track");
             });
         }
 
@@ -1053,11 +1145,11 @@ namespace CafeManagementSystem.Forms.Customer
             {
                 if (_isClosing || IsDisposed) return;
                 await InitializeDataAsync();
-                MessageBox.Show(
-                    evt.Message + "\n\nQuý khách vui lòng chọn món khác trên thực đơn nhé!",
+                NotificationService.Push(
                     "Thông báo hết món",
-                    MessageBoxButtons.OK,
-                    MessageBoxIcon.Warning);
+                    evt.Message + " Quý khách vui lòng chọn món khác trên thực đơn nhé!",
+                    NotificationKind.Warning,
+                    "track");
             });
         }
 
@@ -1075,19 +1167,17 @@ namespace CafeManagementSystem.Forms.Customer
                     lblUserSub.Text = $"{AppSession.CurrentTableName}  •  {AppSession.CurrentUser.FullName} ({AppSession.CurrentUser.DiemTichLuy} điểm • {AppSession.CurrentUser.HangThanhVien})";
                 }
 
-                // Nếu hộp thoại thanh toán tại bàn đang mở -> để hộp thoại tự hiển thị màn hình Thành công, tránh trùng hộp thoại
+                // Nếu hộp thoại thanh toán tại bàn đang mở -> để hộp thoại tự hiển thị màn hình Thành công & ghi log
                 if (_isInPaymentDialog) return;
 
                 string pts = evt.Receipt != null && evt.Receipt.DiemCongThem > 0
-                    ? $"\nĐiểm thưởng cộng thêm: +{evt.Receipt.DiemCongThem} điểm (Tổng: {evt.Receipt.TongDiemMoi} điểm • {evt.Receipt.HangThanhVienMoi})."
+                    ? $" (+{evt.Receipt.DiemCongThem} điểm • Tổng {evt.Receipt.TongDiemMoi} điểm • {evt.Receipt.HangThanhVienMoi})"
                     : "";
 
-                MessageBox.Show(
-                    $"Cảm ơn Quý khách đã thanh toán {evt.TongThanhToan:N0} đ ({evt.PhuongThucTT})!{pts}\n" +
-                    "Bạn có thể chọn bàn mới để tiếp tục đặt món bất cứ lúc nào!",
+                NotificationService.Push(
                     "Thanh toán hoàn tất",
-                    MessageBoxButtons.OK,
-                    MessageBoxIcon.Information);
+                    $"Cảm ơn Quý khách đã thanh toán {evt.TongThanhToan:N0} đ ({evt.PhuongThucTT})!{pts}",
+                    NotificationKind.Success);
 
                 if (evt.TableReleased)
                 {
@@ -1133,7 +1223,7 @@ namespace CafeManagementSystem.Forms.Customer
                     if (_isClosing || IsDisposed || Disposing) return;
                     if (!res.Success)
                     {
-                        MessageBox.Show(res.Message, "Không thể rời bàn", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                        NotificationService.Push("Không thể rời bàn", res.Message, NotificationKind.Warning);
                         return;
                     }
                 }

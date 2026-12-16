@@ -26,6 +26,7 @@ namespace CafeManagementSystem.Services
             AccessToken = null;
             CurrentTableId = null;
             CurrentTableName = null;
+            NotificationService.Clear();
         }
     }
 }

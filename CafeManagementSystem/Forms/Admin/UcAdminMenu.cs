@@ -848,11 +848,11 @@ namespace CafeManagementSystem.Forms.Admin
             if (!res.Success)
             {
                 _suppressRefreshUntilUtc = DateTime.MinValue;
-                MessageBox.Show(res.Message, "Thao tác thất bại", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                NotificationService.Push("Lưu món thất bại", res.Message, NotificationKind.Warning, "menu");
                 return;
             }
 
-            MessageBox.Show(res.Message, "Thành công", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            NotificationService.Push("Cập nhật thực đơn", res.Message, NotificationKind.Success, "menu");
             ClearItemForm();
             await LoadItemsAsync();
         }
@@ -874,11 +874,11 @@ namespace CafeManagementSystem.Forms.Admin
             if (!res.Success)
             {
                 _suppressRefreshUntilUtc = DateTime.MinValue;
-                MessageBox.Show(res.Message, "Lỗi", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                NotificationService.Push("Lỗi xóa món", res.Message, NotificationKind.Warning, "menu");
                 return;
             }
 
-            MessageBox.Show(res.Message, "Kết quả", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            NotificationService.Push("Đã cập nhật món", res.Message, NotificationKind.Success, "menu");
             ClearItemForm();
             await LoadItemsAsync();
         }
@@ -913,11 +913,11 @@ namespace CafeManagementSystem.Forms.Admin
             if (!res.Success)
             {
                 _suppressRefreshUntilUtc = DateTime.MinValue;
-                MessageBox.Show(res.Message, "Lỗi danh mục", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                NotificationService.Push("Lỗi danh mục", res.Message, NotificationKind.Warning, "menu");
                 return;
             }
 
-            MessageBox.Show(res.Message, "Thành công", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            NotificationService.Push("Cập nhật danh mục", res.Message, NotificationKind.Success, "menu");
             await LoadCategoriesAsync();
             await LoadItemsAsync();
         }
@@ -933,11 +933,11 @@ namespace CafeManagementSystem.Forms.Admin
             if (!res.Success)
             {
                 _suppressRefreshUntilUtc = DateTime.MinValue;
-                MessageBox.Show(res.Message, "Không thể xóa", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                NotificationService.Push("Không thể xóa danh mục", res.Message, NotificationKind.Warning, "menu");
                 return;
             }
 
-            MessageBox.Show(res.Message, "Thành công", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            NotificationService.Push("Đã xóa danh mục", res.Message, NotificationKind.Success, "menu");
             await LoadCategoriesAsync();
         }
 
@@ -1051,11 +1051,11 @@ namespace CafeManagementSystem.Forms.Admin
             if (!res.Success)
             {
                 _suppressRefreshUntilUtc = DateTime.MinValue;
-                MessageBox.Show(res.Message, "Lỗi lưu công thức", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                NotificationService.Push("Lỗi lưu công thức", res.Message, NotificationKind.Warning, "menu");
                 return;
             }
 
-            MessageBox.Show($"Đã lưu công thức định lượng cho món '{dish.TenMon}'.", "Thành công", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            NotificationService.Push("Đã lưu công thức", $"Đã lưu công thức định lượng cho món '{dish.TenMon}'.", NotificationKind.Success, "menu");
         }
 
         private async Task SaveToppingAsync(bool isNew)
@@ -1082,7 +1082,7 @@ namespace CafeManagementSystem.Forms.Admin
             if (!res.Success)
             {
                 _suppressRefreshUntilUtc = DateTime.MinValue;
-                MessageBox.Show(res.Message, "Lỗi topping", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                NotificationService.Push("Lỗi topping", res.Message, NotificationKind.Warning, "menu");
                 return;
             }
 
@@ -1091,7 +1091,7 @@ namespace CafeManagementSystem.Forms.Admin
                 _toppingFormCleared = false;
                 _editingToppingId = res.Data.MaTopping;
             }
-            MessageBox.Show(res.Message, "Thành công", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            NotificationService.Push("Cập nhật topping", res.Message, NotificationKind.Success, "menu");
             await LoadToppingsAsync();
         }
 
@@ -1106,14 +1106,13 @@ namespace CafeManagementSystem.Forms.Admin
             if (!res.Success)
             {
                 _suppressRefreshUntilUtc = DateTime.MinValue;
-                MessageBox.Show(res.Message, "Lỗi", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                NotificationService.Push("Lỗi xóa topping", res.Message, NotificationKind.Warning, "menu");
                 return;
             }
 
             ClearToppingForm();
             await LoadToppingsAsync();
-            MessageBox.Show(string.IsNullOrWhiteSpace(res.Message) ? "Đã xóa topping." : res.Message,
-                "Thành công", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            NotificationService.Push("Đã xóa topping", string.IsNullOrWhiteSpace(res.Message) ? "Đã xóa topping." : res.Message, NotificationKind.Success, "menu");
         }
 
         private async Task SaveToppingRecipeAsync()
@@ -1134,11 +1133,11 @@ namespace CafeManagementSystem.Forms.Admin
             if (!res.Success)
             {
                 _suppressRefreshUntilUtc = DateTime.MinValue;
-                MessageBox.Show(res.Message, "Lỗi lưu định lượng", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                NotificationService.Push("Lỗi lưu định lượng", res.Message, NotificationKind.Warning, "menu");
                 return;
             }
 
-            MessageBox.Show("Đã lưu định lượng nguyên liệu cho topping.", "Thành công", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            NotificationService.Push("Đã lưu định lượng topping", "Đã lưu định lượng nguyên liệu cho topping.", NotificationKind.Success, "menu");
         }
     }
 }

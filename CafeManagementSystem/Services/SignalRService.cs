@@ -26,6 +26,7 @@ namespace CafeManagementSystem.Services
         public static event Action<ItemOutOfStockEvent>? OnItemOutOfStock;
         public static event Action<TableSessionEndedEvent>? OnTableSessionEnded;
         public static event Action<TableTransferredEvent>? OnTableTransferred;
+        public static event Action<StaffStatusChangedEvent>? OnStaffStatusChanged;
         public static event Action<bool, string>? OnConnectionStateChanged;
 
         public static async Task<(bool Success, string Message)> ConnectAsync(string roleGroup)
@@ -109,6 +110,7 @@ namespace CafeManagementSystem.Services
                 Connection.On<ItemOutOfStockEvent>(SignalREvents.NotifyItemOutOfStock, evt => OnItemOutOfStock?.Invoke(evt));
                 Connection.On<TableSessionEndedEvent>(SignalREvents.NotifyTableSessionEnded, evt => OnTableSessionEnded?.Invoke(evt));
                 Connection.On<TableTransferredEvent>(SignalREvents.NotifyTableTransferred, evt => OnTableTransferred?.Invoke(evt));
+                Connection.On<StaffStatusChangedEvent>(SignalREvents.StaffStatusChanged, evt => OnStaffStatusChanged?.Invoke(evt));
 
                 await Connection.StartAsync();
                 await Connection.InvokeAsync("JoinRoleGroup", roleGroup);

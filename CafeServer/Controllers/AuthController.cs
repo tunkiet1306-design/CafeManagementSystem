@@ -1,4 +1,5 @@
 ﻿using CafeServer.Data;
+using CafeServer.Hubs;
 using CafeServer.Models;
 using CafeServer.Services;
 using CafeShared.Constants;
@@ -6,6 +7,7 @@ using CafeShared.DTOs;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.RateLimiting;
+using Microsoft.AspNetCore.SignalR;
 using Microsoft.EntityFrameworkCore;
 using System.Collections.Concurrent;
 using System.Text.RegularExpressions;
@@ -13,7 +15,6 @@ using System.Text.RegularExpressions;
 namespace CafeServer.Controllers
 {
     [ApiController]
-    [AllowAnonymous]
     [Route("api/[controller]")]
     public class AuthController : ControllerBase
     {
@@ -23,15 +24,25 @@ namespace CafeServer.Controllers
         private readonly CafeDbContext _db;
         private readonly EmailService _emailService;
         private readonly JwtTokenService _jwt;
+        private readonly StaffPresenceRegistry _staffPresence;
+        private readonly IHubContext<CafeHub> _hub;
 
-        public AuthController(CafeDbContext db, EmailService emailService, JwtTokenService jwt)
+        public AuthController(
+            CafeDbContext db,
+            EmailService emailService,
+            JwtTokenService jwt,
+            StaffPresenceRegistry staffPresence,
+            IHubContext<CafeHub> hub)
         {
             _db = db;
             _emailService = emailService;
             _jwt = jwt;
+            _staffPresence = staffPresence;
+            _hub = hub;
         }
 
         [HttpPost("login")]
+        [AllowAnonymous]
         [EnableRateLimiting("AuthStrict")]
         public async Task<IActionResult> Login([FromBody] LoginRequest req)
         {
@@ -72,7 +83,9 @@ namespace CafeServer.Controllers
                         SDT = staff.SDT,
                         SignalRGroup = group,
                         AccessToken = staffToken,
-                        TokenExpiresAt = staffExp
+                        TokenExpiresAt = staffExp,
+                        CaLamViec = staff.CaLamViec,
+                        LuongTheoCa = staff.LuongTheoCa
                     }, $"Chào mừng {staff.HoTen}!"));
                 }
 
@@ -165,7 +178,9 @@ namespace CafeServer.Controllers
                     SDT = nv.SDT,
                     SignalRGroup = SignalREvents.GroupQuanLy,
                     AccessToken = token,
-                    TokenExpiresAt = exp
+                    TokenExpiresAt = exp,
+                    CaLamViec = nv.CaLamViec,
+                    LuongTheoCa = nv.LuongTheoCa
                 }, $"Đăng nhập {nv.ChucVu} thành công!"));
             }
 
@@ -184,14 +199,52 @@ namespace CafeServer.Controllers
                     SDT = nv.SDT,
                     SignalRGroup = SignalREvents.GroupKDS,
                     AccessToken = token,
-                    TokenExpiresAt = exp
+                    TokenExpiresAt = exp,
+                    CaLamViec = nv.CaLamViec,
+                    LuongTheoCa = nv.LuongTheoCa
                 }, "Đăng nhập màn hình Pha chế (KDS) thành công!"));
             }
 
             return BadRequest(ApiResponse<LoginResponse>.Fail("Chế độ thiết bị không hợp lệ."));
         }
 
+        [HttpPost("logout")]
+        [Authorize]
+        public async Task<IActionResult> Logout([FromBody] LogoutRequest? req = null)
+        {
+            if (CallerClaimsHelper.IsStaff(User) && CallerClaimsHelper.GetUserId(User) is int maNV)
+            {
+                bool becameOffline = _staffPresence.MarkLoggedOut(maNV, req?.ConnectionId);
+                bool stillOnline = _staffPresence.IsOnline(maNV);
+
+                if (becameOffline || !stillOnline)
+                {
+                    var nv = await _db.NhanViens.AsNoTracking().FirstOrDefaultAsync(x => x.MaNV == maNV);
+                    if (nv != null)
+                    {
+                        bool isInShift = await _db.ChamCongCas.AsNoTracking()
+                            .AnyAsync(c => c.MaNV == maNV && c.ThoiGianCheckOut == null);
+
+                        await _hub.Clients.Group(SignalREvents.GroupQuanLy).SendAsync(SignalREvents.StaffStatusChanged, new StaffStatusChangedEvent
+                        {
+                            MaNV = nv.MaNV,
+                            HoTen = nv.HoTen,
+                            TrangThai = nv.TrangThai,
+                            IsOnline = stillOnline,
+                            IsInShift = isInShift,
+                            ActivityStatusText = StaffPresenceRegistry.ComputeActivityStatus(nv.TrangThai, stillOnline, isInShift),
+                            EventMessage = null,
+                            Timestamp = DateTime.Now
+                        });
+                    }
+                }
+            }
+
+            return Ok(ApiResponse<string>.Ok("OK", "Đã đăng xuất."));
+        }
+
         [HttpPost("send-otp")]
+        [AllowAnonymous]
         [EnableRateLimiting("AuthStrict")]
         public async Task<IActionResult> SendOtp([FromBody] SendOtpRequest req)
         {
@@ -245,6 +298,7 @@ namespace CafeServer.Controllers
         }
 
         [HttpPost("register")]
+        [AllowAnonymous]
         [EnableRateLimiting("AuthStrict")]
         public async Task<IActionResult> Register([FromBody] RegisterRequest req)
         {
@@ -285,6 +339,7 @@ namespace CafeServer.Controllers
         }
 
         [HttpPost("reset-password")]
+        [AllowAnonymous]
         [EnableRateLimiting("AuthStrict")]
         public async Task<IActionResult> ResetPassword([FromBody] ResetPasswordRequest req)
         {

@@ -490,6 +490,15 @@ namespace CafeManagementSystem.Forms.Auth
                     managerForm.ShowDialog();
                 }
 
+                try
+                {
+                    await ApiService.PostAsync<LogoutRequest, string>("api/auth/logout", new LogoutRequest
+                    {
+                        ConnectionId = SignalRService.Connection?.ConnectionId
+                    });
+                }
+                catch { }
+
                 await SignalRService.DisconnectAsync();
                 AppSession.Clear();
                 txtPassword.ClearValue();

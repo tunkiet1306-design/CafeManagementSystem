@@ -1,0 +1,837 @@
+using CafeManagementSystem.Services;
+using CafeManagementSystem.UI;
+using CafeShared.Constants;
+using CafeShared.DTOs;
+using FlashCap;
+using System.Drawing.Drawing2D;
+using System.Drawing.Imaging;
+
+namespace CafeManagementSystem.Forms.Staff
+{
+    public class FrmShiftCheckInDialog : Form
+    {
+        private readonly bool _isCheckOut;
+        private readonly StaffCurrentShiftDto _shiftState;
+
+        private ComboBox? cboShift;
+        private ComboBox cboCamera = null!;
+        private PictureBox picCamera = null!;
+        private PillBadge badgeFaceState = null!;
+        private Label lblCameraInfo = null!;
+        private Label lblInlineError = null!;
+        private ModernTextBox txtNote = null!;
+        private RoundedButton btnCapture = null!;
+        private RoundedButton btnRetake = null!;
+        private RoundedButton btnPickFile = null!;
+        private RoundedButton btnSubmit = null!;
+
+        private List<CaptureDeviceDescriptor> _cameras = new();
+        private CaptureDevice? _device;
+        private Bitmap? _liveFrame;
+        private Bitmap? _capturedFrame;
+        private string? _capturedBase64;
+        private volatile bool _isClosing;
+        private volatile bool _isCaptured;
+        private volatile bool _faceDetected;
+        private int _uiUpdatePending;
+
+        public ShiftAttendanceDto? CompletedRecord { get; private set; }
+
+        public FrmShiftCheckInDialog(StaffCurrentShiftDto shiftState, bool isCheckOut)
+        {
+            _shiftState = shiftState;
+            _isCheckOut = isCheckOut;
+            DoubleBuffered = true;
+            BuildUI();
+
+            Shown += async (s, e) => await InitializeCamerasAsync();
+            FormClosing += FrmShiftCheckInDialog_FormClosing;
+        }
+
+        private void BuildUI()
+        {
+            SuspendLayout();
+
+            var user = AppSession.CurrentUser!;
+            Text = _isCheckOut
+                ? "Xác nhận tan ca (Check-out khuôn mặt) — The UIT Coffee"
+                : "Xác nhận vô ca (Check-in khuôn mặt) — The UIT Coffee";
+            ClientSize = new Size(760, 560);
+            StartPosition = FormStartPosition.CenterParent;
+            FormBorderStyle = FormBorderStyle.FixedDialog;
+            MaximizeBox = false;
+            MinimizeBox = false;
+            BackColor = CafeTheme.CreamBg;
+            Font = CafeTheme.FontBody(10f);
+
+            // Header
+            var header = new Panel { Dock = DockStyle.Top, Height = 72, BackColor = CafeTheme.EspressoDark };
+            header.Controls.Add(new Label
+            {
+                Text = _isCheckOut ? "XÁC NHẬN TAN CA — CHỤP KHUÔN MẶT CHECK-OUT" : "XÁC NHẬN VÔ CA — CHỤP KHUÔN MẶT CHECK-IN",
+                Font = CafeTheme.FontHeading(13.5f),
+                ForeColor = Color.White,
+                Location = new Point(22, 11),
+                AutoSize = true
+            });
+            header.Controls.Add(new Label
+            {
+                Text = $"{user.FullName} ({user.RoleName})  •  Lương cố định: {_shiftState.LuongTheoCa:N0} đ/ca  •  {DateTime.Now:HH:mm dd/MM/yyyy}",
+                Font = CafeTheme.FontSmall(8.8f),
+                ForeColor = CafeTheme.CaramelAccent,
+                Location = new Point(22, 41),
+                Size = new Size(710, 20)
+            });
+
+            // Main 2-column layout
+            var body = new TableLayoutPanel
+            {
+                Dock = DockStyle.Fill,
+                Padding = new Padding(18, 14, 18, 18),
+                ColumnCount = 2,
+                RowCount = 1,
+                BackColor = CafeTheme.CreamBg
+            };
+            body.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 58f));
+            body.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 42f));
+
+            // LEFT: Camera preview & face overlay
+            var camCard = new RoundedPanel
+            {
+                Dock = DockStyle.Fill,
+                Margin = new Padding(0, 0, 12, 0),
+                Padding = new Padding(14),
+                BorderRadius = 14,
+                FillColor = Color.White,
+                BorderColor = CafeTheme.BorderNormal
+            };
+
+            var camTop = new Panel { Dock = DockStyle.Top, Height = 36, BackColor = Color.Transparent };
+            camTop.Controls.Add(new Label
+            {
+                Text = "Camera:",
+                Font = CafeTheme.FontBodyBold(9f),
+                ForeColor = CafeTheme.TextPrimary,
+                Location = new Point(0, 6),
+                AutoSize = true
+            });
+            cboCamera = new ComboBox
+            {
+                Location = new Point(66, 3),
+                Size = new Size(310, 28),
+                DropDownStyle = ComboBoxStyle.DropDownList,
+                Font = CafeTheme.FontSmall(8.8f)
+            };
+            cboCamera.SelectedIndexChanged += async (s, e) =>
+            {
+                if (!_isClosing && !_isCaptured && cboCamera.SelectedIndex >= 0 && cboCamera.SelectedIndex < _cameras.Count)
+                    await StartCameraAsync(_cameras[cboCamera.SelectedIndex]);
+            };
+            camTop.Controls.Add(cboCamera);
+
+            var camBottom = new Panel { Dock = DockStyle.Bottom, Height = 92, Padding = new Padding(0, 8, 0, 0), BackColor = Color.Transparent };
+            badgeFaceState = new PillBadge
+            {
+                Text = "● Đang khởi động camera nhận diện khuôn mặt...",
+                Dock = DockStyle.Top,
+                Height = 28,
+                FillColor = CafeTheme.InfoBlue,
+                Font = CafeTheme.FontBodyBold(8.6f)
+            };
+
+            var btnRow = new Panel { Dock = DockStyle.Bottom, Height = 44, BackColor = Color.Transparent };
+            btnCapture = new RoundedButton
+            {
+                Text = "Chụp khuôn mặt",
+                Location = new Point(0, 2),
+                Size = new Size(150, 40),
+                NormalColor = CafeTheme.CoffeePrimary,
+                HoverColor = CafeTheme.CoffeeHover,
+                Font = CafeTheme.FontBodyBold(9.2f),
+                Enabled = false
+            };
+            btnCapture.Click += (s, e) => CaptureCurrentFrame();
+
+            btnRetake = new RoundedButton
+            {
+                Text = "Chụp lại",
+                Location = new Point(158, 2),
+                Size = new Size(92, 40),
+                NormalColor = CafeTheme.EspressoMid,
+                HoverColor = CafeTheme.CoffeePrimary,
+                Font = CafeTheme.FontBodyBold(9f),
+                Visible = false
+            };
+            btnRetake.Click += async (s, e) => await RetakeAsync();
+
+            btnPickFile = new RoundedButton
+            {
+                Text = "Chọn ảnh từ máy",
+                Location = new Point(258, 2),
+                Size = new Size(134, 40),
+                NormalColor = CafeTheme.CreamBg,
+                HoverColor = CafeTheme.BorderNormal,
+                ForeColor = CafeTheme.EspressoDark,
+                BorderColor = CafeTheme.BorderNormal,
+                BorderThickness = 1f,
+                Font = CafeTheme.FontSmall(8.6f)
+            };
+            btnPickFile.Click += (s, e) => PickPhotoFromFile();
+
+            btnRow.Controls.AddRange(new Control[] { btnCapture, btnRetake, btnPickFile });
+            camBottom.Controls.Add(btnRow);
+            camBottom.Controls.Add(badgeFaceState);
+
+            picCamera = new PictureBox
+            {
+                Dock = DockStyle.Fill,
+                BackColor = Color.FromArgb(28, 22, 19),
+                SizeMode = PictureBoxSizeMode.Zoom
+            };
+            picCamera.Paint += PicCamera_Paint;
+
+            camCard.Controls.Add(picCamera);
+            camCard.Controls.Add(camBottom);
+            camCard.Controls.Add(camTop);
+
+            // RIGHT: Shift details & Confirm action
+            var infoCard = new RoundedPanel
+            {
+                Dock = DockStyle.Fill,
+                Padding = new Padding(16),
+                BorderRadius = 14,
+                FillColor = Color.White,
+                BorderColor = CafeTheme.BorderNormal
+            };
+
+            int y = 14;
+            infoCard.Controls.Add(new Label
+            {
+                Text = _isCheckOut ? "THÔNG TIN TAN CA" : "THÔNG TIN CA LÀM VIỆC",
+                Font = CafeTheme.FontSubHeading(10.5f),
+                ForeColor = CafeTheme.EspressoDark,
+                Location = new Point(16, y),
+                AutoSize = true
+            });
+            y += 32;
+
+            if (!_isCheckOut)
+            {
+                infoCard.Controls.Add(new Label
+                {
+                    Text = "Chọn ca làm việc hôm nay:",
+                    Font = CafeTheme.FontBodyBold(9.2f),
+                    ForeColor = CafeTheme.TextPrimary,
+                    Location = new Point(16, y),
+                    AutoSize = true
+                });
+                y += 24;
+
+                cboShift = new ComboBox
+                {
+                    Location = new Point(16, y),
+                    Size = new Size(258, 32),
+                    DropDownStyle = ComboBoxStyle.DropDownList,
+                    Font = CafeTheme.FontBody(9.6f)
+                };
+                foreach (var def in ShiftSchedules.All)
+                    cboShift.Items.Add(def.DisplayLabel);
+
+                int defaultIdx = Array.FindIndex(ShiftSchedules.All, d => d.Name.Equals(_shiftState.DefaultShiftName, StringComparison.OrdinalIgnoreCase));
+                cboShift.SelectedIndex = defaultIdx >= 0 ? defaultIdx : 0;
+                infoCard.Controls.Add(cboShift);
+                y += 42;
+            }
+            else if (_shiftState.ActiveShift != null)
+            {
+                var active = _shiftState.ActiveShift;
+                var activeBox = new RoundedPanel
+                {
+                    Location = new Point(16, y),
+                    Size = new Size(258, 92),
+                    BorderRadius = 10,
+                    FillColor = CafeTheme.CreamBg,
+                    BorderColor = CafeTheme.BorderNormal
+                };
+                activeBox.Controls.Add(new Label
+                {
+                    Text = $"{active.TenCa} ({active.GioBatDauCa} - {active.GioKetThucCa})",
+                    Font = CafeTheme.FontBodyBold(9.8f),
+                    ForeColor = CafeTheme.EspressoDark,
+                    Location = new Point(12, 10),
+                    Size = new Size(234, 22)
+                });
+                activeBox.Controls.Add(new Label
+                {
+                    Text = $"Vào ca lúc: {active.ThoiGianCheckIn:HH:mm:ss dd/MM/yyyy}",
+                    Font = CafeTheme.FontSmall(8.6f),
+                    ForeColor = CafeTheme.TextPrimary,
+                    Location = new Point(12, 36),
+                    Size = new Size(234, 20)
+                });
+                activeBox.Controls.Add(new Label
+                {
+                    Text = $"Check-in: {active.TrangThaiCheckIn} • Lương ca: {active.LuongCa:N0} đ",
+                    Font = CafeTheme.FontSmall(8.4f),
+                    ForeColor = CafeTheme.SuccessGreen,
+                    Location = new Point(12, 60),
+                    Size = new Size(234, 20)
+                });
+                infoCard.Controls.Add(activeBox);
+                y += 104;
+            }
+
+            // Policy note card
+            var noteBox = new RoundedPanel
+            {
+                Location = new Point(16, y),
+                Size = new Size(258, 98),
+                BorderRadius = 10,
+                FillColor = Color.FromArgb(245, 249, 255),
+                BorderColor = Color.FromArgb(196, 218, 244)
+            };
+            noteBox.Controls.Add(new Label
+            {
+                Text = "Lưu ý tính lương theo ca:",
+                Font = CafeTheme.FontBodyBold(8.8f),
+                ForeColor = CafeTheme.InfoBlue,
+                Location = new Point(10, 8),
+                AutoSize = true
+            });
+            noteBox.Controls.Add(new Label
+            {
+                Text = "Tiền lương được tính cố định theo mỗi ca xác nhận vô ca. Ảnh & giờ check-in/out chỉ dùng để Quản lý kiểm tra đi sớm/trễ xét thưởng cuối tháng.",
+                Font = CafeTheme.FontSmall(8.2f),
+                ForeColor = CafeTheme.TextPrimary,
+                Location = new Point(10, 28),
+                Size = new Size(238, 64)
+            });
+            infoCard.Controls.Add(noteBox);
+            y += 110;
+
+            infoCard.Controls.Add(new Label
+            {
+                Text = "Ghi chú thêm (tùy chọn):",
+                Font = CafeTheme.FontBodyBold(9f),
+                ForeColor = CafeTheme.TextPrimary,
+                Location = new Point(16, y),
+                AutoSize = true
+            });
+            txtNote = new ModernTextBox
+            {
+                Location = new Point(16, y + 22),
+                Size = new Size(258, 38),
+                Placeholder = "VD: Đổi ca hộ, kẹt xe 5 phút..."
+            };
+            infoCard.Controls.Add(txtNote);
+            y += 68;
+
+            lblCameraInfo = new Label
+            {
+                Text = $"Tháng này: {_shiftState.ShiftsThisMonth} ca • Dự tính {_shiftState.EstimatedSalaryThisMonth:N0} đ",
+                Font = CafeTheme.FontSmall(8.4f),
+                ForeColor = CafeTheme.TextSecondary,
+                Location = new Point(16, y),
+                Size = new Size(258, 20)
+            };
+            infoCard.Controls.Add(lblCameraInfo);
+            y += 22;
+
+            lblInlineError = new Label
+            {
+                Text = string.Empty,
+                Font = CafeTheme.FontSmall(8.4f),
+                ForeColor = CafeTheme.DangerRed,
+                Location = new Point(16, y),
+                Size = new Size(258, 34)
+            };
+            infoCard.Controls.Add(lblInlineError);
+
+            btnSubmit = new RoundedButton
+            {
+                Text = _isCheckOut ? "XÁC NHẬN TAN CA" : "XÁC NHẬN VÔ CA",
+                Location = new Point(16, 392),
+                Size = new Size(258, 46),
+                NormalColor = _isCheckOut ? CafeTheme.WarningAmber : CafeTheme.SuccessGreen,
+                HoverColor = _isCheckOut ? Color.FromArgb(185, 108, 32) : CafeTheme.SuccessHover,
+                Font = new Font("Segoe UI", 10.2f, FontStyle.Bold)
+            };
+            btnSubmit.Click += async (s, e) => await SubmitShiftAsync();
+            infoCard.Controls.Add(btnSubmit);
+
+            body.Controls.Add(camCard, 0, 0);
+            body.Controls.Add(infoCard, 1, 0);
+
+            Controls.Add(body);
+            Controls.Add(header);
+
+            AutoScaleDimensions = new SizeF(96F, 96F);
+            AutoScaleMode = AutoScaleMode.Dpi;
+            ResumeLayout(false);
+            PerformLayout();
+        }
+
+        private async Task InitializeCamerasAsync()
+        {
+            try
+            {
+                var devices = await Task.Run(() =>
+                {
+                    var cap = new CaptureDevices();
+                    return cap.EnumerateDescriptors()
+                        .Where(d => d.Characteristics != null && d.Characteristics.Length > 0)
+                        .ToList();
+                });
+
+                if (_isClosing || IsDisposed) return;
+
+                _cameras = devices;
+                cboCamera.Items.Clear();
+
+                if (_cameras.Count == 0)
+                {
+                    cboCamera.Items.Add("Không tìm thấy webcam");
+                    cboCamera.SelectedIndex = 0;
+                    cboCamera.Enabled = false;
+                    badgeFaceState.Text = "⚠ Không phát hiện webcam — Hãy chọn ảnh từ máy tính";
+                    badgeFaceState.FillColor = CafeTheme.WarningAmber;
+                    badgeFaceState.Invalidate();
+                    return;
+                }
+
+                foreach (var d in _cameras)
+                    cboCamera.Items.Add(string.IsNullOrWhiteSpace(d.Name) ? "Camera mặc định" : d.Name);
+
+                cboCamera.SelectedIndex = 0;
+            }
+            catch (Exception ex)
+            {
+                if (_isClosing || IsDisposed) return;
+                badgeFaceState.Text = "⚠ Camera không khả dụng — Hãy chọn ảnh từ máy";
+                badgeFaceState.FillColor = CafeTheme.WarningAmber;
+                badgeFaceState.Invalidate();
+                lblInlineError.Text = $"Không mở được camera: {ex.Message}";
+            }
+        }
+
+        private async Task StartCameraAsync(CaptureDeviceDescriptor descriptor)
+        {
+            await StopCameraAsync();
+            if (_isClosing || IsDisposed) return;
+
+            try
+            {
+                var chosen = descriptor.Characteristics
+                    .Where(c => c.PixelFormat != PixelFormats.Unknown && c.Width >= 320 && c.Height >= 240)
+                    .OrderBy(c => Math.Abs(c.Width - 640))
+                    .ThenBy(c => c.PixelFormat == PixelFormats.JPEG ? 0 : (c.PixelFormat == PixelFormats.RGB24 || c.PixelFormat == PixelFormats.RGB32 ? 1 : 2))
+                    .FirstOrDefault() ?? descriptor.Characteristics[0];
+
+                _device = await descriptor.OpenAsync(chosen, OnFrameArrived);
+                if (_isClosing || IsDisposed)
+                {
+                    await StopCameraAsync();
+                    return;
+                }
+
+                await _device.StartAsync();
+
+                if (!_isClosing && !IsDisposed)
+                {
+                    btnCapture.Enabled = true;
+                    badgeFaceState.Text = "● Đưa khuôn mặt vào khung hình để nhận diện";
+                    badgeFaceState.FillColor = CafeTheme.InfoBlue;
+                    badgeFaceState.Invalidate();
+                }
+            }
+            catch (Exception ex)
+            {
+                if (_isClosing || IsDisposed) return;
+                badgeFaceState.Text = "⚠ Camera đang bận — Có thể chọn ảnh từ máy";
+                badgeFaceState.FillColor = CafeTheme.WarningAmber;
+                badgeFaceState.Invalidate();
+                lblInlineError.Text = $"Không khởi động được camera: {ex.Message}";
+            }
+        }
+
+        private void OnFrameArrived(PixelBufferScope bufferScope)
+        {
+            if (_isClosing || _isCaptured) return;
+            if (Interlocked.CompareExchange(ref _uiUpdatePending, 1, 0) != 0) return;
+
+            try
+            {
+                byte[] imgBytes = bufferScope.Buffer.ExtractImage();
+                if (imgBytes == null || imgBytes.Length == 0)
+                {
+                    Interlocked.Exchange(ref _uiUpdatePending, 0);
+                    return;
+                }
+
+                using var ms = new MemoryStream(imgBytes);
+                using var decoded = new Bitmap(ms);
+                var frame = new Bitmap(decoded);
+                frame.RotateFlip(RotateFlipType.RotateNoneFlipX);
+
+                bool hasFace = AnalyzeFaceInCenterOval(frame);
+
+                if (_isClosing || _isCaptured || !IsHandleCreated || IsDisposed)
+                {
+                    frame.Dispose();
+                    Interlocked.Exchange(ref _uiUpdatePending, 0);
+                    return;
+                }
+
+                BeginInvoke(() =>
+                {
+                    try
+                    {
+                        if (_isClosing || _isCaptured || IsDisposed)
+                        {
+                            frame.Dispose();
+                            return;
+                        }
+
+                        var old = _liveFrame;
+                        _liveFrame = frame;
+                        picCamera.Image = _liveFrame;
+                        old?.Dispose();
+
+                        if (_faceDetected != hasFace)
+                        {
+                            _faceDetected = hasFace;
+                            badgeFaceState.Text = hasFace
+                                ? "✓ Đã nhận diện khuôn mặt — Bấm 'Chụp khuôn mặt'"
+                                : "● Đưa khuôn mặt vào chính giữa khung hình";
+                            badgeFaceState.FillColor = hasFace ? CafeTheme.SuccessGreen : CafeTheme.InfoBlue;
+                            badgeFaceState.Invalidate();
+                        }
+                        picCamera.Invalidate();
+                    }
+                    finally
+                    {
+                        Interlocked.Exchange(ref _uiUpdatePending, 0);
+                    }
+                });
+            }
+            catch
+            {
+                Interlocked.Exchange(ref _uiUpdatePending, 0);
+            }
+        }
+
+        /// <summary>
+        /// Phân tích nhanh vùng hình oval chính giữa khung camera (YCbCr skin-tone & độ tương phản nét mặt).
+        /// </summary>
+        private static bool AnalyzeFaceInCenterOval(Bitmap bmp)
+        {
+            try
+            {
+                int w = bmp.Width;
+                int h = bmp.Height;
+                if (w < 60 || h < 60) return false;
+
+                int x0 = (int)(w * 0.28);
+                int x1 = (int)(w * 0.72);
+                int y0 = (int)(h * 0.16);
+                int y1 = (int)(h * 0.80);
+
+                int stepX = Math.Max(4, (x1 - x0) / 24);
+                int stepY = Math.Max(4, (y1 - y0) / 24);
+
+                int totalSamples = 0;
+                int skinSamples = 0;
+                double sumY = 0;
+                double sumY2 = 0;
+
+                for (int py = y0; py < y1; py += stepY)
+                {
+                    for (int px = x0; px < x1; px += stepX)
+                    {
+                        Color c = bmp.GetPixel(px, py);
+                        double yVal = 0.299 * c.R + 0.587 * c.G + 0.114 * c.B;
+                        double cb = 128 - 0.168736 * c.R - 0.331264 * c.G + 0.5 * c.B;
+                        double cr = 128 + 0.5 * c.R - 0.418688 * c.G - 0.081312 * c.B;
+
+                        totalSamples++;
+                        sumY += yVal;
+                        sumY2 += yVal * yVal;
+
+                        if (yVal > 45 && cb >= 75 && cb <= 130 && cr >= 130 && cr <= 178)
+                            skinSamples++;
+                    }
+                }
+
+                if (totalSamples == 0) return false;
+                double meanY = sumY / totalSamples;
+                double variance = (sumY2 / totalSamples) - (meanY * meanY);
+                double skinRatio = skinSamples / (double)totalSamples;
+
+                return skinRatio >= 0.08 && variance >= 120.0;
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
+        private void PicCamera_Paint(object? sender, PaintEventArgs e)
+        {
+            var g = e.Graphics;
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+
+            int w = picCamera.Width;
+            int h = picCamera.Height;
+            if (w < 40 || h < 40) return;
+
+            if (picCamera.Image == null)
+            {
+                using var f = CafeTheme.FontBody(9.5f);
+                using var br = new SolidBrush(Color.FromArgb(205, 190, 178));
+                using var sf = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center };
+                g.DrawString("Khung nhận diện khuôn mặt\n(Đang chờ webcam hoặc chọn ảnh từ máy)", f, br, new RectangleF(10, 10, w - 20, h - 20), sf);
+            }
+
+            // Vẽ khung oval nhận diện khuôn mặt ở chính giữa
+            int ovalH = (int)(h * 0.72);
+            int ovalW = Math.Min((int)(w * 0.54), (int)(ovalH * 0.78));
+            var ovalRect = new Rectangle((w - ovalW) / 2, (h - ovalH) / 2, ovalW, ovalH);
+
+            Color guideColor = _isCaptured
+                ? CafeTheme.SuccessGreen
+                : (_faceDetected ? CafeTheme.SuccessGreen : CafeTheme.CaramelAccent);
+
+            using var guidePen = new Pen(guideColor, _isCaptured ? 3f : 2.4f);
+            if (!_isCaptured && !_faceDetected)
+                guidePen.DashStyle = DashStyle.Dash;
+            g.DrawEllipse(guidePen, ovalRect);
+
+            // Vẽ 4 góc định vị khuôn mặt
+            int corner = 18;
+            using var cornerPen = new Pen(guideColor, 3f);
+            g.DrawLine(cornerPen, ovalRect.Left, ovalRect.Top, ovalRect.Left + corner, ovalRect.Top);
+            g.DrawLine(cornerPen, ovalRect.Left, ovalRect.Top, ovalRect.Left, ovalRect.Top + corner);
+            g.DrawLine(cornerPen, ovalRect.Right, ovalRect.Top, ovalRect.Right - corner, ovalRect.Top);
+            g.DrawLine(cornerPen, ovalRect.Right, ovalRect.Top, ovalRect.Right, ovalRect.Top + corner);
+            g.DrawLine(cornerPen, ovalRect.Left, ovalRect.Bottom, ovalRect.Left + corner, ovalRect.Bottom);
+            g.DrawLine(cornerPen, ovalRect.Left, ovalRect.Bottom, ovalRect.Left, ovalRect.Bottom - corner);
+            g.DrawLine(cornerPen, ovalRect.Right, ovalRect.Bottom, ovalRect.Right - corner, ovalRect.Bottom);
+            g.DrawLine(cornerPen, ovalRect.Right, ovalRect.Bottom, ovalRect.Right, ovalRect.Bottom - corner);
+        }
+
+        private void CaptureCurrentFrame()
+        {
+            if (_liveFrame == null)
+            {
+                lblInlineError.Text = "Chưa có khung hình từ camera để chụp.";
+                return;
+            }
+
+            _isCaptured = true;
+            _capturedFrame?.Dispose();
+            _capturedFrame = new Bitmap(_liveFrame);
+            _capturedBase64 = CompressPhotoToBase64(_capturedFrame);
+            picCamera.Image = _capturedFrame;
+            picCamera.Invalidate();
+
+            btnCapture.Visible = false;
+            btnRetake.Visible = true;
+            lblInlineError.Text = string.Empty;
+            badgeFaceState.Text = "✓ Đã chụp ảnh nhận diện khuôn mặt — Sẵn sàng xác nhận";
+            badgeFaceState.FillColor = CafeTheme.SuccessGreen;
+            badgeFaceState.Invalidate();
+        }
+
+        private async Task RetakeAsync()
+        {
+            _isCaptured = false;
+            _capturedBase64 = null;
+            _capturedFrame?.Dispose();
+            _capturedFrame = null;
+
+            btnRetake.Visible = false;
+            btnCapture.Visible = true;
+            lblInlineError.Text = string.Empty;
+
+            if (_device == null && _cameras.Count > 0 && cboCamera.SelectedIndex >= 0 && cboCamera.SelectedIndex < _cameras.Count)
+                await StartCameraAsync(_cameras[cboCamera.SelectedIndex]);
+
+            badgeFaceState.Text = "● Đưa khuôn mặt vào khung hình để chụp lại";
+            badgeFaceState.FillColor = CafeTheme.InfoBlue;
+            badgeFaceState.Invalidate();
+        }
+
+        private void PickPhotoFromFile()
+        {
+            using var ofd = new OpenFileDialog
+            {
+                Title = "Chọn ảnh khuôn mặt check-in / check-out",
+                Filter = "Ảnh khuôn mặt (*.jpg;*.jpeg;*.png;*.bmp)|*.jpg;*.jpeg;*.png;*.bmp"
+            };
+            if (ofd.ShowDialog(this) != DialogResult.OK) return;
+
+            try
+            {
+                using var loaded = Image.FromFile(ofd.FileName);
+                _isCaptured = true;
+                _capturedFrame?.Dispose();
+                _capturedFrame = new Bitmap(loaded);
+                _capturedBase64 = CompressPhotoToBase64(_capturedFrame);
+                picCamera.Image = _capturedFrame;
+                picCamera.Invalidate();
+
+                btnCapture.Visible = false;
+                btnRetake.Visible = true;
+                lblInlineError.Text = string.Empty;
+                badgeFaceState.Text = "✓ Đã tải ảnh khuôn mặt thành công";
+                badgeFaceState.FillColor = CafeTheme.SuccessGreen;
+                badgeFaceState.Invalidate();
+            }
+            catch (Exception ex)
+            {
+                lblInlineError.Text = $"Không đọc được file ảnh: {ex.Message}";
+            }
+        }
+
+        private static string CompressPhotoToBase64(Image source)
+        {
+            const int maxW = 360;
+            const int maxH = 270;
+            double ratio = Math.Min(1.0, Math.Min(maxW / (double)source.Width, maxH / (double)source.Height));
+            int newW = Math.Max(1, (int)Math.Round(source.Width * ratio));
+            int newH = Math.Max(1, (int)Math.Round(source.Height * ratio));
+
+            using var resized = new Bitmap(newW, newH);
+            using (var g = Graphics.FromImage(resized))
+            {
+                g.InterpolationMode = InterpolationMode.HighQualityBicubic;
+                g.DrawImage(source, 0, 0, newW, newH);
+            }
+
+            using var ms = new MemoryStream();
+            var jpegEncoder = ImageCodecInfo.GetImageEncoders().FirstOrDefault(c => c.FormatID == ImageFormat.Jpeg.Guid);
+            if (jpegEncoder != null)
+            {
+                using var encParams = new EncoderParameters(1);
+                encParams.Param[0] = new EncoderParameter(Encoder.Quality, 75L);
+                resized.Save(ms, jpegEncoder, encParams);
+            }
+            else
+            {
+                resized.Save(ms, ImageFormat.Jpeg);
+            }
+
+            return Convert.ToBase64String(ms.ToArray());
+        }
+
+        private async Task SubmitShiftAsync()
+        {
+            // Nếu camera đang chạy mà nhân viên bấm luôn Xác nhận -> tự động chụp khung hình hiện tại cho tiện!
+            if (string.IsNullOrEmpty(_capturedBase64) && _liveFrame != null)
+            {
+                CaptureCurrentFrame();
+            }
+
+            if (string.IsNullOrEmpty(_capturedBase64))
+            {
+                lblInlineError.Text = "Vui lòng chụp ảnh khuôn mặt (hoặc chọn ảnh từ máy nếu không có webcam) để xác nhận.";
+                return;
+            }
+
+            btnSubmit.Enabled = false;
+            btnSubmit.Text = "Đang gửi xác nhận...";
+            lblInlineError.Text = string.Empty;
+
+            try
+            {
+                ApiResponse<ShiftAttendanceDto> res;
+                if (_isCheckOut)
+                {
+                    res = await ApiService.PostAsync<ShiftCheckOutRequest, ShiftAttendanceDto>("api/shifts/check-out", new ShiftCheckOutRequest
+                    {
+                        MaChamCong = _shiftState.ActiveShift?.MaChamCong,
+                        AnhKhuonMatBase64 = _capturedBase64,
+                        GhiChu = string.IsNullOrWhiteSpace(txtNote.Value) ? null : txtNote.Value.Trim()
+                    });
+                }
+                else
+                {
+                    int idx = Math.Clamp(cboShift?.SelectedIndex ?? 0, 0, ShiftSchedules.All.Length - 1);
+                    string shiftName = ShiftSchedules.All[idx].Name;
+                    res = await ApiService.PostAsync<ShiftCheckInRequest, ShiftAttendanceDto>("api/shifts/check-in", new ShiftCheckInRequest
+                    {
+                        TenCa = shiftName,
+                        AnhKhuonMatBase64 = _capturedBase64,
+                        GhiChu = string.IsNullOrWhiteSpace(txtNote.Value) ? null : txtNote.Value.Trim()
+                    });
+                }
+
+                if (_isClosing || IsDisposed) return;
+
+                if (!res.Success || res.Data == null)
+                {
+                    lblInlineError.Text = res.Message;
+                    NotificationService.Push(_isCheckOut ? "Chưa thể tan ca" : "Chưa thể vô ca", res.Message, NotificationKind.Warning);
+                    return;
+                }
+
+                CompletedRecord = res.Data;
+                NotificationService.Push(
+                    _isCheckOut ? "Đã xác nhận tan ca" : "Đã xác nhận vô ca",
+                    res.Message,
+                    NotificationKind.Success);
+
+                DialogResult = DialogResult.OK;
+                Close();
+            }
+            finally
+            {
+                if (!_isClosing && !IsDisposed && !btnSubmit.IsDisposed)
+                {
+                    btnSubmit.Enabled = true;
+                    btnSubmit.Text = _isCheckOut ? "XÁC NHẬN TAN CA" : "XÁC NHẬN VÔ CA";
+                }
+            }
+        }
+
+        private async Task StopCameraAsync()
+        {
+            var dev = _device;
+            _device = null;
+            if (dev != null)
+            {
+                try
+                {
+                    await Task.WhenAny(dev.StopAsync(), Task.Delay(1200));
+                    dev.Dispose();
+                }
+                catch { }
+            }
+        }
+
+        private void FrmShiftCheckInDialog_FormClosing(object? sender, FormClosingEventArgs e)
+        {
+            _isClosing = true;
+            var dev = _device;
+            _device = null;
+            if (dev != null)
+            {
+                _ = Task.Run(async () =>
+                {
+                    try
+                    {
+                        await Task.WhenAny(dev.StopAsync(), Task.Delay(1200));
+                        dev.Dispose();
+                    }
+                    catch { }
+                });
+            }
+
+            picCamera.Image = null;
+            _liveFrame?.Dispose();
+            _liveFrame = null;
+            _capturedFrame?.Dispose();
+            _capturedFrame = null;
+        }
+    }
+}

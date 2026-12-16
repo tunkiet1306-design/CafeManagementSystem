@@ -324,11 +324,11 @@ namespace CafeManagementSystem.Forms.Admin
 
             if (!res.Success)
             {
-                MessageBox.Show(res.Message, "Thao tác thất bại", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                NotificationService.Push("Lưu voucher thất bại", res.Message, NotificationKind.Warning, "promo");
                 return;
             }
 
-            MessageBox.Show(res.Message, "Thành công", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            NotificationService.Push("Cập nhật voucher", res.Message, NotificationKind.Success, "promo");
             ClearForm();
             await LoadPromosAsync();
         }
@@ -347,11 +347,11 @@ namespace CafeManagementSystem.Forms.Admin
             var res = await ApiService.DeleteAsync<bool>($"api/admin/promos/{Uri.EscapeDataString(_editingCode)}");
             if (!res.Success)
             {
-                MessageBox.Show(res.Message, "Không thể xóa", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                NotificationService.Push("Không thể xóa voucher", res.Message, NotificationKind.Warning, "promo");
                 return;
             }
 
-            MessageBox.Show(res.Message, "Thành công", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            NotificationService.Push("Đã xóa voucher", res.Message, NotificationKind.Success, "promo");
             ClearForm();
             await LoadPromosAsync();
         }

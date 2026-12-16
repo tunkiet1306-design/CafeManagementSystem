@@ -31,7 +31,31 @@ namespace CafeServer.Models
         public string Username { get; set; } = string.Empty;
         public string Password { get; set; } = string.Empty;
         public string? CaLamViec { get; set; }
+        [Column(TypeName = "decimal(18,2)")] public decimal LuongTheoCa { get; set; } = 200000m;
         public bool TrangThai { get; set; } = true;
+    }
+
+    [Table("CHAMCONG_CA")]
+    public class ChamCongCa
+    {
+        [Key] public int MaChamCong { get; set; }
+        public int MaNV { get; set; }
+        public DateTime NgayLam { get; set; } = DateTime.Today;
+        public string TenCa { get; set; } = "Ca Sáng";
+        public string GioBatDauCa { get; set; } = "07:00";
+        public string GioKetThucCa { get; set; } = "12:00";
+        public DateTime ThoiGianCheckIn { get; set; } = DateTime.Now;
+        public DateTime? ThoiGianCheckOut { get; set; }
+        public string? AnhCheckIn { get; set; }
+        public string? AnhCheckOut { get; set; }
+        public string TrangThaiCheckIn { get; set; } = "Đúng giờ";
+        public int SoPhutTre { get; set; }
+        public string? TrangThaiCheckOut { get; set; }
+        [Column(TypeName = "decimal(18,2)")] public decimal LuongCa { get; set; }
+        [Column(TypeName = "decimal(18,2)")] public decimal TienThuong { get; set; }
+        public string? GhiChuQuanLy { get; set; }
+
+        [ForeignKey("MaNV")] public NhanVien? NhanVien { get; set; }
     }
 
     [Table("BAN")]

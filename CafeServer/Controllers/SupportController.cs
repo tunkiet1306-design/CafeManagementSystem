@@ -60,10 +60,31 @@ namespace CafeServer.Controllers
         [HttpPost("request")]
         public async Task<IActionResult> CreateRequest([FromBody] SupportRequestCreateDto req)
         {
-            if (string.IsNullOrWhiteSpace(req.NoiDungYeuCau))
-                return BadRequest(ApiResponse<SupportRequestDto>.Fail("Vui lòng chọn hoặc nhập nội dung cần hỗ trợ."));
-            if (req.NoiDungYeuCau.Trim().Length > 250)
-                return BadRequest(ApiResponse<SupportRequestDto>.Fail("Nội dung yêu cầu hỗ trợ tối đa 250 ký tự."));
+            var items = new List<string>();
+            if (req.DanhSachYeuCau != null)
+            {
+                foreach (var entry in req.DanhSachYeuCau)
+                {
+                    string cleaned = (entry ?? string.Empty).Trim();
+                    if (!string.IsNullOrEmpty(cleaned) && !items.Contains(cleaned, StringComparer.OrdinalIgnoreCase))
+                        items.Add(cleaned);
+                }
+            }
+
+            string rawText = (req.NoiDungYeuCau ?? string.Empty).Trim();
+            if (!string.IsNullOrEmpty(rawText))
+            {
+                if (items.Count == 0)
+                    items.Add(rawText);
+                else if (!items.Contains(rawText, StringComparer.OrdinalIgnoreCase) && !rawText.Contains(" • "))
+                    items.Add(rawText);
+            }
+
+            string finalContent = string.Join(" • ", items);
+            if (string.IsNullOrWhiteSpace(finalContent))
+                return BadRequest(ApiResponse<SupportRequestDto>.Fail("Vui lòng chọn ít nhất một yêu cầu hoặc nhập nội dung cần hỗ trợ."));
+            if (finalContent.Length > 450)
+                return BadRequest(ApiResponse<SupportRequestDto>.Fail("Nội dung yêu cầu hỗ trợ tối đa 450 ký tự."));
 
             var table = await _db.Bans.FindAsync(req.MaBan);
             if (table == null)
@@ -76,20 +97,30 @@ namespace CafeServer.Controllers
                     return StatusCode(403, ApiResponse<SupportRequestDto>.Fail("Bạn không có quyền gửi yêu cầu hỗ trợ cho bàn này."));
             }
 
-            // Ngoại lệ UC07/UC09: Kiểm tra trùng lặp đang chờ xử lý trong vòng 1 phút qua
+            // Chống spam lặp lại cùng nội dung trong 1 phút hoặc gửi liên tiếp trong 10 giây
             var oneMinuteAgo = DateTime.Now.AddMinutes(-1);
-            bool recentDuplicate = await _db.YeuCauHoTros.AnyAsync(y =>
+            var tenSecondsAgo = DateTime.Now.AddSeconds(-10);
+            bool exactDuplicate = await _db.YeuCauHoTros.AnyAsync(y =>
                 y.MaBan == req.MaBan &&
                 y.TrangThai == "ChoXuLy" &&
-                y.ThoiGianGui >= oneMinuteAgo);
+                y.ThoiGianGui >= oneMinuteAgo &&
+                y.NoiDungYeuCau == finalContent);
 
-            if (recentDuplicate)
-                return BadRequest(ApiResponse<SupportRequestDto>.Fail("Yêu cầu hỗ trợ trước đó của bàn đang được nhân viên xử lý, vui lòng đợi trong 1 phút!"));
+            if (exactDuplicate)
+                return BadRequest(ApiResponse<SupportRequestDto>.Fail("Yêu cầu hỗ trợ này vừa được gửi và đang chờ nhân viên xử lý, vui lòng đợi trong giây lát!"));
+
+            bool tooFast = await _db.YeuCauHoTros.AnyAsync(y =>
+                y.MaBan == req.MaBan &&
+                y.TrangThai == "ChoXuLy" &&
+                y.ThoiGianGui >= tenSecondsAgo);
+
+            if (tooFast)
+                return BadRequest(ApiResponse<SupportRequestDto>.Fail("Bạn vừa gửi yêu cầu hỗ trợ, vui lòng chờ 10 giây trước khi gửi thêm!"));
 
             var entity = new YeuCauHoTro
             {
                 MaBan = req.MaBan,
-                NoiDungYeuCau = req.NoiDungYeuCau.Trim(),
+                NoiDungYeuCau = finalContent,
                 ThoiGianGui = DateTime.Now,
                 TrangThai = "ChoXuLy"
             };
@@ -125,12 +156,14 @@ namespace CafeServer.Controllers
             entity.TrangThai = "DaXuLy";
             await _db.SaveChangesAsync();
 
-            await _hub.Clients.Group(SignalREvents.GroupQuanLy).SendAsync(SignalREvents.SupportRequestResolved, new SupportResolvedEvent
+            var resolvedEvt = new SupportResolvedEvent
             {
                 MaYC = entity.MaYC,
                 MaBan = entity.MaBan,
                 TenBan = entity.Ban?.TenBan ?? $"Bàn {entity.MaBan}"
-            });
+            };
+            await _hub.Clients.Group(SignalREvents.GroupQuanLy).SendAsync(SignalREvents.SupportRequestResolved, resolvedEvt);
+            await _hub.Clients.Group(SignalREvents.TableGroup(entity.MaBan)).SendAsync(SignalREvents.SupportRequestResolved, resolvedEvt);
 
             return Ok(ApiResponse<string>.Ok("OK", $"Đã đánh dấu hoàn tất yêu cầu hỗ trợ #{maYC} ({entity.Ban?.TenBan})."));
         }

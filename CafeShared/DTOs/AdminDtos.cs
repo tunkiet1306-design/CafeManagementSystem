@@ -102,7 +102,14 @@ namespace CafeShared.DTOs
         public int RoleID { get; set; }
         public string Username { get; set; } = string.Empty;
         public string? CaLamViec { get; set; }
+        public decimal LuongTheoCa { get; set; } = 200000m;
         public bool TrangThai { get; set; }
+        public bool IsOnline { get; set; }
+        public bool IsInShift { get; set; }
+        public int? CurrentShiftId { get; set; }
+        public string? CurrentShiftName { get; set; }
+        public DateTime? CurrentCheckInTime { get; set; }
+        public string ActivityStatusText { get; set; } = "Không hoạt động";
     }
 
     public class UpsertStaffRequest
@@ -114,7 +121,93 @@ namespace CafeShared.DTOs
         public string Username { get; set; } = string.Empty;
         public string? Password { get; set; }
         public string? CaLamViec { get; set; }
+        public decimal LuongTheoCa { get; set; } = 200000m;
         public bool TrangThai { get; set; } = true;
+    }
+
+    public class StaffStatusChangedEvent
+    {
+        public int MaNV { get; set; }
+        public string HoTen { get; set; } = string.Empty;
+        public bool TrangThai { get; set; }
+        public bool IsOnline { get; set; }
+        public bool IsInShift { get; set; }
+        public string ActivityStatusText { get; set; } = "Không hoạt động";
+        public string? EventMessage { get; set; }
+        public DateTime Timestamp { get; set; } = DateTime.Now;
+    }
+
+    // ==================== CHẤM CÔNG CA LÀM & NHẬN DIỆN KHUÔN MẶT ====================
+
+    public class ShiftCheckInRequest
+    {
+        public string TenCa { get; set; } = "Ca Sáng";
+        public string? AnhKhuonMatBase64 { get; set; }
+        public string? GhiChu { get; set; }
+    }
+
+    public class ShiftCheckOutRequest
+    {
+        public int? MaChamCong { get; set; }
+        public string? AnhKhuonMatBase64 { get; set; }
+        public string? GhiChu { get; set; }
+    }
+
+    public class UpdateShiftBonusRequest
+    {
+        public decimal TienThuong { get; set; }
+        public string? GhiChuQuanLy { get; set; }
+    }
+
+    public class ShiftAttendanceDto
+    {
+        public int MaChamCong { get; set; }
+        public int MaNV { get; set; }
+        public string HoTen { get; set; } = string.Empty;
+        public string ChucVu { get; set; } = string.Empty;
+        public int RoleID { get; set; }
+        public DateTime NgayLam { get; set; }
+        public string TenCa { get; set; } = string.Empty;
+        public string GioBatDauCa { get; set; } = string.Empty;
+        public string GioKetThucCa { get; set; } = string.Empty;
+        public DateTime ThoiGianCheckIn { get; set; }
+        public DateTime? ThoiGianCheckOut { get; set; }
+        public string TrangThaiCheckIn { get; set; } = string.Empty;
+        public int SoPhutTre { get; set; }
+        public string? TrangThaiCheckOut { get; set; }
+        public decimal LuongCa { get; set; }
+        public decimal TienThuong { get; set; }
+        public string? GhiChuQuanLy { get; set; }
+        public bool HasCheckInPhoto { get; set; }
+        public bool HasCheckOutPhoto { get; set; }
+        public string? AnhCheckInBase64 { get; set; }
+        public string? AnhCheckOutBase64 { get; set; }
+    }
+
+    public class StaffCurrentShiftDto
+    {
+        public bool IsInShift { get; set; }
+        public ShiftAttendanceDto? ActiveShift { get; set; }
+        public string DefaultShiftName { get; set; } = "Ca Sáng";
+        public decimal LuongTheoCa { get; set; }
+        public int ShiftsThisMonth { get; set; }
+        public decimal EstimatedSalaryThisMonth { get; set; }
+    }
+
+    public class StaffPayrollSummaryDto
+    {
+        public int MaNV { get; set; }
+        public string HoTen { get; set; } = string.Empty;
+        public string ChucVu { get; set; } = string.Empty;
+        public string? CaLamViec { get; set; }
+        public decimal LuongTheoCa { get; set; }
+        public int SoCaLam { get; set; }
+        public int SoCaDungGioHoacSom { get; set; }
+        public int SoCaDiTre { get; set; }
+        public int SoCaChuaCheckOut { get; set; }
+        public decimal TongLuongCa { get; set; }
+        public decimal TongThuong { get; set; }
+        public decimal TongThucLanh { get; set; }
     }
 
     public class ToggleStaffStatusRequest
@@ -180,9 +273,13 @@ namespace CafeShared.DTOs
         public int TongSoDon { get; set; }
         public decimal GiaTriTrungBinh { get; set; }
         public decimal TongTienGiam { get; set; }
+        public decimal TongLuongNhanVien { get; set; }
+        public decimal TongThuongNhanVien { get; set; }
+        public decimal LoiNhuanUocTinh { get; set; }
         public List<DailyRevenuePoint> DailyRevenues { get; set; } = new();
         public List<TopSellingItemDto> TopSellingItems { get; set; } = new();
         public List<PaidInvoiceRowDto> PaidInvoices { get; set; } = new();
+        public List<StaffPayrollSummaryDto> StaffPayrolls { get; set; } = new();
     }
 }
 

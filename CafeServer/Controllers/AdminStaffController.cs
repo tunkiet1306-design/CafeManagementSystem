@@ -1,9 +1,12 @@
 using CafeServer.Data;
+using CafeServer.Hubs;
 using CafeServer.Models;
 using CafeServer.Services;
+using CafeShared.Constants;
 using CafeShared.DTOs;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.SignalR;
 using Microsoft.EntityFrameworkCore;
 
 namespace CafeServer.Controllers
@@ -14,10 +17,14 @@ namespace CafeServer.Controllers
     public class AdminStaffController : ControllerBase
     {
         private readonly CafeDbContext _db;
+        private readonly StaffPresenceRegistry _presence;
+        private readonly IHubContext<CafeHub> _hub;
 
-        public AdminStaffController(CafeDbContext db)
+        public AdminStaffController(CafeDbContext db, StaffPresenceRegistry presence, IHubContext<CafeHub> hub)
         {
             _db = db;
+            _presence = presence;
+            _hub = hub;
         }
 
         private static string DefaultChucVuByRole(int roleId) => roleId switch
@@ -28,17 +35,36 @@ namespace CafeServer.Controllers
             _ => "Nhân viên"
         };
 
-        private static StaffDto ToDto(NhanVien nv) => new()
+        private static decimal DefaultSalaryByRole(int roleId) => roleId switch
         {
-            MaNV = nv.MaNV,
-            HoTen = nv.HoTen,
-            SDT = nv.SDT,
-            ChucVu = nv.ChucVu,
-            RoleID = nv.RoleID,
-            Username = nv.Username,
-            CaLamViec = nv.CaLamViec,
-            TrangThai = nv.TrangThai
+            1 => 350000m,
+            3 => 220000m,
+            _ => 200000m
         };
+
+        private StaffDto ToDto(NhanVien nv, ChamCongCa? openShift = null)
+        {
+            bool isOnline = _presence.IsOnline(nv.MaNV);
+            bool isInShift = openShift != null;
+            return new StaffDto
+            {
+                MaNV = nv.MaNV,
+                HoTen = nv.HoTen,
+                SDT = nv.SDT,
+                ChucVu = nv.ChucVu,
+                RoleID = nv.RoleID,
+                Username = nv.Username,
+                CaLamViec = nv.CaLamViec,
+                LuongTheoCa = nv.LuongTheoCa,
+                TrangThai = nv.TrangThai,
+                IsOnline = isOnline,
+                IsInShift = isInShift,
+                CurrentShiftId = openShift?.MaChamCong,
+                CurrentShiftName = openShift?.TenCa,
+                CurrentCheckInTime = openShift?.ThoiGianCheckIn,
+                ActivityStatusText = StaffPresenceRegistry.ComputeActivityStatus(nv.TrangThai, isOnline, isInShift)
+            };
+        }
 
         private static string? ValidateStaffFields(
             UpsertStaffRequest req,
@@ -64,8 +90,10 @@ namespace CafeServer.Controllers
                 return "Tên đăng nhập không được vượt quá 50 ký tự.";
             if (chucVu.Length > 50)
                 return "Chức vụ không được vượt quá 50 ký tự.";
-            if (caLamViec?.Length > 30)
-                return "Ca làm việc không được vượt quá 30 ký tự.";
+            if (caLamViec?.Length > 50)
+                return "Ca làm việc không được vượt quá 50 ký tự.";
+            if (req.LuongTheoCa < 0 || req.LuongTheoCa > 50_000_000m)
+                return "Lương theo ca phải nằm trong khoảng từ 0 đến 50.000.000 đ.";
             if (req.RoleID is < 1 or > 3)
                 return "RoleID phải là 1 (Quản lý), 2 (Thu ngân) hoặc 3 (Pha chế).";
 
@@ -83,21 +111,25 @@ namespace CafeServer.Controllers
                 query = query.Where(nv => nv.HoTen.Contains(kw) || nv.Username.Contains(kw) || nv.SDT.Contains(kw));
             }
 
-            var list = await query
+            var entities = await query
+                .AsNoTracking()
                 .OrderBy(nv => nv.RoleID)
                 .ThenBy(nv => nv.MaNV)
-                .Select(nv => new StaffDto
-                {
-                    MaNV = nv.MaNV,
-                    HoTen = nv.HoTen,
-                    SDT = nv.SDT,
-                    ChucVu = nv.ChucVu,
-                    RoleID = nv.RoleID,
-                    Username = nv.Username,
-                    CaLamViec = nv.CaLamViec,
-                    TrangThai = nv.TrangThai
-                })
                 .ToListAsync();
+
+            var openShifts = await _db.ChamCongCas
+                .AsNoTracking()
+                .Where(c => c.ThoiGianCheckOut == null)
+                .OrderByDescending(c => c.ThoiGianCheckIn)
+                .ToListAsync();
+
+            var openShiftMap = openShifts
+                .GroupBy(c => c.MaNV)
+                .ToDictionary(g => g.Key, g => g.First());
+
+            var list = entities
+                .Select(nv => ToDto(nv, openShiftMap.GetValueOrDefault(nv.MaNV)))
+                .ToList();
 
             return Ok(ApiResponse<List<StaffDto>>.Ok(list));
         }
@@ -129,6 +161,7 @@ namespace CafeServer.Controllers
                 Username = username,
                 Password = PasswordHelper.HashSha256(password),
                 CaLamViec = caLamViec,
+                LuongTheoCa = req.LuongTheoCa > 0 ? req.LuongTheoCa : DefaultSalaryByRole(req.RoleID),
                 TrangThai = req.TrangThai
             };
 
@@ -171,6 +204,7 @@ namespace CafeServer.Controllers
             entity.ChucVu = chucVu;
             entity.Username = username;
             entity.CaLamViec = caLamViec;
+            entity.LuongTheoCa = req.LuongTheoCa;
             entity.TrangThai = req.TrangThai;
 
             if (!string.IsNullOrWhiteSpace(req.Password))
@@ -181,7 +215,11 @@ namespace CafeServer.Controllers
             }
 
             await _db.SaveChangesAsync();
-            return Ok(ApiResponse<StaffDto>.Ok(ToDto(entity), $"Đã cập nhật hồ sơ '{entity.HoTen}'."));
+            var openShift = await _db.ChamCongCas.AsNoTracking()
+                .Where(c => c.MaNV == entity.MaNV && c.ThoiGianCheckOut == null)
+                .OrderByDescending(c => c.ThoiGianCheckIn)
+                .FirstOrDefaultAsync();
+            return Ok(ApiResponse<StaffDto>.Ok(ToDto(entity, openShift), $"Đã cập nhật hồ sơ '{entity.HoTen}'."));
         }
 
         [HttpPost("{maNV}/toggle-status")]
@@ -198,11 +236,32 @@ namespace CafeServer.Controllers
             entity.TrangThai = req.TrangThai;
             await _db.SaveChangesAsync();
 
+            if (!entity.TrangThai)
+                _presence.MarkLoggedOut(entity.MaNV);
+
+            var openShift = await _db.ChamCongCas.AsNoTracking()
+                .Where(c => c.MaNV == entity.MaNV && c.ThoiGianCheckOut == null)
+                .OrderByDescending(c => c.ThoiGianCheckIn)
+                .FirstOrDefaultAsync();
+
+            var dto = ToDto(entity, openShift);
+            await _hub.Clients.Group(SignalREvents.GroupQuanLy).SendAsync(SignalREvents.StaffStatusChanged, new StaffStatusChangedEvent
+            {
+                MaNV = dto.MaNV,
+                HoTen = dto.HoTen,
+                TrangThai = dto.TrangThai,
+                IsOnline = dto.IsOnline,
+                IsInShift = dto.IsInShift,
+                ActivityStatusText = dto.ActivityStatusText,
+                EventMessage = null,
+                Timestamp = DateTime.Now
+            });
+
             string msg = entity.TrangThai
                 ? $"Đã mở khóa tài khoản '{entity.Username}'."
                 : $"Đã khóa tài khoản '{entity.Username}'.";
 
-            return Ok(ApiResponse<StaffDto>.Ok(ToDto(entity), msg));
+            return Ok(ApiResponse<StaffDto>.Ok(dto, msg));
         }
 
         [HttpPost("{maNV}/role")]
@@ -242,10 +301,11 @@ namespace CafeServer.Controllers
                 return NotFound(ApiResponse<bool>.Fail("Không tìm thấy nhân viên."));
 
             bool hasHistory = await _db.HoaDons.AnyAsync(h => h.MaNV == maNV)
-                           || await _db.PhieuKhos.AnyAsync(p => p.MaNV == maNV);
+                           || await _db.PhieuKhos.AnyAsync(p => p.MaNV == maNV)
+                           || await _db.ChamCongCas.AnyAsync(c => c.MaNV == maNV);
             if (hasHistory)
                 return Conflict(ApiResponse<bool>.Fail(
-                    $"Nhân viên '{entity.HoTen}' đã có lịch sử xử lý hóa đơn hoặc phiếu kho. Hãy sử dụng chức năng Khóa tài khoản thay vì xóa."));
+                    $"Nhân viên '{entity.HoTen}' đã có lịch sử xử lý hóa đơn, phiếu kho hoặc chấm công ca. Hãy sử dụng chức năng Khóa tài khoản thay vì xóa."));
 
             _db.NhanViens.Remove(entity);
             await _db.SaveChangesAsync();

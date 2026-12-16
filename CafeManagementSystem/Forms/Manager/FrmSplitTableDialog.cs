@@ -224,14 +224,16 @@ namespace CafeManagementSystem.Forms.Manager
         {
             if (cboTargetTable.SelectedItem is not TableOverviewDto target)
             {
-                MessageBox.Show("Vui lòng chọn bàn trống đích.", "Thiếu thông tin", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                lblSummary.Text = "Vui lòng chọn bàn trống đích.";
+                lblSummary.ForeColor = CafeTheme.DangerRed;
                 return;
             }
 
             var items = CollectSelectedItems(out int qty, out _);
             if (items.Count == 0 || qty <= 0)
             {
-                MessageBox.Show("Vui lòng tích chọn ít nhất 1 món cần tách.", "Chưa chọn món", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                lblSummary.Text = "Vui lòng tích chọn ít nhất 1 món cần tách.";
+                lblSummary.ForeColor = CafeTheme.DangerRed;
                 return;
             }
 
@@ -246,13 +248,21 @@ namespace CafeManagementSystem.Forms.Manager
                     Items = items
                 });
 
-                MessageBox.Show(res.Message, res.Success ? "Tách bàn thành công" : "Không thể tách bàn",
-                    MessageBoxButtons.OK, res.Success ? MessageBoxIcon.Information : MessageBoxIcon.Warning);
+                NotificationService.Push(
+                    res.Success ? "Tách bàn thành công" : "Không thể tách bàn",
+                    res.Message,
+                    res.Success ? NotificationKind.Success : NotificationKind.Warning,
+                    "tables");
 
                 if (res.Success)
                 {
                     DialogResult = DialogResult.OK;
                     Close();
+                }
+                else
+                {
+                    lblSummary.Text = res.Message;
+                    lblSummary.ForeColor = CafeTheme.DangerRed;
                 }
             }
             finally

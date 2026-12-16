@@ -10,6 +10,8 @@ namespace CafeManagementSystem.Forms.Customer
     {
         private FlowLayoutPanel flpTables = null!;
         private Label lblStatusCount = null!;
+        private NotificationBellButton btnNotif = null!;
+        private NotificationListDrawer pnlNotifDrawer = null!;
         private List<TableDto> _tables = new();
         private readonly bool _allowAutoResume;
         private bool _autoResumeChecked;
@@ -25,7 +27,12 @@ namespace CafeManagementSystem.Forms.Customer
             BuildUI();
             Load += async (s, e) => await OnFormLoadedAsync();
             SignalRService.OnTableStatusChanged += HandleTableChanged;
-            FormClosed += (s, e) => SignalRService.OnTableStatusChanged -= HandleTableChanged;
+            NotificationService.OnNotificationsChanged += HandleNotificationsChanged;
+            FormClosed += (s, e) =>
+            {
+                SignalRService.OnTableStatusChanged -= HandleTableChanged;
+                NotificationService.OnNotificationsChanged -= HandleNotificationsChanged;
+            };
         }
 
         private async Task OnFormLoadedAsync()
@@ -83,7 +90,7 @@ namespace CafeManagementSystem.Forms.Customer
             var hdrRight = new FlowLayoutPanel
             {
                 Dock = DockStyle.Right,
-                Width = 250,
+                Width = 410,
                 FlowDirection = FlowDirection.RightToLeft,
                 Padding = new Padding(0, 19, 22, 0),
                 BackColor = Color.Transparent,
@@ -104,7 +111,7 @@ namespace CafeManagementSystem.Forms.Customer
             {
                 Text = "Làm mới",
                 Size = new Size(105, 38),
-                Margin = new Padding(0),
+                Margin = new Padding(10, 0, 0, 0),
                 NormalColor = CafeTheme.EspressoMid,
                 HoverColor = CafeTheme.CoffeePrimary,
                 BorderColor = CafeTheme.CaramelAccent,
@@ -112,7 +119,15 @@ namespace CafeManagementSystem.Forms.Customer
             };
             btnRefresh.Click += async (s, e) => await LoadTablesAsync();
 
-            hdrRight.Controls.AddRange(new Control[] { btnLogout, btnRefresh });
+            btnNotif = new NotificationBellButton("🔔 Thông báo")
+            {
+                Size = new Size(140, 38),
+                Margin = new Padding(0),
+                UnreadCount = NotificationService.UnreadCount
+            };
+            btnNotif.Click += (s, e) => ToggleNotificationDrawer();
+
+            hdrRight.Controls.AddRange(new Control[] { btnLogout, btnRefresh, btnNotif });
             header.Controls.AddRange(new Control[] { lblTitle, lblUser, hdrRight });
 
             // Legend bar (Chú thích trạng thái bàn)
@@ -157,9 +172,17 @@ namespace CafeManagementSystem.Forms.Customer
                 BackColor = CafeTheme.CreamBg
             };
 
+            pnlNotifDrawer = new NotificationListDrawer();
+            pnlNotifDrawer.Anchor = AnchorStyles.Top | AnchorStyles.Right;
+
             Controls.Add(flpTables);
             Controls.Add(legendBar);
             Controls.Add(header);
+            Controls.Add(pnlNotifDrawer);
+            pnlNotifDrawer.BringToFront();
+
+            Resize += (s, e) => PositionNotifDrawer();
+            PositionNotifDrawer();
 
             AutoScaleDimensions = new SizeF(96F, 96F);
             AutoScaleMode = AutoScaleMode.Dpi;
@@ -182,12 +205,40 @@ namespace CafeManagementSystem.Forms.Customer
             return p;
         }
 
+        private void PositionNotifDrawer()
+        {
+            if (pnlNotifDrawer == null || IsDisposed) return;
+            int w = Math.Min(420, Math.Max(320, ClientSize.Width - 40));
+            int h = Math.Min(460, Math.Max(260, ClientSize.Height - 110));
+            pnlNotifDrawer.Size = new Size(w, h);
+            pnlNotifDrawer.Location = new Point(ClientSize.Width - w - 18, 82);
+        }
+
+        private void ToggleNotificationDrawer()
+        {
+            PositionNotifDrawer();
+            pnlNotifDrawer.Toggle();
+            btnNotif.UnreadCount = NotificationService.UnreadCount;
+        }
+
+        private void HandleNotificationsChanged()
+        {
+            if (!IsHandleCreated || IsDisposed) return;
+            BeginInvoke(() =>
+            {
+                if (IsDisposed) return;
+                btnNotif.UnreadCount = NotificationService.UnreadCount;
+                if (pnlNotifDrawer.Visible)
+                    pnlNotifDrawer.RenderItems();
+            });
+        }
+
         private async Task LoadTablesAsync()
         {
             var res = await ApiService.GetAsync<List<TableDto>>("api/tables");
             if (!res.Success || res.Data == null)
             {
-                MessageBox.Show(res.Message, "Lỗi tải sơ đồ bàn", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                NotificationService.Push("Lỗi tải sơ đồ bàn", res.Message, NotificationKind.Warning);
                 return;
             }
 
@@ -322,16 +373,11 @@ namespace CafeManagementSystem.Forms.Customer
 
                 if (tb.TrangThai != TableStatus.Trong && !isOwnTable)
                 {
-                    MessageBox.Show($"{tb.TenBan} hiện đang có khách khác hoặc chờ thanh toán. Vui lòng chọn bàn màu xanh!",
-                        "Bàn không trống", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                    NotificationService.Push(
+                        "Bàn không trống",
+                        $"{tb.TenBan} hiện đang có khách hoặc chờ thanh toán. Vui lòng chọn bàn trống màu xanh!",
+                        NotificationKind.Warning);
                     return;
-                }
-
-                if (!isOwnTable)
-                {
-                    var confirm = MessageBox.Show($"Bạn xác nhận ngồi tại {tb.TenBan} để bắt đầu gọi món?",
-                        "Xác nhận chọn bàn", MessageBoxButtons.YesNo, MessageBoxIcon.Question);
-                    if (confirm != DialogResult.Yes) return;
                 }
 
                 var res = await ApiService.PostAsync<SelectTableRequest, TableDto>("api/tables/select", new SelectTableRequest
@@ -344,8 +390,8 @@ namespace CafeManagementSystem.Forms.Customer
 
                 if (!res.Success || res.Data == null)
                 {
-                    // Xung đột Concurrency (UC05): báo lỗi và làm mới sơ đồ bàn
-                    MessageBox.Show(res.Message, "Không thể chọn bàn", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    // Xung đột Concurrency (UC05): ghi vào danh sách thông báo & làm mới sơ đồ bàn
+                    NotificationService.Push("Không thể chọn bàn", res.Message, NotificationKind.Warning);
                     await LoadTablesAsync();
                     return;
                 }

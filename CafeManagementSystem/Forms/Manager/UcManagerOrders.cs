@@ -366,10 +366,11 @@ namespace CafeManagementSystem.Forms.Manager
 
                 if (!res.Success)
                 {
-                    MessageBox.Show(res.Message, "Không thể duyệt đơn", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    NotificationService.Push("Không thể duyệt đơn", res.Message, NotificationKind.Warning, "orders");
                     return;
                 }
 
+                NotificationService.Push($"Đã duyệt đơn #{order.MaHD}", res.Message, NotificationKind.Success, "orders");
                 await RefreshAsync();
                 DataMutated?.Invoke();
             }
@@ -396,8 +397,11 @@ namespace CafeManagementSystem.Forms.Manager
                     MaNV = AppSession.CurrentUser?.UserId,
                     LyDo = "Nguyên liệu tạm hết hoặc không thể phục vụ lúc này"
                 });
-                MessageBox.Show(res.Message, res.Success ? "Đã từ chối đơn" : "Lỗi",
-                    MessageBoxButtons.OK, res.Success ? MessageBoxIcon.Information : MessageBoxIcon.Warning);
+                NotificationService.Push(
+                    res.Success ? $"Đã từ chối đơn #{order.MaHD}" : "Lỗi từ chối đơn",
+                    res.Message,
+                    res.Success ? NotificationKind.Info : NotificationKind.Warning,
+                    "orders");
 
                 if (res.Success)
                 {
@@ -427,8 +431,11 @@ namespace CafeManagementSystem.Forms.Manager
                     LyDo = "Quầy hủy đơn và hoàn kho"
                 });
 
-                MessageBox.Show(res.Message, res.Success ? "Đã hủy & hoàn kho" : "Không thể hủy",
-                    MessageBoxButtons.OK, res.Success ? MessageBoxIcon.Information : MessageBoxIcon.Warning);
+                NotificationService.Push(
+                    res.Success ? $"Đã hủy & hoàn kho đơn #{order.MaHD}" : "Không thể hủy đơn",
+                    res.Message,
+                    res.Success ? NotificationKind.Info : NotificationKind.Warning,
+                    "orders");
 
                 if (res.Success)
                 {

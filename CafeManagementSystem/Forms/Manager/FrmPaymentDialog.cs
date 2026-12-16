@@ -537,7 +537,7 @@ namespace CafeManagementSystem.Forms.Manager
             btnOpenVnPayUrl.Click += (s, e) =>
             {
                 if (!PaymentHelper.TryOpenPaymentUrl(_currentPaymentUrl, out string? err) && !string.IsNullOrEmpty(err))
-                    MessageBox.Show(err, "Không thể mở cổng VNPAY", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    NotificationService.Push("Không thể mở cổng VNPAY", err, NotificationKind.Warning, "tables");
             };
 
             pnlVnPay.Controls.AddRange(new Control[]
@@ -600,7 +600,7 @@ namespace CafeManagementSystem.Forms.Manager
 
             if (!res.Success || res.Data == null)
             {
-                MessageBox.Show(res.Message, "Không thể mở hóa đơn", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                NotificationService.Push("Không thể mở hóa đơn", res.Message, NotificationKind.Warning, "tables");
                 if (IsHandleCreated) BeginInvoke(Close);
                 return;
             }
@@ -836,8 +836,8 @@ namespace CafeManagementSystem.Forms.Manager
             decimal tamTinh = GetCurrentTamTinh();
             if (tamTinh <= 0)
             {
-                MessageBox.Show("Chưa có món nào được chọn để áp dụng mã khuyến mãi.", "Thông báo",
-                    MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                lblVoucherStatus.Text = "Chưa có món nào được chọn để áp dụng mã khuyến mãi.";
+                lblVoucherStatus.ForeColor = CafeTheme.DangerRed;
                 return;
             }
 
@@ -867,8 +867,7 @@ namespace CafeManagementSystem.Forms.Manager
             var splitItems = GetSelectedSplitItems();
             if (chkSplitMode.Checked && splitItems.Count == 0)
             {
-                MessageBox.Show("Bạn đang bật chế độ Tách món, hãy tích chọn ít nhất 1 món cần thanh toán.",
-                    "Chưa chọn món tách", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                NotificationService.Push("Chưa chọn món tách", "Bạn đang bật chế độ Tách món, hãy tích chọn ít nhất 1 món cần thanh toán.", NotificationKind.Warning, "tables");
                 return;
             }
 
@@ -885,15 +884,16 @@ namespace CafeManagementSystem.Forms.Manager
                     .Trim();
                 if (!decimal.TryParse(cleanedCash, out cashGiven))
                 {
-                    MessageBox.Show("Số tiền khách đưa không hợp lệ.", "Lỗi nhập liệu", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    lblChangeAmount.Text = "Số tiền không hợp lệ";
+                    lblChangeAmount.ForeColor = CafeTheme.DangerRed;
                     return;
                 }
             }
 
             if (cashGiven < due)
             {
-                MessageBox.Show($"Tiền khách đưa ({cashGiven:N0} đ) đang thiếu so với tổng thanh toán ({due:N0} đ).",
-                    "Chưa đủ tiền", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                lblChangeAmount.Text = $"Thiếu {due - cashGiven:N0} đ";
+                lblChangeAmount.ForeColor = CafeTheme.DangerRed;
                 return;
             }
 
@@ -942,8 +942,8 @@ namespace CafeManagementSystem.Forms.Manager
             var splitItems = GetSelectedSplitItems();
             if (chkSplitMode.Checked && splitItems.Count == 0)
             {
-                MessageBox.Show("Hãy tích chọn ít nhất 1 món cần tách trước khi tạo mã VietQR.", "Thông báo",
-                    MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                lblVnPayStatus.Text = "Hãy tích chọn ít nhất 1 món cần tách trước khi tạo mã VietQR.";
+                lblVnPayStatus.ForeColor = CafeTheme.DangerRed;
                 return;
             }
 
@@ -969,7 +969,9 @@ namespace CafeManagementSystem.Forms.Manager
 
                 if (!res.Success || res.Data == null)
                 {
-                    MessageBox.Show(res.Message, "Không thể tạo mã VietQR", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    lblVnPayStatus.Text = res.Message;
+                    lblVnPayStatus.ForeColor = CafeTheme.DangerRed;
+                    NotificationService.Push("Không thể tạo mã VietQR", res.Message, NotificationKind.Warning, "tables");
                     return;
                 }
 
@@ -1081,7 +1083,7 @@ namespace CafeManagementSystem.Forms.Manager
                 lblVnPayStatus.ForeColor = CafeTheme.SuccessGreen;
                 LastReceipt = receipt;
 
-                MessageBox.Show(message, "Thanh toán QR thành công", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                NotificationService.Push("Thanh toán QR thành công", message, NotificationKind.Success, "tables");
 
                 if (chkAutoPrint.Checked)
                     ReceiptPrintService.ShowPrintPreview(receipt, this);
@@ -1099,8 +1101,7 @@ namespace CafeManagementSystem.Forms.Manager
             }
             catch (Exception ex)
             {
-                if (!IsDisposed)
-                    MessageBox.Show($"Lỗi hoàn tất thanh toán: {ex.Message}", "Cảnh báo", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                NotificationService.Push("Cảnh báo thanh toán", $"Lỗi hoàn tất thanh toán: {ex.Message}", NotificationKind.Warning, "tables");
             }
         }
 
@@ -1108,14 +1109,14 @@ namespace CafeManagementSystem.Forms.Manager
         {
             if (!res.Success || res.Data == null)
             {
-                MessageBox.Show(res.Message, "Thanh toán thất bại", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                NotificationService.Push("Thanh toán thất bại", res.Message, NotificationKind.Warning, "tables");
                 return;
             }
 
             try
             {
                 LastReceipt = res.Data;
-                MessageBox.Show(res.Message, "Thanh toán thành công", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                NotificationService.Push("Thanh toán thành công", res.Message, NotificationKind.Success, "tables");
 
                 if (chkAutoPrint.Checked)
                     ReceiptPrintService.ShowPrintPreview(res.Data, this);
@@ -1134,8 +1135,7 @@ namespace CafeManagementSystem.Forms.Manager
             }
             catch (Exception ex)
             {
-                if (!IsDisposed)
-                    MessageBox.Show($"Lỗi hoàn tất thanh toán: {ex.Message}", "Cảnh báo", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                NotificationService.Push("Cảnh báo thanh toán", $"Lỗi hoàn tất thanh toán: {ex.Message}", NotificationKind.Warning, "tables");
             }
         }
 
@@ -1145,7 +1145,7 @@ namespace CafeManagementSystem.Forms.Manager
             if (IsDisposed || !IsHandleCreated) return;
             if (!tablesRes.Success || tablesRes.Data == null)
             {
-                MessageBox.Show(tablesRes.Message, "Không tải được danh sách bàn", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                NotificationService.Push("Không tải được danh sách bàn", tablesRes.Message, NotificationKind.Warning, "tables");
                 return;
             }
 
@@ -1155,7 +1155,7 @@ namespace CafeManagementSystem.Forms.Manager
 
             if (emptyTables.Count == 0)
             {
-                MessageBox.Show("Hiện không còn bàn Trống nào để chuyển sang!", "Hết bàn trống", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                NotificationService.Push("Hết bàn trống", "Hiện không còn bàn Trống nào để chuyển sang!", NotificationKind.Warning, "tables");
                 return;
             }
 
@@ -1219,7 +1219,7 @@ namespace CafeManagementSystem.Forms.Manager
 
             if (!trRes.Success)
             {
-                MessageBox.Show(trRes.Message, "Không thể chuyển bàn", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                NotificationService.Push("Không thể chuyển bàn", trRes.Message, NotificationKind.Warning, "tables");
                 return;
             }
 
@@ -1231,11 +1231,7 @@ namespace CafeManagementSystem.Forms.Manager
             }
             Text = $"Thanh toán {target.TenBan} — The UIT Coffee";
             lblHeaderSub.Text = $"{target.TenBan}  •  Gồm {string.Join(", ", (_bill?.OrderIds ?? new List<int>()).Select(x => $"Đơn #{x}"))}";
-            MessageBox.Show(
-                $"{trRes.Message}\n(Nếu đã tạo mã VietQR trước đó, mã QR vẫn tiếp tục tự động xác nhận cho {target.TenBan}!)",
-                "Chuyển bàn thành công",
-                MessageBoxButtons.OK,
-                MessageBoxIcon.Information);
+            NotificationService.Push("Chuyển bàn thành công", trRes.Message, NotificationKind.Success, "tables");
         }
 
         private void HandleTableTransferredSignalR(TableTransferredEvent evt)
@@ -1283,23 +1279,23 @@ namespace CafeManagementSystem.Forms.Manager
                 if (evt.Receipt?.TableReleased == true || evt.TableReleased)
                 {
                     _handledExternalPayment = true;
-                    MessageBox.Show(
-                        string.IsNullOrWhiteSpace(evt.Message)
-                            ? "Bàn này đã được thanh toán hoàn tất ở một phiên khác. Hộp thoại thanh toán sẽ tự đóng."
-                            : $"{evt.Message}\nHộp thoại thanh toán sẽ tự đóng.",
+                    NotificationService.Push(
                         "Bàn đã thanh toán",
-                        MessageBoxButtons.OK,
-                        MessageBoxIcon.Information);
+                        string.IsNullOrWhiteSpace(evt.Message)
+                            ? "Bàn này đã được thanh toán hoàn tất."
+                            : evt.Message,
+                        NotificationKind.Success,
+                        "tables");
                     DialogResult = DialogResult.OK;
                     Close();
                 }
                 else
                 {
-                    MessageBox.Show(
-                        "Một phần hóa đơn của bàn vừa được thanh toán ở phiên khác. Danh sách món sẽ được tải lại.",
+                    NotificationService.Push(
                         "Hóa đơn đã cập nhật",
-                        MessageBoxButtons.OK,
-                        MessageBoxIcon.Information);
+                        "Một phần hóa đơn của bàn vừa được thanh toán. Danh sách món đã được tải lại.",
+                        NotificationKind.Info,
+                        "tables");
                     chkSplitMode.Checked = false;
                     await LoadBillAsync();
                 }
