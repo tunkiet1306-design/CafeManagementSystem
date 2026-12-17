@@ -28,15 +28,17 @@ namespace CafeManagementSystem.UI
             }
         }
 
-        public NotificationBellButton(string label = "🔔 Thông báo")
+        public NotificationBellButton(string label = "Thông báo")
         {
             SetStyle(
                 ControlStyles.SupportsTransparentBackColor |
                 ControlStyles.AllPaintingInWmPaint |
                 ControlStyles.UserPaint |
                 ControlStyles.OptimizedDoubleBuffer |
+                ControlStyles.Selectable |
                 ControlStyles.ResizeRedraw, true);
-            Text = label;
+            TabStop = true;
+            Text = label.Replace("🔔", string.Empty).Trim();
             Cursor = Cursors.Hand;
             BackColor = Color.Transparent;
             ForeColor = Color.White;
@@ -46,6 +48,17 @@ namespace CafeManagementSystem.UI
 
         protected override void OnMouseEnter(EventArgs e) { _isHovered = true; Invalidate(); base.OnMouseEnter(e); }
         protected override void OnMouseLeave(EventArgs e) { _isHovered = false; Invalidate(); base.OnMouseLeave(e); }
+        protected override void OnGotFocus(EventArgs e) { Invalidate(); base.OnGotFocus(e); }
+        protected override void OnLostFocus(EventArgs e) { Invalidate(); base.OnLostFocus(e); }
+        protected override void OnKeyDown(KeyEventArgs e)
+        {
+            if (e.KeyCode == Keys.Enter || e.KeyCode == Keys.Space)
+            {
+                OnClick(EventArgs.Empty);
+                e.Handled = true;
+            }
+            base.OnKeyDown(e);
+        }
 
         protected override void OnPaint(PaintEventArgs e)
         {
@@ -68,15 +81,34 @@ namespace CafeManagementSystem.UI
                 g.DrawPath(pen, path);
             }
 
-            int rightPad = _unreadCount > 0 ? 38 : 10;
-            var textRect = new Rectangle(10, 0, Math.Max(20, Width - 10 - rightPad), Height);
+            if (Focused && ShowFocusCues)
+            {
+                var focusRect = new Rectangle(rect.X + 2, rect.Y + 2, Math.Max(2, rect.Width - 4), Math.Max(2, rect.Height - 4));
+                using var fPath = CafeTheme.CreateRoundedPath(focusRect, Math.Max(2, BorderRadius - 2));
+                using var fPen = new Pen(CafeTheme.CaramelAccent, 1.8f);
+                g.DrawPath(fPen, fPath);
+            }
+
+            int iconSize = CafeTheme.Scale(this, 15);
+            int leftPad = CafeTheme.Scale(this, 11);
+            int iconGap = CafeTheme.Scale(this, 6);
+            var iconRect = new Rectangle(leftPad, (Height - iconSize) / 2, iconSize, iconSize);
+            CafeTheme.DrawVectorIcon(g, CafeTheme.CafeIconKind.Bell, iconRect, ForeColor, 1.7f);
+
+            int badgeW = _unreadCount > 0
+                ? Math.Max(CafeTheme.Scale(this, 26), TextRenderer.MeasureText(_unreadCount > 99 ? "99+" : _unreadCount.ToString(), BadgeFont, Size, TextFormatFlags.NoPrefix).Width + CafeTheme.Scale(this, 10))
+                : 0;
+            int badgeH = CafeTheme.Scale(this, 22);
+            int rightMargin = CafeTheme.Scale(this, 8);
+            int rightPad = _unreadCount > 0 ? badgeW + rightMargin + CafeTheme.Scale(this, 4) : CafeTheme.Scale(this, 10);
+            var textRect = new Rectangle(iconRect.Right + iconGap, 0, Math.Max(20, Width - iconRect.Right - iconGap - rightPad), Height);
             TextRenderer.DrawText(
                 g,
                 Text,
                 Font,
                 textRect,
                 ForeColor,
-                (_unreadCount > 0 ? TextFormatFlags.Left : TextFormatFlags.HorizontalCenter) |
+                TextFormatFlags.Left |
                 TextFormatFlags.VerticalCenter |
                 TextFormatFlags.EndEllipsis |
                 TextFormatFlags.NoPrefix);
@@ -84,8 +116,8 @@ namespace CafeManagementSystem.UI
             if (_unreadCount > 0)
             {
                 string badgeText = _unreadCount > 99 ? "99+" : _unreadCount.ToString();
-                var badgeRect = new Rectangle(Width - 34, (Height - 22) / 2, 26, 22);
-                using var bPath = CafeTheme.CreateRoundedPath(badgeRect, 11);
+                var badgeRect = new Rectangle(Width - badgeW - rightMargin, (Height - badgeH) / 2, badgeW, badgeH);
+                using var bPath = CafeTheme.CreateRoundedPath(badgeRect, badgeH / 2);
                 using var bBrush = new SolidBrush(CafeTheme.DangerRed);
                 g.FillPath(bBrush, bPath);
 

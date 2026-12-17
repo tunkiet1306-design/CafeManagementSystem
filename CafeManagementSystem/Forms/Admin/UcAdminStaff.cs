@@ -217,9 +217,9 @@ namespace CafeManagementSystem.Forms.Admin
                 Text = "Đang hoạt động: 0",
                 Dock = DockStyle.Right,
                 Width = 178,
-                FillColor = CafeTheme.SuccessGreen,
                 Font = CafeTheme.FontSmall(8.4f)
             };
+            badgePresenceSummary.ApplyTone(CafeTheme.SemanticTone.Success);
             var badgeWrap = new Panel { Dock = DockStyle.Right, Width = 186, Padding = new Padding(6, 9, 0, 9), BackColor = Color.Transparent };
             badgeWrap.Controls.Add(badgePresenceSummary);
 
@@ -701,8 +701,7 @@ namespace CafeManagementSystem.Forms.Admin
             int onlineCount = _staffList.Count(x => x.TrangThai && x.IsOnline);
             int inShiftCount = _staffList.Count(x => x.TrangThai && x.IsInShift);
             badgePresenceSummary.Text = $"Hoạt động: {onlineCount} • Ca: {inShiftCount}";
-            badgePresenceSummary.FillColor = onlineCount > 0 ? CafeTheme.SuccessGreen : CafeTheme.TextSecondary;
-            badgePresenceSummary.Invalidate();
+            badgePresenceSummary.ApplyTone(onlineCount > 0 ? CafeTheme.SemanticTone.Success : CafeTheme.SemanticTone.Neutral);
 
             _suppressSelection = true;
             try

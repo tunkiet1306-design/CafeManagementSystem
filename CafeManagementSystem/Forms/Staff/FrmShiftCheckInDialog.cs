@@ -145,9 +145,9 @@ namespace CafeManagementSystem.Forms.Staff
                 Text = "● Đang khởi động camera...",
                 Dock = DockStyle.Top,
                 Height = 28,
-                FillColor = CafeTheme.InfoBlue,
                 Font = CafeTheme.FontBodyBold(8.6f)
             };
+            badgeFaceState.ApplyTone(CafeTheme.SemanticTone.Info);
 
             var btnRow = new FlowLayoutPanel
             {
@@ -441,10 +441,9 @@ namespace CafeManagementSystem.Forms.Staff
                     cboCamera.Enabled = false;
                     btnCapture.Enabled = false;
                     badgeFaceState.Text = _canUploadPhoto
-                        ? "⚠ Không phát hiện webcam — Hãy chọn ảnh từ máy tính"
-                        : "⚠ Không phát hiện webcam — Vui lòng kết nối webcam để chấm công";
-                    badgeFaceState.FillColor = CafeTheme.WarningAmber;
-                    badgeFaceState.Invalidate();
+                        ? "Không phát hiện webcam — Hãy chọn ảnh từ máy tính"
+                        : "Không phát hiện webcam — Vui lòng kết nối webcam để chấm công";
+                    badgeFaceState.ApplyTone(CafeTheme.SemanticTone.Warning);
                     return;
                 }
 
@@ -457,10 +456,9 @@ namespace CafeManagementSystem.Forms.Staff
             {
                 if (_isClosing || IsDisposed) return;
                 badgeFaceState.Text = _canUploadPhoto
-                    ? "⚠ Camera không khả dụng — Hãy chọn ảnh từ máy"
-                    : "⚠ Camera không khả dụng — Vui lòng kiểm tra webcam";
-                badgeFaceState.FillColor = CafeTheme.WarningAmber;
-                badgeFaceState.Invalidate();
+                    ? "Camera không khả dụng — Hãy chọn ảnh từ máy"
+                    : "Camera không khả dụng — Vui lòng kiểm tra webcam";
+                badgeFaceState.ApplyTone(CafeTheme.SemanticTone.Warning);
                 lblInlineError.Text = $"Không mở được camera: {ex.Message}";
             }
         }
@@ -499,8 +497,7 @@ namespace CafeManagementSystem.Forms.Staff
 
                 btnCapture.Enabled = true;
                 badgeFaceState.Text = "● Đưa khuôn mặt vào chính giữa khung hình (đủ sáng)";
-                badgeFaceState.FillColor = CafeTheme.InfoBlue;
-                badgeFaceState.Invalidate();
+                badgeFaceState.ApplyTone(CafeTheme.SemanticTone.Info);
             }
             catch (Exception ex)
             {
@@ -510,10 +507,9 @@ namespace CafeManagementSystem.Forms.Staff
                 if (_isClosing || IsDisposed || gen != _cameraInitGen) return;
                 btnCapture.Enabled = false;
                 badgeFaceState.Text = _canUploadPhoto
-                    ? "⚠ Camera đang bận — Có thể chọn ảnh từ máy"
-                    : "⚠ Camera đang bận — Vui lòng đóng ứng dụng khác đang dùng webcam";
-                badgeFaceState.FillColor = CafeTheme.WarningAmber;
-                badgeFaceState.Invalidate();
+                    ? "Camera đang bận — Có thể chọn ảnh từ máy"
+                    : "Camera đang bận — Vui lòng đóng ứng dụng khác đang dùng webcam";
+                badgeFaceState.ApplyTone(CafeTheme.SemanticTone.Warning);
                 lblInlineError.Text = $"Không khởi động được camera: {ex.Message}";
             }
         }
@@ -575,10 +571,9 @@ namespace CafeManagementSystem.Forms.Staff
                             {
                                 _faceDetected = hasFace;
                                 badgeFaceState.Text = hasFace
-                                    ? "✓ Khung hình đủ sáng & rõ — Bấm 'Chụp khuôn mặt'"
+                                    ? "Khung hình đủ sáng & rõ — Bấm 'Chụp khuôn mặt'"
                                     : "● Đưa khuôn mặt vào chính giữa khung hình (đủ sáng)";
-                                badgeFaceState.FillColor = hasFace ? CafeTheme.SuccessGreen : CafeTheme.InfoBlue;
-                                badgeFaceState.Invalidate();
+                                badgeFaceState.ApplyTone(hasFace ? CafeTheme.SemanticTone.Success : CafeTheme.SemanticTone.Info);
                             }
                             picCamera.Invalidate();
                         }
@@ -751,9 +746,8 @@ namespace CafeManagementSystem.Forms.Staff
             btnCapture.Visible = false;
             btnRetake.Visible = true;
             lblInlineError.Text = string.Empty;
-            badgeFaceState.Text = "✓ Đã chụp ảnh — Sẵn sàng xác nhận";
-            badgeFaceState.FillColor = CafeTheme.SuccessGreen;
-            badgeFaceState.Invalidate();
+            badgeFaceState.Text = "Đã chụp ảnh — Sẵn sàng xác nhận";
+            badgeFaceState.ApplyTone(CafeTheme.SemanticTone.Success);
         }
 
         private async Task RetakeAsync()
@@ -773,10 +767,9 @@ namespace CafeManagementSystem.Forms.Staff
             {
                 btnCapture.Enabled = false;
                 badgeFaceState.Text = _canUploadPhoto
-                    ? "⚠ Không phát hiện webcam — Hãy chọn ảnh từ máy tính"
-                    : "⚠ Không phát hiện webcam — Vui lòng kết nối webcam để chấm công";
-                badgeFaceState.FillColor = CafeTheme.WarningAmber;
-                badgeFaceState.Invalidate();
+                    ? "Không phát hiện webcam — Hãy chọn ảnh từ máy tính"
+                    : "Không phát hiện webcam — Vui lòng kết nối webcam để chấm công";
+                badgeFaceState.ApplyTone(CafeTheme.SemanticTone.Warning);
                 return;
             }
 
@@ -791,8 +784,7 @@ namespace CafeManagementSystem.Forms.Staff
                 if (_liveFrame != null)
                     picCamera.Image = _liveFrame;
                 badgeFaceState.Text = "● Đưa khuôn mặt vào chính giữa khung hình (đủ sáng)";
-                badgeFaceState.FillColor = CafeTheme.InfoBlue;
-                badgeFaceState.Invalidate();
+                badgeFaceState.ApplyTone(CafeTheme.SemanticTone.Info);
             }
         }
 
@@ -825,9 +817,8 @@ namespace CafeManagementSystem.Forms.Staff
                 btnCapture.Visible = false;
                 btnRetake.Visible = true;
                 lblInlineError.Text = string.Empty;
-                badgeFaceState.Text = "✓ Đã tải ảnh lên thành công — Sẵn sàng xác nhận";
-                badgeFaceState.FillColor = CafeTheme.SuccessGreen;
-                badgeFaceState.Invalidate();
+                badgeFaceState.Text = "Đã tải ảnh lên thành công — Sẵn sàng xác nhận";
+                badgeFaceState.ApplyTone(CafeTheme.SemanticTone.Success);
             }
             catch (Exception ex)
             {

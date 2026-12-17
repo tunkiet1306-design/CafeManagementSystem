@@ -75,9 +75,9 @@ namespace CafeManagementSystem.Forms.Manager
             {
                 Text = "Đang chờ: 0",
                 Size = new Size(106, 30),
-                Margin = new Padding(0, 3, 6, 0),
-                FillColor = CafeTheme.DangerRed
+                Margin = new Padding(0, 3, 6, 0)
             };
+            badgePending.ApplyTone(CafeTheme.SemanticTone.Danger);
 
             hdrRight.Controls.AddRange(new Control[] { btnRefresh, chkShowHistory, badgePending });
             header.Controls.Add(hdrRight);
@@ -141,8 +141,7 @@ namespace CafeManagementSystem.Forms.Manager
             _requests = res.Data;
             int pendingCount = _requests.Count(x => x.TrangThai == "ChoXuLy");
             badgePending.Text = $"Đang chờ: {pendingCount}";
-            badgePending.FillColor = pendingCount > 0 ? CafeTheme.DangerRed : CafeTheme.SuccessGreen;
-            badgePending.Invalidate();
+            badgePending.ApplyTone(pendingCount > 0 ? CafeTheme.SemanticTone.Danger : CafeTheme.SemanticTone.Success);
 
             RenderRequests();
         }
@@ -234,9 +233,11 @@ namespace CafeManagementSystem.Forms.Manager
             {
                 Text = isPending ? "Chờ 00:00" : "ĐÃ XỬ LÝ",
                 Location = new Point(cw - pad - S(118), S(18)),
-                Size = new Size(S(118), S(28)),
-                FillColor = accent
+                Size = new Size(S(118), S(28))
             };
+            lblTimer.ApplyTone(!isPending
+                ? CafeTheme.SemanticTone.Success
+                : (isPayReq ? CafeTheme.SemanticTone.Warning : CafeTheme.SemanticTone.Danger));
             card.Controls.Add(lblTimer);
 
             card.Controls.Add(new Label

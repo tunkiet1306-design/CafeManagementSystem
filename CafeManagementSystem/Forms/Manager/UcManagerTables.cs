@@ -70,11 +70,16 @@ namespace CafeManagementSystem.Forms.Manager
             };
             btnRefresh.Click += async (s, e) => await RefreshAsync();
 
-            badgeSupport = new PillBadge { Text = "Hỗ trợ: 0", Size = new Size(92, 30), Margin = new Padding(6, 3, 0, 0), FillColor = CafeTheme.DangerRed };
-            badgePay = new PillBadge { Text = "Chờ TT: 0", Size = new Size(92, 30), Margin = new Padding(6, 3, 0, 0), FillColor = CafeTheme.WarningAmber };
-            badgeBusy = new PillBadge { Text = "Có khách: 0", Size = new Size(100, 30), Margin = new Padding(6, 3, 0, 0), FillColor = CafeTheme.InfoBlue };
-            badgeFree = new PillBadge { Text = "Trống: 0", Size = new Size(86, 30), Margin = new Padding(6, 3, 0, 0), FillColor = CafeTheme.SuccessGreen };
-            badgeTakeaway = new PillBadge { Text = "Mang về: 0", Size = new Size(102, 30), Margin = new Padding(6, 3, 0, 0), FillColor = CafeTheme.CoffeePrimary };
+            badgeSupport = new PillBadge { Text = "Hỗ trợ: 0", Size = new Size(92, 30), Margin = new Padding(6, 3, 0, 0) };
+            badgeSupport.ApplyTone(CafeTheme.SemanticTone.Danger);
+            badgePay = new PillBadge { Text = "Chờ TT: 0", Size = new Size(92, 30), Margin = new Padding(6, 3, 0, 0) };
+            badgePay.ApplyTone(CafeTheme.SemanticTone.Warning);
+            badgeBusy = new PillBadge { Text = "Có khách: 0", Size = new Size(100, 30), Margin = new Padding(6, 3, 0, 0) };
+            badgeBusy.ApplyTone(CafeTheme.SemanticTone.Info);
+            badgeFree = new PillBadge { Text = "Trống: 0", Size = new Size(86, 30), Margin = new Padding(6, 3, 0, 0) };
+            badgeFree.ApplyTone(CafeTheme.SemanticTone.Success);
+            badgeTakeaway = new PillBadge { Text = "Mang về: 0", Size = new Size(102, 30), Margin = new Padding(6, 3, 0, 0) };
+            badgeTakeaway.ApplyTone(CafeTheme.SemanticTone.Coffee);
 
             hdrRight.Controls.AddRange(new Control[] { btnRefresh, badgeSupport, badgePay, badgeBusy, badgeFree, badgeTakeaway });
             header.Controls.Add(hdrRight);
@@ -133,9 +138,9 @@ namespace CafeManagementSystem.Forms.Manager
             {
                 Text = "CHƯA CHỌN",
                 Location = new Point(0, 32),
-                Size = new Size(140, 26),
-                FillColor = CafeTheme.TextSecondary
+                Size = new Size(140, 26)
             };
+            badgeSelStatus.ApplyTone(CafeTheme.SemanticTone.Neutral);
             lblSelMeta = new Label
             {
                 Text = "Nhấn vào thẻ bàn bên trái để điều phối hoặc thanh toán.",
@@ -394,15 +399,22 @@ namespace CafeManagementSystem.Forms.Manager
                 Cursor = Cursors.Hand
             };
 
+            var statusTone = tb.TrangThai switch
+            {
+                TableStatus.Trong => CafeTheme.SemanticTone.Success,
+                TableStatus.ChoThanhToan => CafeTheme.SemanticTone.Warning,
+                _ => CafeTheme.SemanticTone.Danger
+            };
+
             var pill = new PillBadge
             {
                 Text = statusText,
                 Location = new Point(S(12), S(48)),
                 Size = new Size(S(142), S(26)),
-                FillColor = accent,
                 Font = new Font("Segoe UI Semibold", 8f, FontStyle.Bold),
                 Cursor = Cursors.Hand
             };
+            pill.ApplyTone(statusTone);
 
             string infoLine = tb.ActiveOrderCount > 0
                 ? $"{tb.ActiveOrderCount} đơn • {tb.CurrentTotal:N0} đ"
@@ -419,8 +431,8 @@ namespace CafeManagementSystem.Forms.Manager
             };
 
             var alerts = new List<string>();
-            if (tb.PendingApprovalCount > 0) alerts.Add($"⏳ {tb.PendingApprovalCount} chờ duyệt");
-            if (tb.PendingSupportCount > 0) alerts.Add($"🔔 {tb.PendingSupportCount} hỗ trợ");
+            if (tb.PendingApprovalCount > 0) alerts.Add($"{tb.PendingApprovalCount} chờ duyệt");
+            if (tb.PendingSupportCount > 0) alerts.Add($"{tb.PendingSupportCount} hỗ trợ");
             if (alerts.Count == 0 && !string.IsNullOrWhiteSpace(tb.CustomerName))
                 alerts.Add($"Khách: {tb.CustomerName}");
 
@@ -460,13 +472,12 @@ namespace CafeManagementSystem.Forms.Manager
                 TableStatus.ChoThanhToan => "CHỜ THANH TOÁN",
                 _ => "ĐANG PHỤC VỤ"
             };
-            badgeSelStatus.FillColor = tb.TrangThai switch
+            badgeSelStatus.ApplyTone(tb.TrangThai switch
             {
-                TableStatus.Trong => CafeTheme.SuccessGreen,
-                TableStatus.ChoThanhToan => CafeTheme.WarningAmber,
-                _ => CafeTheme.DangerRed
-            };
-            badgeSelStatus.Invalidate();
+                TableStatus.Trong => CafeTheme.SemanticTone.Success,
+                TableStatus.ChoThanhToan => CafeTheme.SemanticTone.Warning,
+                _ => CafeTheme.SemanticTone.Danger
+            });
 
             lblSelMeta.Text = $"Khách: {tb.CustomerName ?? "Chưa có"}  •  {tb.ActiveOrderCount} đơn hoạt động  •  {tb.PendingSupportCount} gọi hỗ trợ";
             lblSelTotal.Text = $"Tạm tính bàn: {tb.CurrentTotal:N0} đ";
