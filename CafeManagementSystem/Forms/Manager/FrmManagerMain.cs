@@ -255,14 +255,16 @@ namespace CafeManagementSystem.Forms.Manager
                     await SignalRService.JoinAdditionalGroupAsync(SignalREvents.GroupKDS);
                     try
                     {
-                        using var kds = new FrmKdsMain();
+                        using var kds = new FrmKdsMain(openedFromManager: true);
                         kds.ShowDialog(this);
                     }
                     finally
                     {
                         await SignalRService.LeaveAdditionalGroupAsync(SignalREvents.GroupKDS);
                     }
-                    await RefreshBadgesAsync();
+                    await Task.WhenAll(RefreshBadgesAsync(), RefreshShiftStateAsync());
+                    if (_views.TryGetValue("staff", out var staffView) && staffView is UcAdminStaff ucStaff)
+                        await ucStaff.RefreshAllAsync();
                 };
                 flpNav.Controls.Add(btnOpenKds);
             }
@@ -311,7 +313,7 @@ namespace CafeManagementSystem.Forms.Manager
             {
                 if (!string.IsNullOrEmpty(targetTab) && _navButtons.ContainsKey(targetTab))
                     SelectNav(targetTab);
-            });
+            }, anchorToggle: btnNotif);
             pnlNotifDrawer.Anchor = AnchorStyles.Top | AnchorStyles.Bottom | AnchorStyles.Left;
 
             pnlRightRoot.Controls.Add(pnlContentHost);
@@ -640,7 +642,11 @@ namespace CafeManagementSystem.Forms.Manager
             BeginInvoke(() =>
             {
                 if (IsDisposed) return;
-                if (!string.IsNullOrWhiteSpace(evt.EventMessage) && evt.MaNV != AppSession.CurrentUser?.UserId)
+                if (evt.MaNV == AppSession.CurrentUser?.UserId)
+                {
+                    _ = RefreshShiftStateAsync();
+                }
+                else if (!string.IsNullOrWhiteSpace(evt.EventMessage))
                 {
                     NotificationService.Push("Chấm công ca làm", evt.EventMessage, NotificationKind.Info, "staff");
                 }
@@ -654,6 +660,7 @@ namespace CafeManagementSystem.Forms.Manager
         // Sidebar navigation item with crisp active pill, left caramel accent bar, and red badge counter
         private sealed class NavButton : Control
         {
+            private static readonly Font BadgeFont = new("Segoe UI", 8f, FontStyle.Bold);
             private bool _isActive;
             private bool _isHovered;
             private int _badgeCount;
@@ -727,7 +734,7 @@ namespace CafeManagementSystem.Forms.Manager
                     TextRenderer.DrawText(
                         g,
                         badgeText,
-                        new Font("Segoe UI", 8f, FontStyle.Bold),
+                        BadgeFont,
                         badgeRect,
                         Color.White,
                         TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);

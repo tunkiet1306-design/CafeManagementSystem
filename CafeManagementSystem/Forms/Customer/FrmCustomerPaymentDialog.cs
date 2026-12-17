@@ -21,6 +21,7 @@ namespace CafeManagementSystem.Forms.Customer
         private Label lblBankInfo = null!;
         private Label lblTransferCode = null!;
         private PillBadge badgeAutoStatus = null!;
+        private Label lblModalError = null!;
         private RoundedButton btnCash = null!;
         private RoundedButton btnRefreshQr = null!;
         private RoundedButton btnOpenVnPay = null!;
@@ -64,6 +65,7 @@ namespace CafeManagementSystem.Forms.Customer
                 _pollTimer?.Dispose();
                 _elapsedTimer?.Stop();
                 _elapsedTimer?.Dispose();
+                if (picQr != null && !picQr.IsDisposed) picQr.Image = null;
                 _qrBitmap?.Dispose();
                 _qrBitmap = null;
             };
@@ -238,7 +240,7 @@ namespace CafeManagementSystem.Forms.Customer
             btnOpenVnPay.Click += (s, e) =>
             {
                 if (!PaymentHelper.TryOpenPaymentUrl(_paymentUrl, out string? err) && !string.IsNullOrEmpty(err))
-                    NotificationService.Push("Không thể mở cổng VNPAY", err, NotificationKind.Warning);
+                    ShowModalError("Không thể mở cổng VNPAY", err);
             };
             pnlOpenVnPaySpacer = new Panel { Dock = DockStyle.Right, Width = 6, BackColor = Color.Transparent, Visible = false };
             btnRefreshQr = new RoundedButton
@@ -308,9 +310,25 @@ namespace CafeManagementSystem.Forms.Customer
             qrSection.Controls.Add(qrBottomInfo);
             qrSection.Controls.Add(qrHeaderRow);
 
+            lblModalError = new Label
+            {
+                Dock = DockStyle.Bottom,
+                Height = 38,
+                Font = CafeTheme.FontSmall(8.5f),
+                ForeColor = CafeTheme.DangerRed,
+                BackColor = Color.FromArgb(254, 242, 242),
+                Padding = new Padding(8, 4, 8, 4),
+                TextAlign = ContentAlignment.MiddleLeft,
+                AutoEllipsis = true,
+                UseMnemonic = false,
+                Visible = false
+            };
+
             rightCard.Controls.Add(qrSection);
+            rightCard.Controls.Add(lblModalError);
             rightCard.Controls.Add(divider);
             rightCard.Controls.Add(topCashPanel);
+            qrSection.BringToFront();
 
             splitGrid.Controls.Add(leftCard, 0, 0);
             splitGrid.Controls.Add(rightCard, 1, 0);
@@ -403,6 +421,16 @@ namespace CafeManagementSystem.Forms.Customer
             PerformLayout();
         }
 
+        private void ShowModalError(string title, string message)
+        {
+            if (lblModalError != null && !lblModalError.IsDisposed)
+            {
+                lblModalError.Text = $"{title}: {message}";
+                lblModalError.Visible = true;
+            }
+            NotificationService.Push(title, message, NotificationKind.Warning);
+        }
+
         private async Task LoadBillAndAutoCreateQrAsync()
         {
             var res = await ApiService.GetAsync<BillSummaryDto>($"api/payment/bill-by-table/{_maBan}");
@@ -411,7 +439,8 @@ namespace CafeManagementSystem.Forms.Customer
             if (!res.Success || res.Data == null)
             {
                 NotificationService.Push("Chưa thể thanh toán", res.Message, NotificationKind.Warning);
-                BeginInvoke(Close);
+                MessageBox.Show(this, res.Message, "Chưa thể thanh toán", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                if (!IsDisposed) BeginInvoke(Close);
                 return;
             }
 
@@ -430,15 +459,21 @@ namespace CafeManagementSystem.Forms.Customer
 
         private async Task RequestCashPaymentAsync()
         {
+            if (lblModalError != null && !lblModalError.IsDisposed)
+                lblModalError.Visible = false;
+
             btnCash.Enabled = false;
             try
             {
                 var res = await ApiService.PostAsync<object, string>($"api/tables/request-payment/{_maBan}", new { });
-                NotificationService.Push(
-                    res.Success ? "Đã báo thu ngân" : "Chưa gửi được yêu cầu thanh toán",
-                    res.Message,
-                    res.Success ? NotificationKind.Success : NotificationKind.Warning);
-                if (res.Success) Close();
+                if (!res.Success)
+                {
+                    ShowModalError("Chưa gửi được yêu cầu thanh toán", res.Message);
+                    return;
+                }
+
+                NotificationService.Push("Đã báo thu ngân", res.Message, NotificationKind.Success);
+                Close();
             }
             finally
             {
@@ -449,6 +484,9 @@ namespace CafeManagementSystem.Forms.Customer
         private async Task CreateQrAsync()
         {
             if (_paymentCompleted) return;
+            if (lblModalError != null && !lblModalError.IsDisposed)
+                lblModalError.Visible = false;
+
             btnRefreshQr.Enabled = false;
             badgeAutoStatus.Text = "● Đang tạo mã VietQR...";
             badgeAutoStatus.FillColor = CafeTheme.InfoBlue;
@@ -468,10 +506,10 @@ namespace CafeManagementSystem.Forms.Customer
 
                 if (!res.Success || res.Data == null)
                 {
-                    badgeAutoStatus.Text = "✕ Không tạo được mã QR";
+                    badgeAutoStatus.Text = $"✕ {res.Message}";
                     badgeAutoStatus.FillColor = CafeTheme.DangerRed;
                     badgeAutoStatus.Invalidate();
-                    NotificationService.Push("Không thể tạo mã QR", res.Message, NotificationKind.Warning);
+                    ShowModalError("Không thể tạo mã QR", res.Message);
                     return;
                 }
 
@@ -548,6 +586,7 @@ namespace CafeManagementSystem.Forms.Customer
                 return;
             }
 
+            picQr.Image = null;
             _qrBitmap?.Dispose();
             _qrBitmap = loaded;
             picQr.Image = _qrBitmap;
@@ -599,7 +638,13 @@ namespace CafeManagementSystem.Forms.Customer
             BeginInvoke(() =>
             {
                 if (IsDisposed || _paymentCompleted) return;
-                Close();
+                _pollTimer.Stop();
+                _elapsedTimer.Stop();
+                string reason = string.IsNullOrWhiteSpace(evt.Reason)
+                    ? $"Quầy đã giải phóng {_tenBan}. Phiên thanh toán đã kết thúc."
+                    : evt.Reason;
+                MessageBox.Show(this, reason, "Phiên bàn đã kết thúc", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                if (!IsDisposed) Close();
             });
         }
 

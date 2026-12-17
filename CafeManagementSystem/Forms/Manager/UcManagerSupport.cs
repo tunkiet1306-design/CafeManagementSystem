@@ -150,7 +150,12 @@ namespace CafeManagementSystem.Forms.Manager
         private void RenderRequests()
         {
             flpRequests.SuspendLayout();
-            flpRequests.Controls.Clear();
+            while (flpRequests.Controls.Count > 0)
+            {
+                var old = flpRequests.Controls[0];
+                flpRequests.Controls.RemoveAt(0);
+                old.Dispose();
+            }
 
             if (_requests.Count == 0)
             {
@@ -266,7 +271,7 @@ namespace CafeManagementSystem.Forms.Manager
                     HoverColor = CafeTheme.SuccessHover,
                     Font = CafeTheme.FontBodyBold(9.2f)
                 };
-                btnDone.Click += async (s, e) => await ResolveAsync(req);
+                btnDone.Click += async (s, e) => await ResolveAsync(req, btnDone);
                 card.Controls.Add(btnDone);
 
                 if (isPayReq)
@@ -284,8 +289,9 @@ namespace CafeManagementSystem.Forms.Manager
                     {
                         using var dlg = new FrmPaymentDialog(req.MaBan);
                         dlg.ShowDialog(FindForm());
+                        if (IsDisposed || !IsHandleCreated) return;
                         await RefreshAsync();
-                        DataMutated?.Invoke();
+                        if (!IsDisposed) DataMutated?.Invoke();
                     };
                     card.Controls.Add(btnPay);
                 }
@@ -306,19 +312,33 @@ namespace CafeManagementSystem.Forms.Manager
             return card;
         }
 
-        private async Task ResolveAsync(SupportRequestDto req)
+        private async Task ResolveAsync(SupportRequestDto req, RoundedButton btnDone)
         {
-            var res = await ApiService.PostAsync<object, string>($"api/support/{req.MaYC}/resolve", new { });
-            if (!res.Success)
+            btnDone.Enabled = false;
+            btnDone.Text = "Đang xử lý...";
+            try
             {
-                NotificationService.Push("Lỗi xử lý hỗ trợ", res.Message, NotificationKind.Warning, "support");
-                return;
-            }
+                var res = await ApiService.PostAsync<object, string>($"api/support/{req.MaYC}/resolve", new { });
+                if (IsDisposed || !IsHandleCreated) return;
+                if (!res.Success)
+                {
+                    NotificationService.Push("Lỗi xử lý hỗ trợ", res.Message, NotificationKind.Warning, "support");
+                    return;
+                }
 
-            NotificationService.Push("Đã hoàn tất hỗ trợ", res.Message, NotificationKind.Success, "support");
-            _remindedIds.Remove(req.MaYC);
-            await RefreshAsync();
-            DataMutated?.Invoke();
+                NotificationService.Push("Đã hoàn tất hỗ trợ", res.Message, NotificationKind.Success, "support");
+                _remindedIds.Remove(req.MaYC);
+                await RefreshAsync();
+                DataMutated?.Invoke();
+            }
+            finally
+            {
+                if (!IsDisposed && !btnDone.IsDisposed)
+                {
+                    btnDone.Enabled = true;
+                    btnDone.Text = "HOÀN TẤT XỬ LÝ";
+                }
+            }
         }
 
         private sealed record SupportCardTag(SupportRequestDto Item, PillBadge TimerLabel);

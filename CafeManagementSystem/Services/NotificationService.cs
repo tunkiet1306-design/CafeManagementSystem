@@ -59,21 +59,22 @@ namespace CafeManagementSystem.Services
             string cleanMsg = (message ?? string.Empty).Trim();
             if (string.IsNullOrEmpty(cleanTitle) && string.IsNullOrEmpty(cleanMsg)) return;
 
+            string effectiveTitle = string.IsNullOrEmpty(cleanTitle) ? "Thông báo" : cleanTitle;
+
             AppNotificationItem item;
             lock (_sync)
             {
-                // Tránh trùng lặp thông báo giống hệt nhau bắn liên tiếp trong 2.5 giây (VD: REST trả về + SignalR cùng bắn)
-                var latest = _items.FirstOrDefault();
-                if (latest != null &&
-                    (DateTime.Now - latest.Timestamp).TotalSeconds <= 2.5 &&
-                    string.Equals(latest.Message, cleanMsg, StringComparison.OrdinalIgnoreCase))
-                {
-                    return;
-                }
+                // Tránh trùng lặp thông báo giống hệt cả Title và Message bắn liên tiếp trong 2.5 giây
+                DateTime now = DateTime.Now;
+                bool isDuplicate = _items.Any(x =>
+                    (now - x.Timestamp).TotalSeconds <= 2.5 &&
+                    string.Equals(x.Title, effectiveTitle, StringComparison.OrdinalIgnoreCase) &&
+                    string.Equals(x.Message, cleanMsg, StringComparison.OrdinalIgnoreCase));
+                if (isDuplicate) return;
 
                 item = new AppNotificationItem
                 {
-                    Title = string.IsNullOrEmpty(cleanTitle) ? "Thông báo" : cleanTitle,
+                    Title = effectiveTitle,
                     Message = cleanMsg,
                     Kind = kind,
                     TargetTab = targetTab,

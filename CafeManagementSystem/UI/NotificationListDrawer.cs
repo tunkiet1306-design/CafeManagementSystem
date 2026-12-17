@@ -8,6 +8,7 @@ namespace CafeManagementSystem.UI
     /// </summary>
     public sealed class NotificationBellButton : Control
     {
+        private static readonly Font BadgeFont = new("Segoe UI", 8f, FontStyle.Bold);
         private bool _isHovered;
         private int _unreadCount;
 
@@ -91,7 +92,7 @@ namespace CafeManagementSystem.UI
                 TextRenderer.DrawText(
                     g,
                     badgeText,
-                    new Font("Segoe UI", 8f, FontStyle.Bold),
+                    BadgeFont,
                     badgeRect,
                     Color.White,
                     TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
@@ -104,13 +105,25 @@ namespace CafeManagementSystem.UI
     /// </summary>
     public sealed class NotificationListDrawer : RoundedPanel
     {
+        private static readonly Font TitleFont = CafeTheme.FontBodyBold(9.2f);
+        private static readonly Font MsgFont = CafeTheme.FontSmall(8.6f);
+        private static readonly Font TimeFont = CafeTheme.FontSmall(8f);
+        private static readonly Font EmptyFont = CafeTheme.FontBody(9.4f);
+        private static readonly Font CloseFont = new("Segoe UI", 11f, FontStyle.Bold);
+
         private readonly Label _lblHeaderCount;
         private readonly FlowLayoutPanel _flpList;
         private readonly Action<string?>? _onNavigate;
+        private readonly DrawerDismissFilter _dismissFilter;
+        private Control? _anchorToggle;
+        private bool _filterAttached;
 
-        public NotificationListDrawer(Action<string?>? onNavigate = null)
+        public NotificationListDrawer(Action<string?>? onNavigate = null, Control? anchorToggle = null)
         {
             _onNavigate = onNavigate;
+            _anchorToggle = anchorToggle;
+            _dismissFilter = new DrawerDismissFilter(this);
+
             BorderRadius = 14;
             FillColor = Color.White;
             BorderColor = CafeTheme.CaramelAccent;
@@ -138,11 +151,13 @@ namespace CafeManagementSystem.UI
 
             _lblHeaderCount = new Label
             {
-                Text = "0 mới",
+                Text = "(0 mục)",
                 Font = CafeTheme.FontSmall(8.4f),
                 ForeColor = CafeTheme.CaramelAccent,
                 Location = new Point(196, 17),
-                AutoSize = true
+                AutoSize = false,
+                AutoEllipsis = true,
+                Height = 20
             };
 
             var btnClose = new Label
@@ -150,14 +165,25 @@ namespace CafeManagementSystem.UI
                 Text = "✕",
                 Dock = DockStyle.Right,
                 Width = 34,
-                Font = new Font("Segoe UI", 11f, FontStyle.Bold),
+                Font = CloseFont,
                 ForeColor = Color.White,
                 TextAlign = ContentAlignment.MiddleCenter,
                 Cursor = Cursors.Hand
             };
             btnClose.Click += (s, e) => Visible = false;
 
+            void LayoutHeaderCount()
+            {
+                int left = lblTitle.Right + CafeTheme.Scale(this, 8);
+                int maxW = Math.Max(40, btnClose.Left - left - CafeTheme.Scale(this, 6));
+                _lblHeaderCount.Location = new Point(left, lblTitle.Top + CafeTheme.Scale(this, 2));
+                _lblHeaderCount.Width = maxW;
+            }
+            header.Layout += (s, e) => LayoutHeaderCount();
+            lblTitle.SizeChanged += (s, e) => LayoutHeaderCount();
+
             header.Controls.AddRange(new Control[] { lblTitle, _lblHeaderCount, btnClose });
+            LayoutHeaderCount();
 
             var toolbar = new Panel
             {
@@ -219,6 +245,77 @@ namespace CafeManagementSystem.UI
             };
         }
 
+        public void SetToggleAnchor(Control? anchor) => _anchorToggle = anchor;
+
+        protected override void OnVisibleChanged(EventArgs e)
+        {
+            base.OnVisibleChanged(e);
+            if (Visible && !IsDisposed)
+            {
+                if (!_filterAttached)
+                {
+                    Application.AddMessageFilter(_dismissFilter);
+                    _filterAttached = true;
+                }
+            }
+            else if (_filterAttached)
+            {
+                Application.RemoveMessageFilter(_dismissFilter);
+                _filterAttached = false;
+            }
+        }
+
+        protected override void Dispose(bool disposing)
+        {
+            if (_filterAttached)
+            {
+                Application.RemoveMessageFilter(_dismissFilter);
+                _filterAttached = false;
+            }
+            base.Dispose(disposing);
+        }
+
+        private sealed class DrawerDismissFilter : IMessageFilter
+        {
+            private const int WM_KEYDOWN = 0x0100;
+            private const int WM_LBUTTONDOWN = 0x0201;
+            private const int WM_RBUTTONDOWN = 0x0204;
+            private const int WM_NCLBUTTONDOWN = 0x00A1;
+            private const int WM_NCRBUTTONDOWN = 0x00A4;
+
+            private readonly NotificationListDrawer _drawer;
+            public DrawerDismissFilter(NotificationListDrawer drawer) => _drawer = drawer;
+
+            public bool PreFilterMessage(ref Message m)
+            {
+                if (!_drawer.Visible || _drawer.IsDisposed || !_drawer.IsHandleCreated)
+                    return false;
+
+                var owner = _drawer.FindForm();
+                if (owner == null || owner.IsDisposed || Form.ActiveForm != owner)
+                    return false;
+
+                if (m.Msg == WM_KEYDOWN && (Keys)(m.WParam.ToInt32() & 0xFFFF) == Keys.Escape)
+                {
+                    _drawer.Visible = false;
+                    return true;
+                }
+
+                if (m.Msg is WM_LBUTTONDOWN or WM_RBUTTONDOWN or WM_NCLBUTTONDOWN or WM_NCRBUTTONDOWN)
+                {
+                    Point screenPos = Control.MousePosition;
+                    bool inDrawer = _drawer.ClientRectangle.Contains(_drawer.PointToClient(screenPos));
+                    bool inAnchor = _drawer._anchorToggle is { IsDisposed: false, IsHandleCreated: true } anchor
+                        && anchor.ClientRectangle.Contains(anchor.PointToClient(screenPos));
+
+                    if (!inDrawer && !inAnchor)
+                        _drawer.Visible = false;
+                }
+
+                return false;
+            }
+        }
+
         public void Toggle(bool markReadOnOpen = false)
         {
             Visible = !Visible;
@@ -243,14 +340,19 @@ namespace CafeManagementSystem.UI
             int cardW = Math.Max(S(240), _flpList.ClientSize.Width - SystemInformation.VerticalScrollBarWidth - S(22));
 
             _flpList.SuspendLayout();
-            _flpList.Controls.Clear();
+            while (_flpList.Controls.Count > 0)
+            {
+                var old = _flpList.Controls[0];
+                _flpList.Controls.RemoveAt(0);
+                old.Dispose();
+            }
 
             if (items.Count == 0)
             {
                 _flpList.Controls.Add(new Label
                 {
                     Text = "Chưa có thông báo nào trong phiên làm việc này.",
-                    Font = CafeTheme.FontBody(9.4f),
+                    Font = EmptyFont,
                     ForeColor = CafeTheme.TextSecondary,
                     Size = new Size(cardW, S(64)),
                     TextAlign = ContentAlignment.MiddleCenter
@@ -258,10 +360,6 @@ namespace CafeManagementSystem.UI
             }
             else
             {
-                var titleFont = CafeTheme.FontBodyBold(9.2f);
-                var msgFont = CafeTheme.FontSmall(8.6f);
-                var timeFont = CafeTheme.FontSmall(8f);
-
                 foreach (var it in items)
                 {
                     Color accent = it.Kind switch
@@ -276,7 +374,7 @@ namespace CafeManagementSystem.UI
                     int textW = Math.Max(S(160), cardW - textLeft - S(14));
                     int msgH = Math.Max(
                         S(20),
-                        TextRenderer.MeasureText(it.Message, msgFont, new Size(textW, 0), TextFormatFlags.WordBreak).Height + S(4));
+                        TextRenderer.MeasureText(it.Message, MsgFont, new Size(textW, 0), TextFormatFlags.WordBreak).Height + S(4));
 
                     int cardH = S(42) + msgH;
                     var card = new RoundedPanel
@@ -302,7 +400,7 @@ namespace CafeManagementSystem.UI
                     {
                         Text = (it.IsRead ? "" : "● ") + it.Title,
                         UseMnemonic = false,
-                        Font = titleFont,
+                        Font = TitleFont,
                         ForeColor = it.IsRead ? CafeTheme.EspressoDark : accent,
                         Location = new Point(textLeft, S(8)),
                         Size = new Size(textW - S(62), S(20)),
@@ -314,7 +412,7 @@ namespace CafeManagementSystem.UI
                     var lblTime = new Label
                     {
                         Text = it.Timestamp.ToString("HH:mm:ss"),
-                        Font = timeFont,
+                        Font = TimeFont,
                         ForeColor = CafeTheme.TextSecondary,
                         TextAlign = ContentAlignment.MiddleRight,
                         Location = new Point(cardW - S(72), S(8)),
@@ -327,7 +425,7 @@ namespace CafeManagementSystem.UI
                     {
                         Text = it.Message,
                         UseMnemonic = false,
-                        Font = msgFont,
+                        Font = MsgFont,
                         ForeColor = CafeTheme.TextPrimary,
                         Location = new Point(textLeft, S(30)),
                         Size = new Size(textW, msgH),

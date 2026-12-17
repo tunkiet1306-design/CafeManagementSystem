@@ -39,23 +39,69 @@ namespace CafeShared.Constants
             new("Ca Sáng", "Ca Sáng (07:00 - 12:00)", new TimeSpan(7, 0, 0), new TimeSpan(12, 0, 0)),
             new("Ca Chiều", "Ca Chiều (12:00 - 17:00)", new TimeSpan(12, 0, 0), new TimeSpan(17, 0, 0)),
             new("Ca Tối", "Ca Tối (17:00 - 22:00)", new TimeSpan(17, 0, 0), new TimeSpan(22, 0, 0)),
-            new("Full-time", "Full-time (07:00 - 22:00)", new TimeSpan(7, 0, 0), new TimeSpan(22, 0, 0))
+            new("Full-time", "Full-time (08:00 - 17:00)", new TimeSpan(8, 0, 0), new TimeSpan(17, 0, 0))
         };
 
-        public static ShiftDefinition Resolve(string? shiftName, DateTime? referenceLocalTime = null)
+        public static bool TryResolveKnownShift(string? shiftName, out ShiftDefinition def)
         {
             if (!string.IsNullOrWhiteSpace(shiftName))
             {
                 string norm = shiftName.Trim().ToLowerInvariant();
                 if (norm.Contains("sáng") || norm.Contains("sang"))
-                    return All[0];
+                {
+                    def = All[0];
+                    return true;
+                }
                 if (norm.Contains("chiều") || norm.Contains("chieu"))
-                    return All[1];
+                {
+                    def = All[1];
+                    return true;
+                }
                 if (norm.Contains("tối") || norm.Contains("toi"))
-                    return All[2];
+                {
+                    def = All[2];
+                    return true;
+                }
                 if (norm.Contains("full"))
-                    return All[3];
+                {
+                    def = All[3];
+                    return true;
+                }
             }
+
+            def = All[0];
+            return false;
+        }
+
+        public static bool TryValidateCheckInWindow(ShiftDefinition def, DateTime nowLocal, out string? errorMessage)
+        {
+            DateTime today = nowLocal.Date;
+            DateTime windowStart = today.Add(def.StartTime).AddMinutes(-90);
+            DateTime windowEnd = today.Add(def.EndTime);
+
+            if (nowLocal < windowStart)
+            {
+                errorMessage = $"Chưa đến giờ vào {def.DisplayLabel}. Chỉ được check-in từ {windowStart:HH:mm} (trước giờ ca tối đa 90 phút).";
+                return false;
+            }
+
+            if (nowLocal > windowEnd)
+            {
+                errorMessage = $"Đã quá giờ kết thúc {def.DisplayLabel} ({windowEnd:HH:mm}). Vui lòng chọn ca phù hợp hoặc liên hệ Quản lý.";
+                return false;
+            }
+
+            errorMessage = null;
+            return true;
+        }
+
+        public static bool IsFullTime(string? shiftName)
+            => TryResolveKnownShift(shiftName, out var def) && def.Name.Equals("Full-time", StringComparison.OrdinalIgnoreCase);
+
+        public static ShiftDefinition Resolve(string? shiftName, DateTime? referenceLocalTime = null)
+        {
+            if (TryResolveKnownShift(shiftName, out var known))
+                return known;
 
             TimeSpan now = (referenceLocalTime ?? DateTime.Now).TimeOfDay;
             if (now < new TimeSpan(12, 0, 0)) return All[0];

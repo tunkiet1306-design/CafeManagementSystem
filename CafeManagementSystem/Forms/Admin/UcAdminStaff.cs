@@ -26,7 +26,7 @@ namespace CafeManagementSystem.Forms.Admin
         private Label lblAttTitle = null!, lblAttMeta = null!, lblCheckInCaption = null!, lblCheckOutCaption = null!;
         private PictureBox picCheckIn = null!, picCheckOut = null!;
         private ModernTextBox txtBonus = null!, txtBonusNote = null!;
-        private RoundedButton btnSaveBonus = null!;
+        private RoundedButton btnSaveBonus = null!, btnForceCheckOut = null!, btnDeleteShift = null!;
 
         private List<StaffDto> _staffList = new();
         private StaffDto? _selectedStaff;
@@ -37,6 +37,7 @@ namespace CafeManagementSystem.Forms.Admin
         private bool _suppressAttSelection;
         private Bitmap? _checkInPhotoBmp;
         private Bitmap? _checkOutPhotoBmp;
+        private DateTime _lastKnownToday = DateTime.Today;
 
         private sealed record RoleOption(int RoleId, string Label, string DefaultTitle, decimal DefaultShiftSalary)
         {
@@ -62,13 +63,18 @@ namespace CafeManagementSystem.Forms.Admin
             Load += async (s, e) => await RefreshAllAsync();
             Disposed += (s, e) =>
             {
+                if (picCheckIn != null && !picCheckIn.IsDisposed) picCheckIn.Image = null;
+                if (picCheckOut != null && !picCheckOut.IsDisposed) picCheckOut.Image = null;
                 _checkInPhotoBmp?.Dispose();
+                _checkInPhotoBmp = null;
                 _checkOutPhotoBmp?.Dispose();
+                _checkOutPhotoBmp = null;
             };
         }
 
         public async Task RefreshAllAsync()
         {
+            SyncAttendanceDateIfMidnightCrossed();
             await LoadStaffAsync();
             if (pnlAttendanceHost.Visible)
                 await LoadAttendanceAsync();
@@ -125,6 +131,7 @@ namespace CafeManagementSystem.Forms.Admin
             btnTabAttendance.Margin = new Padding(10, 0, 0, 0);
             btnTabAttendance.Click += async (s, e) =>
             {
+                SyncAttendanceDateIfMidnightCrossed();
                 SwitchTab(showProfiles: false);
                 await LoadAttendanceAsync();
             };
@@ -266,9 +273,7 @@ namespace CafeManagementSystem.Forms.Admin
 
             rightCard.Controls.Add(AdminUiHelper.CreateFieldLabel("Ca làm mặc định", fx + 174, fy));
             cboCaLamViec = AdminUiHelper.CreateStyledComboBox(fx + 174, fy + 26, 166);
-            foreach (var def in ShiftSchedules.All)
-                cboCaLamViec.Items.Add(def.Name);
-            cboCaLamViec.SelectedIndex = 0;
+            ResetShiftComboItems();
             rightCard.Controls.AddRange(new Control[] { txtSdt, cboCaLamViec });
 
             fy += 66;
@@ -555,8 +560,33 @@ namespace CafeManagementSystem.Forms.Admin
                 Enabled = false
             };
             btnSaveBonus.Click += async (s, e) => await SaveBonusAsync();
+            by += 50;
 
-            rightCard.Controls.AddRange(new Control[] { lblAttTitle, lblAttMeta, photoGrid, txtBonus, txtBonusNote, btnSaveBonus });
+            btnForceCheckOut = new RoundedButton
+            {
+                Text = "Đóng ca hộ",
+                Location = new Point(16, by),
+                Size = new Size(186, 38),
+                NormalColor = CafeTheme.WarningAmber,
+                HoverColor = Color.FromArgb(185, 108, 32),
+                Font = CafeTheme.FontBodyBold(9f),
+                Enabled = false
+            };
+            btnForceCheckOut.Click += async (s, e) => await ForceCheckOutSelectedAsync();
+
+            btnDeleteShift = new RoundedButton
+            {
+                Text = "Hủy ca nhầm",
+                Location = new Point(214, by),
+                Size = new Size(186, 38),
+                NormalColor = CafeTheme.DangerRed,
+                HoverColor = Color.FromArgb(175, 48, 48),
+                Font = CafeTheme.FontBodyBold(9f),
+                Enabled = false
+            };
+            btnDeleteShift.Click += async (s, e) => await DeleteSelectedShiftAsync();
+
+            rightCard.Controls.AddRange(new Control[] { lblAttTitle, lblAttMeta, photoGrid, txtBonus, txtBonusNote, btnSaveBonus, btnForceCheckOut, btnDeleteShift });
 
             mainGrid.Controls.Add(leftCard, 0, 0);
             mainGrid.Controls.Add(rightCard, 1, 0);
@@ -611,7 +641,7 @@ namespace CafeManagementSystem.Forms.Admin
         private void BindStaffGrid(int? preserveSelectionId)
         {
             int onlineCount = _staffList.Count(x => x.TrangThai && x.IsOnline);
-            int inShiftCount = _staffList.Count(x => x.TrangThai && x.IsOnline && x.IsInShift);
+            int inShiftCount = _staffList.Count(x => x.TrangThai && x.IsInShift);
             badgePresenceSummary.Text = $"Hoạt động: {onlineCount} • Ca: {inShiftCount}";
             badgePresenceSummary.FillColor = onlineCount > 0 ? CafeTheme.SuccessGreen : CafeTheme.TextSecondary;
             badgePresenceSummary.Invalidate();
@@ -664,9 +694,30 @@ namespace CafeManagementSystem.Forms.Admin
             txtChucVu.Value = nv.ChucVu;
             txtLuongTheoCa.Value = nv.LuongTheoCa.ToString("0");
 
-            string shiftName = ShiftSchedules.Resolve(nv.CaLamViec).Name;
-            int shiftIdx = cboCaLamViec.Items.IndexOf(shiftName);
-            cboCaLamViec.SelectedIndex = shiftIdx >= 0 ? shiftIdx : 0;
+            ResetShiftComboItems();
+            if (!string.IsNullOrWhiteSpace(nv.CaLamViec))
+            {
+                string trimmedShift = nv.CaLamViec.Trim();
+                int shiftIdx = -1;
+                for (int i = 0; i < cboCaLamViec.Items.Count; i++)
+                {
+                    if (string.Equals(cboCaLamViec.Items[i]?.ToString(), trimmedShift, StringComparison.OrdinalIgnoreCase))
+                    {
+                        shiftIdx = i;
+                        break;
+                    }
+                }
+                if (shiftIdx < 0)
+                {
+                    cboCaLamViec.Items.Add(trimmedShift);
+                    shiftIdx = cboCaLamViec.Items.Count - 1;
+                }
+                cboCaLamViec.SelectedIndex = shiftIdx;
+            }
+            else if (cboCaLamViec.Items.Count > 0)
+            {
+                cboCaLamViec.SelectedIndex = 0;
+            }
 
             var roleMatch = RoleOptions.FirstOrDefault(r => r.RoleId == nv.RoleID);
             if (roleMatch != null) cboRole.SelectedItem = roleMatch;
@@ -683,11 +734,32 @@ namespace CafeManagementSystem.Forms.Admin
             e.CellStyle!.ForeColor = status switch
             {
                 "Đang trong ca" => CafeTheme.SuccessGreen,
+                "Đang trong ca (ngoại tuyến)" => CafeTheme.WarningAmber,
                 "Đang hoạt động" => CafeTheme.InfoBlue,
                 "Đã khóa" => CafeTheme.DangerRed,
                 _ => CafeTheme.TextSecondary
             };
             e.CellStyle.Font = CafeTheme.FontBodyBold(9.1f);
+        }
+
+        private void ResetShiftComboItems()
+        {
+            cboCaLamViec.Items.Clear();
+            foreach (var def in ShiftSchedules.All)
+                cboCaLamViec.Items.Add(def.Name);
+            if (cboCaLamViec.Items.Count > 0)
+                cboCaLamViec.SelectedIndex = 0;
+        }
+
+        private void SyncAttendanceDateIfMidnightCrossed()
+        {
+            DateTime today = DateTime.Today;
+            if (today > _lastKnownToday)
+            {
+                if (dtpAttTo.Value.Date == _lastKnownToday)
+                    dtpAttTo.Value = today;
+                _lastKnownToday = today;
+            }
         }
 
         private void ClearForm()
@@ -698,7 +770,7 @@ namespace CafeManagementSystem.Forms.Admin
             txtSdt.ClearValue();
             txtUsername.ClearValue();
             txtPassword.ClearValue();
-            cboCaLamViec.SelectedIndex = 0;
+            ResetShiftComboItems();
             cboRole.SelectedIndex = 1;
             txtChucVu.Value = "Thu ngân";
             txtLuongTheoCa.Value = "200000";
@@ -742,6 +814,7 @@ namespace CafeManagementSystem.Forms.Admin
             var res = isNew
                 ? await ApiService.PostAsync<UpsertStaffRequest, StaffDto>("api/admin/staff", req)
                 : await ApiService.PutAsync<UpsertStaffRequest, StaffDto>($"api/admin/staff/{_selectedStaff!.MaNV}?currentAdminId={adminId}", req);
+            if (IsDisposed || !IsHandleCreated) return;
 
             if (!res.Success)
             {
@@ -776,6 +849,7 @@ namespace CafeManagementSystem.Forms.Admin
             };
 
             var res = await ApiService.PostAsync<ToggleStaffStatusRequest, StaffDto>($"api/admin/staff/{_selectedStaff.MaNV}/toggle-status", req);
+            if (IsDisposed || !IsHandleCreated) return;
             if (!res.Success)
             {
                 NotificationService.Push("Không thể đổi trạng thái tài khoản", res.Message, NotificationKind.Warning, "staff");
@@ -806,6 +880,7 @@ namespace CafeManagementSystem.Forms.Admin
                 return;
 
             var res = await ApiService.DeleteAsync<bool>($"api/admin/staff/{_selectedStaff.MaNV}?currentAdminId={adminId}");
+            if (IsDisposed || !IsHandleCreated) return;
             if (!res.Success)
             {
                 NotificationService.Push("Không thể xóa nhân viên", res.Message, NotificationKind.Warning, "staff");
@@ -821,6 +896,7 @@ namespace CafeManagementSystem.Forms.Admin
 
         private async Task LoadAttendanceAsync()
         {
+            SyncAttendanceDateIfMidnightCrossed();
             if (dtpAttFrom.Value.Date > dtpAttTo.Value.Date)
             {
                 NotificationService.Push("Khoảng ngày không hợp lệ", "Ngày bắt đầu phải nhỏ hơn hoặc bằng ngày kết thúc.", NotificationKind.Warning, "staff");
@@ -885,9 +961,15 @@ namespace CafeManagementSystem.Forms.Admin
             lblCheckOutCaption.Text = "Ảnh Check-out (Tan ca)";
             picCheckIn.Image = null;
             picCheckOut.Image = null;
+            _checkInPhotoBmp?.Dispose();
+            _checkInPhotoBmp = null;
+            _checkOutPhotoBmp?.Dispose();
+            _checkOutPhotoBmp = null;
             txtBonus.ClearValue();
             txtBonusNote.ClearValue();
             btnSaveBonus.Enabled = false;
+            btnForceCheckOut.Enabled = false;
+            btnDeleteShift.Enabled = false;
         }
 
         private async void DgvAttendance_SelectionChanged(object? sender, EventArgs e)
@@ -909,14 +991,22 @@ namespace CafeManagementSystem.Forms.Admin
             txtBonus.Value = item.TienThuong.ToString("0");
             txtBonusNote.Value = item.GhiChuQuanLy ?? string.Empty;
             btnSaveBonus.Enabled = true;
+            btnForceCheckOut.Enabled = !item.ThoiGianCheckOut.HasValue;
+            btnDeleteShift.Enabled = true;
 
             picCheckIn.Image = null;
             picCheckOut.Image = null;
+            _checkInPhotoBmp?.Dispose();
+            _checkInPhotoBmp = null;
+            _checkOutPhotoBmp?.Dispose();
+            _checkOutPhotoBmp = null;
 
             var detailRes = await ApiService.GetAsync<ShiftAttendanceDto>($"api/shifts/{item.MaChamCong}/photos");
             if (IsDisposed || !IsHandleCreated || _selectedAttendance?.MaChamCong != id) return;
             if (!detailRes.Success || detailRes.Data == null) return;
 
+            picCheckIn.Image = null;
+            picCheckOut.Image = null;
             _checkInPhotoBmp?.Dispose();
             _checkOutPhotoBmp?.Dispose();
             _checkInPhotoBmp = DecodeBase64Photo(detailRes.Data.AnhCheckInBase64);
@@ -973,6 +1063,7 @@ namespace CafeManagementSystem.Forms.Admin
                         TienThuong = bonus,
                         GhiChuQuanLy = string.IsNullOrWhiteSpace(txtBonusNote.Value) ? null : txtBonusNote.Value.Trim()
                     });
+                if (IsDisposed || !IsHandleCreated) return;
 
                 NotificationService.Push(
                     res.Success ? "Đã lưu thưởng chuyên cần" : "Không thể lưu thưởng",
@@ -986,6 +1077,86 @@ namespace CafeManagementSystem.Forms.Admin
             finally
             {
                 if (!btnSaveBonus.IsDisposed) btnSaveBonus.Enabled = _selectedAttendance != null;
+            }
+        }
+
+        private async Task ForceCheckOutSelectedAsync()
+        {
+            if (_selectedAttendance == null || _selectedAttendance.ThoiGianCheckOut.HasValue) return;
+
+            var target = _selectedAttendance;
+            if (MessageBox.Show(
+                FindForm(),
+                $"Đóng ca hộ cho nhân viên '{target.HoTen}' ({target.TenCa} — {target.NgayLam:dd/MM/yyyy})?\n\nHệ thống sẽ ghi nhận check-out ngay bây giờ với trạng thái 'Quản lý đóng ca hộ'.",
+                "Xác nhận đóng ca hộ",
+                MessageBoxButtons.YesNo,
+                MessageBoxIcon.Warning) != DialogResult.Yes)
+                return;
+
+            btnForceCheckOut.Enabled = false;
+            try
+            {
+                string note = txtBonusNote.Value.Trim();
+                string existingNote = (target.GhiChuQuanLy ?? string.Empty).Trim();
+                string? noteToSend = string.IsNullOrEmpty(note) || string.Equals(note, existingNote, StringComparison.OrdinalIgnoreCase)
+                    ? null
+                    : note;
+
+                var res = await ApiService.PostAsync<ForceCheckOutShiftRequest, ShiftAttendanceDto>(
+                    $"api/shifts/{target.MaChamCong}/force-checkout",
+                    new ForceCheckOutShiftRequest
+                    {
+                        GhiChuQuanLy = noteToSend
+                    });
+                if (IsDisposed || !IsHandleCreated) return;
+
+                NotificationService.Push(
+                    res.Success ? "Đã đóng ca hộ" : "Không thể đóng ca hộ",
+                    res.Message,
+                    res.Success ? NotificationKind.Success : NotificationKind.Warning,
+                    "staff");
+
+                if (res.Success)
+                    await Task.WhenAll(LoadAttendanceAsync(), LoadStaffAsync());
+            }
+            finally
+            {
+                if (!IsDisposed && !btnForceCheckOut.IsDisposed)
+                    btnForceCheckOut.Enabled = _selectedAttendance != null && !_selectedAttendance.ThoiGianCheckOut.HasValue;
+            }
+        }
+
+        private async Task DeleteSelectedShiftAsync()
+        {
+            if (_selectedAttendance == null) return;
+
+            var target = _selectedAttendance;
+            if (MessageBox.Show(
+                FindForm(),
+                $"Hủy và xóa vĩnh viễn lượt chấm công #{target.MaChamCong} của '{target.HoTen}' ({target.TenCa} — {target.NgayLam:dd/MM/yyyy})?\n\nThao tác này dùng để xóa ca chấm công nhầm và sẽ cập nhật lại trạng thái nhân viên.",
+                "Xác nhận hủy ca nhầm",
+                MessageBoxButtons.YesNo,
+                MessageBoxIcon.Warning) != DialogResult.Yes)
+                return;
+
+            btnDeleteShift.Enabled = false;
+            try
+            {
+                var res = await ApiService.DeleteAsync<bool>($"api/shifts/{target.MaChamCong}");
+                if (IsDisposed || !IsHandleCreated) return;
+                NotificationService.Push(
+                    res.Success ? "Đã hủy ca chấm công" : "Không thể hủy ca chấm công",
+                    res.Message,
+                    res.Success ? NotificationKind.Success : NotificationKind.Warning,
+                    "staff");
+
+                if (res.Success)
+                    await Task.WhenAll(LoadAttendanceAsync(), LoadStaffAsync());
+            }
+            finally
+            {
+                if (!IsDisposed && !btnDeleteShift.IsDisposed)
+                    btnDeleteShift.Enabled = _selectedAttendance != null;
             }
         }
     }

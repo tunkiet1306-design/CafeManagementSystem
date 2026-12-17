@@ -161,7 +161,7 @@ namespace CafeServer.Controllers
                 Username = username,
                 Password = PasswordHelper.HashSha256(password),
                 CaLamViec = caLamViec,
-                LuongTheoCa = req.LuongTheoCa > 0 ? req.LuongTheoCa : DefaultSalaryByRole(req.RoleID),
+                LuongTheoCa = req.LuongTheoCa,
                 TrangThai = req.TrangThai
             };
 
@@ -198,6 +198,8 @@ namespace CafeServer.Controllers
             if (sdtDuplicate)
                 return Conflict(ApiResponse<StaffDto>.Fail($"Số điện thoại '{sdt}' đã được sử dụng cho nhân viên khác."));
 
+            bool statusChanged = entity.TrangThai != req.TrangThai;
+
             entity.HoTen = hoTen;
             entity.SDT = sdt;
             entity.RoleID = req.RoleID;
@@ -215,11 +217,32 @@ namespace CafeServer.Controllers
             }
 
             await _db.SaveChangesAsync();
+
+            if (!entity.TrangThai)
+                _presence.MarkLoggedOut(entity.MaNV, forceAll: true);
+
             var openShift = await _db.ChamCongCas.AsNoTracking()
                 .Where(c => c.MaNV == entity.MaNV && c.ThoiGianCheckOut == null)
                 .OrderByDescending(c => c.ThoiGianCheckIn)
                 .FirstOrDefaultAsync();
-            return Ok(ApiResponse<StaffDto>.Ok(ToDto(entity, openShift), $"Đã cập nhật hồ sơ '{entity.HoTen}'."));
+
+            var dto = ToDto(entity, openShift);
+            if (statusChanged || !entity.TrangThai)
+            {
+                await _hub.Clients.Group(SignalREvents.GroupQuanLy).SendAsync(SignalREvents.StaffStatusChanged, new StaffStatusChangedEvent
+                {
+                    MaNV = dto.MaNV,
+                    HoTen = dto.HoTen,
+                    TrangThai = dto.TrangThai,
+                    IsOnline = dto.IsOnline,
+                    IsInShift = dto.IsInShift,
+                    ActivityStatusText = dto.ActivityStatusText,
+                    EventMessage = null,
+                    Timestamp = DateTime.Now
+                });
+            }
+
+            return Ok(ApiResponse<StaffDto>.Ok(dto, $"Đã cập nhật hồ sơ '{entity.HoTen}'."));
         }
 
         [HttpPost("{maNV}/toggle-status")]
@@ -237,7 +260,7 @@ namespace CafeServer.Controllers
             await _db.SaveChangesAsync();
 
             if (!entity.TrangThai)
-                _presence.MarkLoggedOut(entity.MaNV);
+                _presence.MarkLoggedOut(entity.MaNV, forceAll: true);
 
             var openShift = await _db.ChamCongCas.AsNoTracking()
                 .Where(c => c.MaNV == entity.MaNV && c.ThoiGianCheckOut == null)
@@ -286,7 +309,12 @@ namespace CafeServer.Controllers
             entity.ChucVu = chucVu;
             await _db.SaveChangesAsync();
 
-            return Ok(ApiResponse<StaffDto>.Ok(ToDto(entity), $"Đã cập nhật phân quyền cho '{entity.HoTen}'."));
+            var openShift = await _db.ChamCongCas.AsNoTracking()
+                .Where(c => c.MaNV == entity.MaNV && c.ThoiGianCheckOut == null)
+                .OrderByDescending(c => c.ThoiGianCheckIn)
+                .FirstOrDefaultAsync();
+
+            return Ok(ApiResponse<StaffDto>.Ok(ToDto(entity, openShift), $"Đã cập nhật phân quyền cho '{entity.HoTen}'."));
         }
 
         [HttpDelete("{maNV}")]

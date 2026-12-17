@@ -7,7 +7,9 @@ using CafeShared.DTOs;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.SignalR;
+using Microsoft.Data.SqlClient;
 using Microsoft.EntityFrameworkCore;
+using System.Data;
 
 namespace CafeServer.Controllers
 {
@@ -17,6 +19,7 @@ namespace CafeServer.Controllers
     public class ShiftsController : ControllerBase
     {
         private const int MaxBase64PhotoLength = 600_000; // ~450KB ảnh JPEG nén
+        private const string UploadPhotoTag = "[Ảnh tải lên]";
 
         private readonly CafeDbContext _db;
         private readonly IHubContext<CafeHub> _hub;
@@ -27,6 +30,105 @@ namespace CafeServer.Controllers
             _db = db;
             _hub = hub;
             _presence = presence;
+        }
+
+        private static bool ValidatePhotoBase64(string? rawBase64, out string normalizedBase64, out string? errorMessage)
+        {
+            normalizedBase64 = string.Empty;
+            if (string.IsNullOrWhiteSpace(rawBase64))
+            {
+                errorMessage = "Vui lòng chụp hoặc tải ảnh khuôn mặt hợp lệ trước khi xác nhận.";
+                return false;
+            }
+
+            string cleaned = rawBase64.Trim();
+            if (cleaned.Length > MaxBase64PhotoLength)
+            {
+                errorMessage = "Ảnh khuôn mặt vượt quá dung lượng cho phép.";
+                return false;
+            }
+
+            byte[] bytes;
+            try
+            {
+                bytes = Convert.FromBase64String(cleaned);
+            }
+            catch (FormatException)
+            {
+                errorMessage = "Dữ liệu ảnh Base64 không hợp lệ.";
+                return false;
+            }
+
+            if (bytes.Length < 8)
+            {
+                errorMessage = "Ảnh chấm công không hợp lệ.";
+                return false;
+            }
+
+            bool isJpeg = bytes[0] == 0xFF && bytes[1] == 0xD8 && bytes[2] == 0xFF;
+            bool isPng = bytes[0] == 0x89 && bytes[1] == 0x50 && bytes[2] == 0x4E && bytes[3] == 0x47;
+            if (!isJpeg && !isPng)
+            {
+                errorMessage = "Ảnh chấm công phải là định dạng JPEG hoặc PNG hợp lệ.";
+                return false;
+            }
+
+            normalizedBase64 = cleaned;
+            errorMessage = null;
+            return true;
+        }
+
+        private static bool ValidatePhotoSource(string? rawSource, out bool isUpload, out string? errorMessage)
+        {
+            string source = string.IsNullOrWhiteSpace(rawSource) ? "Webcam" : rawSource.Trim();
+            if (source.Equals("Webcam", StringComparison.OrdinalIgnoreCase))
+            {
+                isUpload = false;
+                errorMessage = null;
+                return true;
+            }
+
+            if (source.Equals("Upload", StringComparison.OrdinalIgnoreCase))
+            {
+                isUpload = true;
+                errorMessage = null;
+                return true;
+            }
+
+            isUpload = false;
+            errorMessage = "Nguồn ảnh chấm công không hợp lệ (chỉ hỗ trợ Webcam hoặc Upload).";
+            return false;
+        }
+
+        private static string? TagUploadAndClampNote(string? note, bool tagUpload)
+        {
+            string? result = string.IsNullOrWhiteSpace(note) ? null : note.Trim();
+            if (tagUpload)
+            {
+                if (string.IsNullOrEmpty(result))
+                {
+                    result = UploadPhotoTag;
+                }
+                else if (!result.Contains(UploadPhotoTag, StringComparison.OrdinalIgnoreCase))
+                {
+                    result = $"{UploadPhotoTag} | {result}";
+                }
+            }
+
+            if (result != null && result.Length > 290)
+                result = result[..290];
+
+            return result;
+        }
+
+        private static bool IsUniqueConstraintViolation(DbUpdateException ex)
+        {
+            for (Exception? cur = ex.InnerException; cur != null; cur = cur.InnerException)
+            {
+                if (cur is SqlException sqlEx && (sqlEx.Number == 2601 || sqlEx.Number == 2627))
+                    return true;
+            }
+            return false;
         }
 
         private static ShiftAttendanceDto MapDto(ChamCongCa c, bool includePhotos) => new()
@@ -103,80 +205,204 @@ namespace CafeServer.Controllers
             if (maNV == null)
                 return Unauthorized(ApiResponse<ShiftAttendanceDto>.Fail("Phiên đăng nhập không hợp lệ."));
 
-            var nv = await _db.NhanViens.FirstOrDefaultAsync(x => x.MaNV == maNV.Value);
-            if (nv == null || !nv.TrangThai)
-                return BadRequest(ApiResponse<ShiftAttendanceDto>.Fail("Tài khoản nhân viên không hợp lệ hoặc đã bị khóa."));
+            if (!ValidatePhotoBase64(req.AnhKhuonMatBase64, out string normalizedPhoto, out string? photoError))
+                return BadRequest(ApiResponse<ShiftAttendanceDto>.Fail(photoError!));
 
-            if (!string.IsNullOrEmpty(req.AnhKhuonMatBase64) && req.AnhKhuonMatBase64.Length > MaxBase64PhotoLength)
-                return BadRequest(ApiResponse<ShiftAttendanceDto>.Fail("Ảnh khuôn mặt vượt quá dung lượng cho phép."));
+            if (!ValidatePhotoSource(req.PhotoSource, out bool isUpload, out string? sourceError))
+                return BadRequest(ApiResponse<ShiftAttendanceDto>.Fail(sourceError!));
 
-            bool hasOpenShift = await _db.ChamCongCas.AnyAsync(c => c.MaNV == maNV.Value && c.ThoiGianCheckOut == null);
-            if (hasOpenShift)
-                return Conflict(ApiResponse<ShiftAttendanceDto>.Fail("Bạn đang ở trong một ca làm việc chưa check-out. Vui lòng xác nhận tan ca trước khi vào ca mới."));
+            NhanVien? lockedNv = null;
+            ChamCongCa? savedRecord = null;
+            ShiftSchedules.ShiftDefinition? resolvedShift = null;
+            string checkInEval = string.Empty;
+            DateTime checkInTime = default;
+            IActionResult? earlyFail = null;
 
-            DateTime now = DateTime.Now;
-            DateTime today = now.Date;
-            var shiftDef = ShiftSchedules.Resolve(string.IsNullOrWhiteSpace(req.TenCa) ? nv.CaLamViec : req.TenCa, now);
-
-            bool duplicateSameShiftToday = await _db.ChamCongCas.AnyAsync(c =>
-                c.MaNV == maNV.Value &&
-                c.NgayLam == today &&
-                c.TenCa == shiftDef.Name);
-            if (duplicateSameShiftToday)
-                return Conflict(ApiResponse<ShiftAttendanceDto>.Fail($"Bạn đã xác nhận vô {shiftDef.Name} trong ngày hôm nay rồi."));
-
-            DateTime scheduledStart = today.Add(shiftDef.StartTime);
-            int lateMinutes = (int)Math.Round((now - scheduledStart).TotalMinutes);
-
-            string checkInEval = lateMinutes switch
+            var strategy = _db.Database.CreateExecutionStrategy();
+            try
             {
-                <= -5 => $"Đi sớm {Math.Abs(lateMinutes)} phút",
-                <= 5 => "Đúng giờ",
-                _ => $"Đi trễ {lateMinutes} phút"
-            };
+                await strategy.ExecuteAsync(async () =>
+                {
+                    _db.ChangeTracker.Clear();
+                    lockedNv = null;
+                    savedRecord = null;
+                    resolvedShift = null;
+                    checkInEval = string.Empty;
+                    checkInTime = default;
+                    earlyFail = null;
 
-            string? note = string.IsNullOrWhiteSpace(req.GhiChu) ? null : req.GhiChu.Trim();
-            if (note?.Length > 280) note = note[..280];
+                    await using var tx = await _db.Database.BeginTransactionAsync(IsolationLevel.ReadCommitted);
+                    try
+                    {
+                        var nv = await _db.NhanViens
+                            .FromSqlInterpolated($"SELECT * FROM NHANVIEN WITH (UPDLOCK, ROWLOCK) WHERE MaNV = {maNV.Value}")
+                            .FirstOrDefaultAsync();
 
-            var record = new ChamCongCa
+                        if (nv == null || !nv.TrangThai)
+                        {
+                            await tx.RollbackAsync();
+                            earlyFail = BadRequest(ApiResponse<ShiftAttendanceDto>.Fail("Tài khoản nhân viên không hợp lệ hoặc đã bị khóa."));
+                            return;
+                        }
+
+                        if (isUpload && nv.RoleID != 1)
+                        {
+                            await tx.RollbackAsync();
+                            earlyFail = StatusCode(403, ApiResponse<ShiftAttendanceDto>.Fail(
+                                "Chỉ Quản lý mới được phép tải ảnh từ máy tính; Thu ngân và Pha chế phải chụp trực tiếp từ webcam."));
+                            return;
+                        }
+
+                        DateTime now = DateTime.Now;
+                        DateTime today = now.Date;
+
+                        ShiftSchedules.ShiftDefinition shiftDef;
+                        if (!string.IsNullOrWhiteSpace(req.TenCa))
+                        {
+                            if (!ShiftSchedules.TryResolveKnownShift(req.TenCa, out shiftDef))
+                            {
+                                await tx.RollbackAsync();
+                                earlyFail = BadRequest(ApiResponse<ShiftAttendanceDto>.Fail("Tên ca làm việc không hợp lệ."));
+                                return;
+                            }
+                        }
+                        else
+                        {
+                            shiftDef = ShiftSchedules.Resolve(nv.CaLamViec, now);
+                        }
+
+                        if (!ShiftSchedules.TryValidateCheckInWindow(shiftDef, now, out string? windowError))
+                        {
+                            await tx.RollbackAsync();
+                            earlyFail = BadRequest(ApiResponse<ShiftAttendanceDto>.Fail(windowError!));
+                            return;
+                        }
+
+                        var openShifts = await _db.ChamCongCas
+                            .Where(c => c.MaNV == maNV.Value && c.ThoiGianCheckOut == null)
+                            .ToListAsync();
+
+                        foreach (var stale in openShifts.Where(c => c.NgayLam < today))
+                        {
+                            var staleDef = ShiftSchedules.Resolve(stale.TenCa, stale.ThoiGianCheckIn);
+                            DateTime autoOut = stale.NgayLam.Date.Add(staleDef.EndTime);
+                            if (autoOut < stale.ThoiGianCheckIn) autoOut = stale.ThoiGianCheckIn;
+                            if (autoOut > now) autoOut = now;
+                            stale.ThoiGianCheckOut = autoOut;
+                            stale.TrangThaiCheckOut = "Quên check-out (Tự đóng qua ngày)";
+                        }
+
+                        if (openShifts.Any(c => c.NgayLam >= today))
+                        {
+                            await tx.RollbackAsync();
+                            earlyFail = Conflict(ApiResponse<ShiftAttendanceDto>.Fail(
+                                "Bạn đang ở trong một ca làm việc hôm nay chưa check-out. Vui lòng xác nhận tan ca trước khi vào ca mới."));
+                            return;
+                        }
+
+                        var todayShiftNames = await _db.ChamCongCas
+                            .AsNoTracking()
+                            .Where(c => c.MaNV == maNV.Value && c.NgayLam == today)
+                            .Select(c => c.TenCa)
+                            .ToListAsync();
+
+                        if (todayShiftNames.Any(t => string.Equals(t, shiftDef.Name, StringComparison.OrdinalIgnoreCase)))
+                        {
+                            await tx.RollbackAsync();
+                            earlyFail = Conflict(ApiResponse<ShiftAttendanceDto>.Fail($"Bạn đã xác nhận vô {shiftDef.Name} trong ngày hôm nay rồi."));
+                            return;
+                        }
+
+                        bool isRequestFullTime = ShiftSchedules.IsFullTime(shiftDef.Name);
+                        if (isRequestFullTime && todayShiftNames.Any(t => !ShiftSchedules.IsFullTime(t)))
+                        {
+                            await tx.RollbackAsync();
+                            earlyFail = Conflict(ApiResponse<ShiftAttendanceDto>.Fail(
+                                "Bạn đã chấm công ca lẻ trong ngày hôm nay nên không thể vào ca Full-time."));
+                            return;
+                        }
+
+                        if (!isRequestFullTime && todayShiftNames.Any(t => ShiftSchedules.IsFullTime(t)))
+                        {
+                            await tx.RollbackAsync();
+                            earlyFail = Conflict(ApiResponse<ShiftAttendanceDto>.Fail(
+                                "Bạn đã chấm công ca Full-time trong ngày hôm nay nên không thể vào thêm ca lẻ."));
+                            return;
+                        }
+
+                        DateTime scheduledStart = today.Add(shiftDef.StartTime);
+                        int lateMinutes = (int)Math.Round((now - scheduledStart).TotalMinutes);
+
+                        string eval = lateMinutes switch
+                        {
+                            <= -5 => $"Đi sớm {Math.Abs(lateMinutes)} phút",
+                            <= 5 => "Đúng giờ",
+                            _ => $"Đi trễ {lateMinutes} phút"
+                        };
+
+                        string? note = TagUploadAndClampNote(req.GhiChu, nv.RoleID == 1 && isUpload);
+
+                        var record = new ChamCongCa
+                        {
+                            MaNV = nv.MaNV,
+                            NgayLam = today,
+                            TenCa = shiftDef.Name,
+                            GioBatDauCa = $"{shiftDef.StartTime.Hours:00}:{shiftDef.StartTime.Minutes:00}",
+                            GioKetThucCa = $"{shiftDef.EndTime.Hours:00}:{shiftDef.EndTime.Minutes:00}",
+                            ThoiGianCheckIn = now,
+                            AnhCheckIn = normalizedPhoto,
+                            TrangThaiCheckIn = eval,
+                            SoPhutTre = lateMinutes,
+                            // Lương tính cố định theo ca, KHÔNG phụ thuộc thời gian check-in/out
+                            LuongCa = nv.LuongTheoCa,
+                            TienThuong = 0m,
+                            GhiChuQuanLy = note
+                        };
+
+                        _db.ChamCongCas.Add(record);
+                        await _db.SaveChangesAsync();
+                        await tx.CommitAsync();
+
+                        record.NhanVien = nv;
+                        lockedNv = nv;
+                        savedRecord = record;
+                        resolvedShift = shiftDef;
+                        checkInEval = eval;
+                        checkInTime = now;
+                    }
+                    catch
+                    {
+                        await tx.RollbackAsync();
+                        throw;
+                    }
+                });
+            }
+            catch (DbUpdateException ex) when (IsUniqueConstraintViolation(ex))
             {
-                MaNV = nv.MaNV,
-                NgayLam = today,
-                TenCa = shiftDef.Name,
-                GioBatDauCa = $"{shiftDef.StartTime.Hours:00}:{shiftDef.StartTime.Minutes:00}",
-                GioKetThucCa = $"{shiftDef.EndTime.Hours:00}:{shiftDef.EndTime.Minutes:00}",
-                ThoiGianCheckIn = now,
-                AnhCheckIn = string.IsNullOrWhiteSpace(req.AnhKhuonMatBase64) ? null : req.AnhKhuonMatBase64,
-                TrangThaiCheckIn = checkInEval,
-                SoPhutTre = lateMinutes,
-                // Lương tính cố định theo ca, KHÔNG phụ thuộc thời gian check-in/out
-                LuongCa = nv.LuongTheoCa,
-                TienThuong = 0m,
-                GhiChuQuanLy = note
-            };
+                return Conflict(ApiResponse<ShiftAttendanceDto>.Fail("Bạn đã xác nhận vô ca làm việc này trong ngày hôm nay rồi."));
+            }
 
-            _db.ChamCongCas.Add(record);
-            await _db.SaveChangesAsync();
-            record.NhanVien = nv;
+            if (earlyFail != null)
+                return earlyFail;
 
-            bool isOnline = _presence.IsOnline(nv.MaNV);
+            bool isOnline = _presence.IsOnline(lockedNv!.MaNV);
             await _hub.Clients.Group(SignalREvents.GroupQuanLy).SendAsync(SignalREvents.StaffStatusChanged, new StaffStatusChangedEvent
             {
-                MaNV = nv.MaNV,
-                HoTen = nv.HoTen,
-                TrangThai = nv.TrangThai,
+                MaNV = lockedNv.MaNV,
+                HoTen = lockedNv.HoTen,
+                TrangThai = lockedNv.TrangThai,
                 IsOnline = isOnline,
                 IsInShift = true,
-                ActivityStatusText = StaffPresenceRegistry.ComputeActivityStatus(nv.TrangThai, isOnline, isInShift: true),
-                EventMessage = $"{nv.HoTen} xác nhận vô {shiftDef.Name} lúc {now:HH:mm} ({checkInEval}).",
-                Timestamp = now
+                ActivityStatusText = StaffPresenceRegistry.ComputeActivityStatus(lockedNv.TrangThai, isOnline, isInShift: true),
+                EventMessage = $"{lockedNv.HoTen} xác nhận vô {resolvedShift!.Name} lúc {checkInTime:HH:mm} ({checkInEval}).",
+                Timestamp = checkInTime
             });
 
-            Console.WriteLine($"[SHIFT] NV #{nv.MaNV} ({nv.HoTen}) check-in {shiftDef.Name} luc {now:HH:mm} - {checkInEval} - Luong ca: {record.LuongCa:N0}d");
+            Console.WriteLine($"[SHIFT] NV #{lockedNv.MaNV} ({lockedNv.HoTen}) check-in {resolvedShift.Name} luc {checkInTime:HH:mm} - {checkInEval} - Luong ca: {savedRecord!.LuongCa:N0}d");
 
             return Ok(ApiResponse<ShiftAttendanceDto>.Ok(
-                MapDto(record, includePhotos: false),
-                $"Đã xác nhận vô {shiftDef.Name} lúc {now:HH:mm} ({checkInEval}) • Lương ca: {record.LuongCa:N0} đ."));
+                MapDto(savedRecord, includePhotos: false),
+                $"Đã xác nhận vô {resolvedShift.Name} lúc {checkInTime:HH:mm} ({checkInEval}) • Lương ca: {savedRecord.LuongCa:N0} đ."));
         }
 
         // Xác nhận tan ca (Check-out bằng chụp nhận diện khuôn mặt — không làm thay đổi tiền lương ca)
@@ -187,75 +413,361 @@ namespace CafeServer.Controllers
             if (maNV == null)
                 return Unauthorized(ApiResponse<ShiftAttendanceDto>.Fail("Phiên đăng nhập không hợp lệ."));
 
-            if (!string.IsNullOrEmpty(req.AnhKhuonMatBase64) && req.AnhKhuonMatBase64.Length > MaxBase64PhotoLength)
-                return BadRequest(ApiResponse<ShiftAttendanceDto>.Fail("Ảnh khuôn mặt vượt quá dung lượng cho phép."));
+            if (!ValidatePhotoBase64(req.AnhKhuonMatBase64, out string normalizedPhoto, out string? photoError))
+                return BadRequest(ApiResponse<ShiftAttendanceDto>.Fail(photoError!));
 
-            var query = _db.ChamCongCas.Include(c => c.NhanVien).Where(c => c.MaNV == maNV.Value && c.ThoiGianCheckOut == null);
-            var record = req.MaChamCong.HasValue
-                ? await query.FirstOrDefaultAsync(c => c.MaChamCong == req.MaChamCong.Value)
-                : await query.OrderByDescending(c => c.ThoiGianCheckIn).FirstOrDefaultAsync();
+            if (!ValidatePhotoSource(req.PhotoSource, out bool isUpload, out string? sourceError))
+                return BadRequest(ApiResponse<ShiftAttendanceDto>.Fail(sourceError!));
 
-            if (record == null)
-                return BadRequest(ApiResponse<ShiftAttendanceDto>.Fail("Không tìm thấy ca làm việc đang mở để xác nhận tan ca."));
+            NhanVien? lockedNv = null;
+            ChamCongCa? savedRecord = null;
+            string checkOutEval = string.Empty;
+            DateTime checkOutTime = default;
+            bool stillInShift = false;
+            IActionResult? earlyFail = null;
 
-            DateTime now = DateTime.Now;
-            var shiftDef = ShiftSchedules.Resolve(record.TenCa, record.ThoiGianCheckIn);
-            DateTime scheduledEnd = record.NgayLam.Date.Add(shiftDef.EndTime);
-            int diffEndMins = (int)Math.Round((now - scheduledEnd).TotalMinutes);
-
-            string checkOutEval = diffEndMins switch
+            var strategy = _db.Database.CreateExecutionStrategy();
+            await strategy.ExecuteAsync(async () =>
             {
-                < -5 => $"Về sớm {Math.Abs(diffEndMins)} phút",
-                <= 10 => "Đúng giờ",
-                _ => $"Ở lại thêm {diffEndMins} phút"
-            };
+                _db.ChangeTracker.Clear();
+                lockedNv = null;
+                savedRecord = null;
+                checkOutEval = string.Empty;
+                checkOutTime = default;
+                stillInShift = false;
+                earlyFail = null;
 
-            record.ThoiGianCheckOut = now;
-            record.TrangThaiCheckOut = checkOutEval;
-            if (!string.IsNullOrWhiteSpace(req.AnhKhuonMatBase64))
-                record.AnhCheckOut = req.AnhKhuonMatBase64;
+                await using var tx = await _db.Database.BeginTransactionAsync(IsolationLevel.ReadCommitted);
+                try
+                {
+                    var nv = await _db.NhanViens
+                        .FromSqlInterpolated($"SELECT * FROM NHANVIEN WITH (UPDLOCK, ROWLOCK) WHERE MaNV = {maNV.Value}")
+                        .FirstOrDefaultAsync();
 
-            if (!string.IsNullOrWhiteSpace(req.GhiChu))
-            {
-                string extra = req.GhiChu.Trim();
-                record.GhiChuQuanLy = string.IsNullOrWhiteSpace(record.GhiChuQuanLy)
-                    ? extra
-                    : $"{record.GhiChuQuanLy} | Tan ca: {extra}";
-                if (record.GhiChuQuanLy.Length > 290)
-                    record.GhiChuQuanLy = record.GhiChuQuanLy[..290];
-            }
+                    if (nv == null)
+                    {
+                        await tx.RollbackAsync();
+                        earlyFail = NotFound(ApiResponse<ShiftAttendanceDto>.Fail("Không tìm thấy hồ sơ nhân viên."));
+                        return;
+                    }
 
-            await _db.SaveChangesAsync();
+                    if (isUpload && nv.RoleID != 1)
+                    {
+                        await tx.RollbackAsync();
+                        earlyFail = StatusCode(403, ApiResponse<ShiftAttendanceDto>.Fail(
+                            "Chỉ Quản lý mới được phép tải ảnh từ máy tính; Thu ngân và Pha chế phải chụp trực tiếp từ webcam."));
+                        return;
+                    }
 
-            bool isOnline = _presence.IsOnline(record.MaNV);
-            await _hub.Clients.Group(SignalREvents.GroupQuanLy).SendAsync(SignalREvents.StaffStatusChanged, new StaffStatusChangedEvent
-            {
-                MaNV = record.MaNV,
-                HoTen = record.NhanVien?.HoTen ?? $"NV #{record.MaNV}",
-                TrangThai = record.NhanVien?.TrangThai ?? true,
-                IsOnline = isOnline,
-                IsInShift = false,
-                ActivityStatusText = StaffPresenceRegistry.ComputeActivityStatus(record.NhanVien?.TrangThai ?? true, isOnline, isInShift: false),
-                EventMessage = $"{record.NhanVien?.HoTen ?? $"NV #{record.MaNV}"} xác nhận tan {record.TenCa} lúc {now:HH:mm} ({checkOutEval}).",
-                Timestamp = now
+                    var query = _db.ChamCongCas.Where(c => c.MaNV == maNV.Value && c.ThoiGianCheckOut == null);
+                    var record = req.MaChamCong.HasValue
+                        ? await query.FirstOrDefaultAsync(c => c.MaChamCong == req.MaChamCong.Value)
+                        : await query.OrderByDescending(c => c.ThoiGianCheckIn).FirstOrDefaultAsync();
+
+                    if (record == null)
+                    {
+                        await tx.RollbackAsync();
+                        earlyFail = BadRequest(ApiResponse<ShiftAttendanceDto>.Fail("Không tìm thấy ca làm việc đang mở để xác nhận tan ca."));
+                        return;
+                    }
+
+                    DateTime now = DateTime.Now;
+                    if ((now - record.ThoiGianCheckIn).TotalMinutes < 15.0)
+                    {
+                        await tx.RollbackAsync();
+                        earlyFail = BadRequest(ApiResponse<ShiftAttendanceDto>.Fail(
+                            "Chưa đủ 15 phút kể từ lúc check-in để tự tan ca. Nếu chấm công nhầm, vui lòng liên hệ Quản lý để hủy ca nhầm."));
+                        return;
+                    }
+
+                    string eval;
+                    if (record.NgayLam.Date < now.Date)
+                    {
+                        eval = $"Check-out qua ngày ({record.NgayLam:dd/MM})";
+                    }
+                    else
+                    {
+                        var shiftDef = ShiftSchedules.Resolve(record.TenCa, record.ThoiGianCheckIn);
+                        DateTime scheduledEnd = record.NgayLam.Date.Add(shiftDef.EndTime);
+                        int diffEndMins = (int)Math.Round((now - scheduledEnd).TotalMinutes);
+
+                        eval = diffEndMins switch
+                        {
+                            < -5 => $"Về sớm {Math.Abs(diffEndMins)} phút",
+                            <= 10 => "Đúng giờ",
+                            _ => $"Ở lại thêm {diffEndMins} phút"
+                        };
+                    }
+
+                    record.ThoiGianCheckOut = now;
+                    record.TrangThaiCheckOut = eval;
+                    record.AnhCheckOut = normalizedPhoto;
+
+                    if (!string.IsNullOrWhiteSpace(req.GhiChu))
+                    {
+                        string extra = req.GhiChu.Trim();
+                        record.GhiChuQuanLy = string.IsNullOrWhiteSpace(record.GhiChuQuanLy)
+                            ? extra
+                            : $"{record.GhiChuQuanLy} | Tan ca: {extra}";
+                    }
+                    record.GhiChuQuanLy = TagUploadAndClampNote(record.GhiChuQuanLy, nv.RoleID == 1 && isUpload);
+
+                    await _db.SaveChangesAsync();
+
+                    stillInShift = await _db.ChamCongCas.AsNoTracking()
+                        .AnyAsync(c => c.MaNV == record.MaNV && c.ThoiGianCheckOut == null);
+
+                    await tx.CommitAsync();
+
+                    record.NhanVien = nv;
+                    lockedNv = nv;
+                    savedRecord = record;
+                    checkOutEval = eval;
+                    checkOutTime = now;
+                }
+                catch
+                {
+                    await tx.RollbackAsync();
+                    throw;
+                }
             });
 
-            Console.WriteLine($"[SHIFT] NV #{record.MaNV} check-out {record.TenCa} luc {now:HH:mm} - {checkOutEval}");
+            if (earlyFail != null)
+                return earlyFail;
+
+            bool isOnline = _presence.IsOnline(lockedNv!.MaNV);
+            await _hub.Clients.Group(SignalREvents.GroupQuanLy).SendAsync(SignalREvents.StaffStatusChanged, new StaffStatusChangedEvent
+            {
+                MaNV = lockedNv.MaNV,
+                HoTen = lockedNv.HoTen,
+                TrangThai = lockedNv.TrangThai,
+                IsOnline = isOnline,
+                IsInShift = stillInShift,
+                ActivityStatusText = StaffPresenceRegistry.ComputeActivityStatus(lockedNv.TrangThai, isOnline, stillInShift),
+                EventMessage = $"{lockedNv.HoTen} xác nhận tan {savedRecord!.TenCa} lúc {checkOutTime:HH:mm} ({checkOutEval}).",
+                Timestamp = checkOutTime
+            });
+
+            Console.WriteLine($"[SHIFT] NV #{lockedNv.MaNV} check-out {savedRecord.TenCa} luc {checkOutTime:HH:mm} - {checkOutEval}");
 
             return Ok(ApiResponse<ShiftAttendanceDto>.Ok(
-                MapDto(record, includePhotos: false),
-                $"Đã xác nhận tan {record.TenCa} lúc {now:HH:mm} ({checkOutEval})."));
+                MapDto(savedRecord, includePhotos: false),
+                $"Đã xác nhận tan {savedRecord.TenCa} lúc {checkOutTime:HH:mm} ({checkOutEval})."));
+        }
+
+        // Quản lý đóng ca hộ cho nhân viên quên check-out
+        [HttpPost("{maChamCong}/force-checkout")]
+        [Authorize(Roles = "1")]
+        public async Task<IActionResult> ForceCheckOut(int maChamCong, [FromBody] ForceCheckOutShiftRequest? req = null)
+        {
+            int? targetMaNV = await _db.ChamCongCas
+                .AsNoTracking()
+                .Where(c => c.MaChamCong == maChamCong)
+                .Select(c => (int?)c.MaNV)
+                .FirstOrDefaultAsync();
+
+            if (targetMaNV == null)
+                return NotFound(ApiResponse<ShiftAttendanceDto>.Fail("Không tìm thấy bản ghi chấm công."));
+
+            ChamCongCa? savedRecord = null;
+            NhanVien? lockedNv = null;
+            IActionResult? earlyFail = null;
+
+            var strategy = _db.Database.CreateExecutionStrategy();
+            await strategy.ExecuteAsync(async () =>
+            {
+                _db.ChangeTracker.Clear();
+                savedRecord = null;
+                lockedNv = null;
+                earlyFail = null;
+
+                await using var tx = await _db.Database.BeginTransactionAsync(IsolationLevel.ReadCommitted);
+                try
+                {
+                    var nv = await _db.NhanViens
+                        .FromSqlInterpolated($"SELECT * FROM NHANVIEN WITH (UPDLOCK, ROWLOCK) WHERE MaNV = {targetMaNV.Value}")
+                        .FirstOrDefaultAsync();
+
+                    var record = await _db.ChamCongCas
+                        .Include(c => c.NhanVien)
+                        .FirstOrDefaultAsync(c => c.MaChamCong == maChamCong);
+
+                    if (record == null)
+                    {
+                        await tx.RollbackAsync();
+                        earlyFail = NotFound(ApiResponse<ShiftAttendanceDto>.Fail("Không tìm thấy bản ghi chấm công."));
+                        return;
+                    }
+
+                    if (record.ThoiGianCheckOut != null)
+                    {
+                        await tx.RollbackAsync();
+                        earlyFail = Conflict(ApiResponse<ShiftAttendanceDto>.Fail("Ca làm việc này đã được check-out trước đó."));
+                        return;
+                    }
+
+                    record.ThoiGianCheckOut = DateTime.Now;
+                    record.TrangThaiCheckOut = "Quản lý đóng ca hộ";
+
+                    if (!string.IsNullOrWhiteSpace(req?.GhiChuQuanLy))
+                    {
+                        string extra = req.GhiChuQuanLy.Trim();
+                        string existing = record.GhiChuQuanLy?.Trim() ?? string.Empty;
+                        if (string.IsNullOrEmpty(existing) || extra.StartsWith(existing, StringComparison.OrdinalIgnoreCase))
+                        {
+                            record.GhiChuQuanLy = extra;
+                        }
+                        else if (!existing.Contains(extra, StringComparison.OrdinalIgnoreCase))
+                        {
+                            record.GhiChuQuanLy = $"{existing} | {extra}";
+                        }
+
+                        if (record.GhiChuQuanLy != null && record.GhiChuQuanLy.Length > 290)
+                            record.GhiChuQuanLy = record.GhiChuQuanLy[..290];
+                    }
+
+                    await _db.SaveChangesAsync();
+                    await tx.CommitAsync();
+
+                    savedRecord = record;
+                    lockedNv = nv ?? record.NhanVien;
+                }
+                catch
+                {
+                    await tx.RollbackAsync();
+                    throw;
+                }
+            });
+
+            if (earlyFail != null)
+                return earlyFail;
+
+            bool stillInShift = await _db.ChamCongCas
+                .AsNoTracking()
+                .AnyAsync(c => c.MaNV == savedRecord!.MaNV && c.ThoiGianCheckOut == null);
+
+            bool isOnline = _presence.IsOnline(savedRecord!.MaNV);
+            bool trangThai = lockedNv?.TrangThai ?? true;
+            string hoTen = lockedNv?.HoTen ?? $"NV #{savedRecord.MaNV}";
+
+            await _hub.Clients.Group(SignalREvents.GroupQuanLy).SendAsync(SignalREvents.StaffStatusChanged, new StaffStatusChangedEvent
+            {
+                MaNV = savedRecord.MaNV,
+                HoTen = hoTen,
+                TrangThai = trangThai,
+                IsOnline = isOnline,
+                IsInShift = stillInShift,
+                ActivityStatusText = StaffPresenceRegistry.ComputeActivityStatus(trangThai, isOnline, stillInShift),
+                EventMessage = $"Quản lý đã đóng ca hộ cho {hoTen} ({savedRecord.TenCa}).",
+                Timestamp = DateTime.Now
+            });
+
+            return Ok(ApiResponse<ShiftAttendanceDto>.Ok(
+                MapDto(savedRecord, includePhotos: false),
+                $"Đã đóng ca hộ cho {hoTen} ({savedRecord.TenCa})."));
+        }
+
+        // Quản lý hủy bản ghi chấm công nhầm
+        [HttpDelete("{maChamCong}")]
+        [Authorize(Roles = "1")]
+        public async Task<IActionResult> DeleteShift(int maChamCong)
+        {
+            int? targetMaNV = await _db.ChamCongCas
+                .AsNoTracking()
+                .Where(c => c.MaChamCong == maChamCong)
+                .Select(c => (int?)c.MaNV)
+                .FirstOrDefaultAsync();
+
+            if (targetMaNV == null)
+                return NotFound(ApiResponse<bool>.Fail("Không tìm thấy bản ghi chấm công."));
+
+            int deletedMaNV = 0;
+            string hoTen = string.Empty;
+            string tenCa = string.Empty;
+            bool trangThai = true;
+            bool stillInShift = false;
+            IActionResult? earlyFail = null;
+
+            var strategy = _db.Database.CreateExecutionStrategy();
+            await strategy.ExecuteAsync(async () =>
+            {
+                _db.ChangeTracker.Clear();
+                deletedMaNV = 0;
+                hoTen = string.Empty;
+                tenCa = string.Empty;
+                trangThai = true;
+                stillInShift = false;
+                earlyFail = null;
+
+                await using var tx = await _db.Database.BeginTransactionAsync(IsolationLevel.ReadCommitted);
+                try
+                {
+                    var nv = await _db.NhanViens
+                        .FromSqlInterpolated($"SELECT * FROM NHANVIEN WITH (UPDLOCK, ROWLOCK) WHERE MaNV = {targetMaNV.Value}")
+                        .FirstOrDefaultAsync();
+
+                    var record = await _db.ChamCongCas
+                        .Include(c => c.NhanVien)
+                        .FirstOrDefaultAsync(c => c.MaChamCong == maChamCong);
+
+                    if (record == null)
+                    {
+                        await tx.RollbackAsync();
+                        earlyFail = NotFound(ApiResponse<bool>.Fail("Không tìm thấy bản ghi chấm công."));
+                        return;
+                    }
+
+                    deletedMaNV = record.MaNV;
+                    hoTen = nv?.HoTen ?? record.NhanVien?.HoTen ?? $"NV #{deletedMaNV}";
+                    tenCa = record.TenCa;
+                    trangThai = nv?.TrangThai ?? record.NhanVien?.TrangThai ?? true;
+
+                    _db.ChamCongCas.Remove(record);
+                    await _db.SaveChangesAsync();
+
+                    stillInShift = await _db.ChamCongCas
+                        .AsNoTracking()
+                        .AnyAsync(c => c.MaNV == deletedMaNV && c.ThoiGianCheckOut == null);
+
+                    await tx.CommitAsync();
+                }
+                catch
+                {
+                    await tx.RollbackAsync();
+                    throw;
+                }
+            });
+
+            if (earlyFail != null)
+                return earlyFail;
+
+            bool isOnline = _presence.IsOnline(deletedMaNV);
+            await _hub.Clients.Group(SignalREvents.GroupQuanLy).SendAsync(SignalREvents.StaffStatusChanged, new StaffStatusChangedEvent
+            {
+                MaNV = deletedMaNV,
+                HoTen = hoTen,
+                TrangThai = trangThai,
+                IsOnline = isOnline,
+                IsInShift = stillInShift,
+                ActivityStatusText = StaffPresenceRegistry.ComputeActivityStatus(trangThai, isOnline, stillInShift),
+                EventMessage = $"Quản lý đã hủy ca chấm công #{maChamCong} ({tenCa}) của {hoTen}.",
+                Timestamp = DateTime.Now
+            });
+
+            return Ok(ApiResponse<bool>.Ok(true, $"Đã hủy ca chấm công #{maChamCong} ({tenCa}) của {hoTen}."));
         }
 
         // Quản lý xem lịch sử chấm công & đánh giá đi sớm/trễ của nhân viên
         [HttpGet("history")]
         [Authorize(Roles = "1")]
-        public async Task<IActionResult> GetHistory([FromQuery] DateTime? from, [FromQuery] DateTime? to, [FromQuery] int? maNV)
+        public async Task<IActionResult> GetHistory([FromQuery] DateTime? from, [FromQuery] DateTime? to, [FromQuery] int? maNV, [FromQuery] int limit = 1000)
         {
             DateTime fromDate = (from ?? DateTime.Today.AddDays(-30)).Date;
             DateTime toDate = (to ?? DateTime.Today).Date;
             if (fromDate > toDate)
                 return BadRequest(ApiResponse<List<ShiftAttendanceDto>>.Fail("Ngày bắt đầu phải nhỏ hơn hoặc bằng ngày kết thúc."));
+
+            int effectiveLimit = Math.Clamp(limit, 1, 2000);
 
             var query = _db.ChamCongCas
                 .AsNoTracking()
@@ -268,7 +780,7 @@ namespace CafeServer.Controllers
             var list = await query
                 .OrderByDescending(c => c.NgayLam)
                 .ThenByDescending(c => c.ThoiGianCheckIn)
-                .Take(300)
+                .Take(effectiveLimit)
                 .Select(c => new ShiftAttendanceDto
                 {
                     MaChamCong = c.MaChamCong,

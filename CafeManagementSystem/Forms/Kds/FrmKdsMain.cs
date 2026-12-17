@@ -29,12 +29,14 @@ namespace CafeManagementSystem.Forms.Kds
         private NotificationBellButton btnNotif = null!;
         private NotificationListDrawer pnlNotifDrawer = null!;
         private Label lblUser = null!;
+        private readonly bool _openedFromManager;
         private StaffCurrentShiftDto? _shiftState;
         private bool _soundEnabled = true;
         private int _completedSessionCount = 0;
 
-        public FrmKdsMain()
+        public FrmKdsMain(bool openedFromManager = false)
         {
+            _openedFromManager = openedFromManager;
             DoubleBuffered = true;
             BuildUI();
 
@@ -81,7 +83,9 @@ namespace CafeManagementSystem.Forms.Kds
                 Font = CafeTheme.FontHeading(14.5f),
                 ForeColor = Color.White,
                 Location = new Point(24, 12),
-                AutoSize = true
+                AutoSize = false,
+                AutoEllipsis = true,
+                Height = 28
             };
 
             lblUser = new Label
@@ -91,13 +95,16 @@ namespace CafeManagementSystem.Forms.Kds
                 Font = CafeTheme.FontSmall(8.8f),
                 ForeColor = CafeTheme.CaramelAccent,
                 Location = new Point(24, 44),
-                AutoSize = true
+                AutoSize = false,
+                AutoEllipsis = true,
+                Height = 22
             };
 
             var hdrRight = new FlowLayoutPanel
             {
                 Dock = DockStyle.Right,
-                Width = 880,
+                AutoSize = true,
+                AutoSizeMode = AutoSizeMode.GrowAndShrink,
                 FlowDirection = FlowDirection.RightToLeft,
                 Padding = new Padding(0, 18, 20, 0),
                 BackColor = Color.Transparent,
@@ -106,7 +113,7 @@ namespace CafeManagementSystem.Forms.Kds
 
             var btnLogout = new RoundedButton
             {
-                Text = "Đăng xuất",
+                Text = _openedFromManager ? "Đóng KDS" : "Đăng xuất",
                 Size = new Size(98, 40),
                 Margin = new Padding(8, 0, 0, 0),
                 NormalColor = CafeTheme.DangerRed,
@@ -183,6 +190,15 @@ namespace CafeManagementSystem.Forms.Kds
             hdrRight.Controls.AddRange(new Control[] { btnLogout, btnRefresh, btnSound, btnNotif, btnShiftAction, lblClock, badgeConn });
             header.Controls.AddRange(new Control[] { lblTitle, lblUser, hdrRight });
 
+            void LayoutHeaderTitles()
+            {
+                int availW = Math.Max(160, header.ClientSize.Width - hdrRight.Width - 36);
+                lblTitle.Width = availW;
+                lblUser.Width = availW;
+            }
+            header.Layout += (s, e) => LayoutHeaderTitles();
+            header.Resize += (s, e) => LayoutHeaderTitles();
+
             // ================= 2. TAB & STATUS BAR =================
             var statusBar = new Panel { Dock = DockStyle.Top, Height = 56, BackColor = Color.White };
             statusBar.Paint += (s, e) =>
@@ -194,8 +210,9 @@ namespace CafeManagementSystem.Forms.Kds
             var flpLeftBar = new FlowLayoutPanel
             {
                 Dock = DockStyle.Left,
-                Width = 860,
-                Padding = new Padding(22, 9, 0, 0),
+                AutoSize = true,
+                AutoSizeMode = AutoSizeMode.GrowAndShrink,
+                Padding = new Padding(22, 9, 8, 0),
                 BackColor = Color.Transparent,
                 WrapContents = false
             };
@@ -222,12 +239,15 @@ namespace CafeManagementSystem.Forms.Kds
                 Font = CafeTheme.FontBodyBold(9.8f),
                 ForeColor = CafeTheme.CoffeePrimary,
                 TextAlign = ContentAlignment.MiddleRight,
-                Dock = DockStyle.Right,
-                Width = 420,
-                Padding = new Padding(0, 0, 24, 0)
+                Dock = DockStyle.Fill,
+                AutoEllipsis = true,
+                UseMnemonic = false,
+                Padding = new Padding(8, 0, 24, 0)
             };
 
-            statusBar.Controls.AddRange(new Control[] { flpLeftBar, lblQueueCount });
+            statusBar.Controls.Add(lblQueueCount);
+            statusBar.Controls.Add(flpLeftBar);
+            lblQueueCount.BringToFront();
 
             // ================= 3. QUEUE CARDS =================
             flpQueue = new FlowLayoutPanel
@@ -242,7 +262,7 @@ namespace CafeManagementSystem.Forms.Kds
             {
                 if (tab == "pending") SwitchTab(pendingTab: true);
                 else if (tab == "brewing") SwitchTab(pendingTab: false);
-            });
+            }, anchorToggle: btnNotif);
             pnlNotifDrawer.Anchor = AnchorStyles.Top | AnchorStyles.Right;
 
             Controls.Add(flpQueue);
@@ -547,7 +567,12 @@ namespace CafeManagementSystem.Forms.Kds
             var currentList = _showingPendingTab ? _pendingOrders : _brewingOrders;
 
             flpQueue.SuspendLayout();
-            flpQueue.Controls.Clear();
+            while (flpQueue.Controls.Count > 0)
+            {
+                var old = flpQueue.Controls[0];
+                flpQueue.Controls.RemoveAt(0);
+                old.Dispose();
+            }
             _timerLabels.Clear();
             _timerCards.Clear();
 

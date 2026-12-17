@@ -1,5 +1,3 @@
-using System.Collections.Concurrent;
-
 namespace CafeServer.Services
 {
     /// <summary>
@@ -7,90 +5,131 @@ namespace CafeServer.Services
     /// </summary>
     public class StaffPresenceRegistry
     {
-        private readonly ConcurrentDictionary<string, int> _connectionToStaff = new();
-        private readonly ConcurrentDictionary<int, ConcurrentDictionary<string, byte>> _staffConnections = new();
+        private readonly object _sync = new();
+        private readonly Dictionary<string, int> _connectionToStaff = new();
+        private readonly Dictionary<int, HashSet<string>> _staffConnections = new();
 
         public bool MarkConnected(int maNV, string connectionId)
         {
             if (maNV <= 0 || string.IsNullOrWhiteSpace(connectionId)) return false;
 
-            _connectionToStaff[connectionId] = maNV;
-            var bag = _staffConnections.GetOrAdd(maNV, _ => new ConcurrentDictionary<string, byte>());
-            bool wasOffline = bag.IsEmpty;
-            bag[connectionId] = 1;
-            return wasOffline;
+            lock (_sync)
+            {
+                if (_connectionToStaff.TryGetValue(connectionId, out int previousMaNV) && previousMaNV != maNV)
+                {
+                    if (_staffConnections.TryGetValue(previousMaNV, out var prevSet))
+                    {
+                        prevSet.Remove(connectionId);
+                        if (prevSet.Count == 0)
+                            _staffConnections.Remove(previousMaNV);
+                    }
+                }
+
+                _connectionToStaff[connectionId] = maNV;
+                if (!_staffConnections.TryGetValue(maNV, out var set))
+                {
+                    set = new HashSet<string>();
+                    _staffConnections[maNV] = set;
+                }
+
+                bool wasOffline = set.Count == 0;
+                set.Add(connectionId);
+                return wasOffline;
+            }
         }
 
         public bool MarkDisconnected(string connectionId, out int maNV)
         {
             maNV = 0;
             if (string.IsNullOrWhiteSpace(connectionId)) return false;
-            if (!_connectionToStaff.TryRemove(connectionId, out maNV)) return false;
 
-            if (_staffConnections.TryGetValue(maNV, out var bag))
+            lock (_sync)
             {
-                bag.TryRemove(connectionId, out _);
-                if (bag.IsEmpty)
-                {
-                    _staffConnections.TryRemove(maNV, out _);
-                    return true;
-                }
-                return false;
-            }
-            return true;
-        }
+                if (!_connectionToStaff.Remove(connectionId, out maNV)) return false;
 
-        public bool MarkLoggedOut(int maNV, string? connectionId = null)
-        {
-            if (maNV <= 0) return false;
-
-            if (!string.IsNullOrWhiteSpace(connectionId))
-            {
-                _connectionToStaff.TryRemove(connectionId, out _);
-                if (_staffConnections.TryGetValue(maNV, out var bag))
+                if (_staffConnections.TryGetValue(maNV, out var set))
                 {
-                    bag.TryRemove(connectionId, out _);
-                    if (bag.IsEmpty)
+                    set.Remove(connectionId);
+                    if (set.Count == 0)
                     {
-                        _staffConnections.TryRemove(maNV, out _);
+                        _staffConnections.Remove(maNV);
                         return true;
                     }
                     return false;
                 }
+
                 return true;
             }
+        }
 
-            // Không truyền connectionId -> đánh dấu toàn bộ kết nối của nhân viên này đã rời hệ thống
-            if (_staffConnections.TryRemove(maNV, out var removedBag))
+        public bool MarkLoggedOut(int maNV, string? connectionId = null, bool forceAll = false)
+        {
+            if (maNV <= 0) return false;
+
+            lock (_sync)
             {
-                foreach (var cid in removedBag.Keys)
-                    _connectionToStaff.TryRemove(cid, out _);
-                return true;
-            }
+                if (!string.IsNullOrWhiteSpace(connectionId))
+                {
+                    if (_connectionToStaff.TryGetValue(connectionId, out int ownerMaNV) && ownerMaNV == maNV)
+                        _connectionToStaff.Remove(connectionId);
 
-            return false;
+                    if (_staffConnections.TryGetValue(maNV, out var set))
+                    {
+                        set.Remove(connectionId);
+                        if (set.Count == 0)
+                        {
+                            _staffConnections.Remove(maNV);
+                            return true;
+                        }
+                        return false;
+                    }
+
+                    return true;
+                }
+
+                if (forceAll)
+                {
+                    if (_staffConnections.Remove(maNV, out var removedSet))
+                    {
+                        foreach (var cid in removedSet)
+                            _connectionToStaff.Remove(cid);
+                        return true;
+                    }
+                    return false;
+                }
+
+                // connectionId == null && !forceAll: không đá các thiết bị khác đang hoạt động
+                return false;
+            }
         }
 
         public bool IsOnline(int maNV)
         {
-            return _staffConnections.TryGetValue(maNV, out var bag) && !bag.IsEmpty;
+            lock (_sync)
+            {
+                return _staffConnections.TryGetValue(maNV, out var set) && set.Count > 0;
+            }
         }
 
         public HashSet<int> GetOnlineStaffIds()
         {
-            var result = new HashSet<int>();
-            foreach (var kv in _staffConnections)
+            lock (_sync)
             {
-                if (!kv.Value.IsEmpty)
-                    result.Add(kv.Key);
+                var result = new HashSet<int>();
+                foreach (var kv in _staffConnections)
+                {
+                    if (kv.Value.Count > 0)
+                        result.Add(kv.Key);
+                }
+                return result;
             }
-            return result;
         }
 
         public static string ComputeActivityStatus(bool accountActive, bool isOnline, bool isInShift)
         {
             if (!accountActive) return "Đã khóa";
             if (isOnline && isInShift) return "Đang trong ca";
+            if (isInShift) return "Đang trong ca (ngoại tuyến)";
             if (isOnline) return "Đang hoạt động";
             return "Không hoạt động";
         }

@@ -72,13 +72,8 @@ namespace CafeServer.Controllers
             }
 
             string rawText = (req.NoiDungYeuCau ?? string.Empty).Trim();
-            if (!string.IsNullOrEmpty(rawText))
-            {
-                if (items.Count == 0)
-                    items.Add(rawText);
-                else if (!items.Contains(rawText, StringComparer.OrdinalIgnoreCase) && !rawText.Contains(" • "))
-                    items.Add(rawText);
-            }
+            if (items.Count == 0 && !string.IsNullOrEmpty(rawText))
+                items.Add(rawText);
 
             string finalContent = string.Join(" • ", items);
             if (string.IsNullOrWhiteSpace(finalContent))

@@ -143,6 +143,7 @@ namespace CafeShared.DTOs
     {
         public string TenCa { get; set; } = "Ca Sáng";
         public string? AnhKhuonMatBase64 { get; set; }
+        public string PhotoSource { get; set; } = "Webcam"; // "Webcam" | "Upload"
         public string? GhiChu { get; set; }
     }
 
@@ -150,12 +151,18 @@ namespace CafeShared.DTOs
     {
         public int? MaChamCong { get; set; }
         public string? AnhKhuonMatBase64 { get; set; }
+        public string PhotoSource { get; set; } = "Webcam"; // "Webcam" | "Upload"
         public string? GhiChu { get; set; }
     }
 
     public class UpdateShiftBonusRequest
     {
         public decimal TienThuong { get; set; }
+        public string? GhiChuQuanLy { get; set; }
+    }
+
+    public class ForceCheckOutShiftRequest
+    {
         public string? GhiChuQuanLy { get; set; }
     }
 

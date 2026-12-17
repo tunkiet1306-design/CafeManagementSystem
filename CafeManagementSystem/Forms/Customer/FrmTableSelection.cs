@@ -8,6 +8,7 @@ namespace CafeManagementSystem.Forms.Customer
 {
     public class FrmTableSelection : Form
     {
+        private static readonly Font TableBadgeFont = new("Segoe UI Semibold", 8.2f, FontStyle.Bold);
         private FlowLayoutPanel flpTables = null!;
         private Label lblStatusCount = null!;
         private NotificationBellButton btnNotif = null!;
@@ -172,7 +173,7 @@ namespace CafeManagementSystem.Forms.Customer
                 BackColor = CafeTheme.CreamBg
             };
 
-            pnlNotifDrawer = new NotificationListDrawer();
+            pnlNotifDrawer = new NotificationListDrawer(anchorToggle: btnNotif);
             pnlNotifDrawer.Anchor = AnchorStyles.Top | AnchorStyles.Right;
 
             Controls.Add(flpTables);
@@ -265,7 +266,12 @@ namespace CafeManagementSystem.Forms.Customer
         private void RenderTables()
         {
             flpTables.SuspendLayout();
-            flpTables.Controls.Clear();
+            while (flpTables.Controls.Count > 0)
+            {
+                var old = flpTables.Controls[0];
+                flpTables.Controls.RemoveAt(0);
+                old.Dispose();
+            }
 
             int trong = _tables.Count(t => t.TrangThai == TableStatus.Trong);
             lblStatusCount.Text = $"Tổng {_tables.Count} bàn  •  Còn trống: {trong} bàn";
@@ -333,7 +339,7 @@ namespace CafeManagementSystem.Forms.Customer
             var lblBadge = new PillBadge
             {
                 Text = statusText,
-                Font = new Font("Segoe UI Semibold", 8.2f, FontStyle.Bold),
+                Font = TableBadgeFont,
                 FillColor = accent,
                 Location = new Point(S(16), S(72)),
                 Size = new Size(cw - S(32), S(30)),

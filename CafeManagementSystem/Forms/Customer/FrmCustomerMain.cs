@@ -7,8 +7,16 @@ namespace CafeManagementSystem.Forms.Customer
 {
     public class FrmCustomerMain : Form
     {
+        private static readonly Font CatBadgeFont = new("Segoe UI Semibold", 8f, FontStyle.Bold);
+        private static readonly Font StepQtyBtnFont = new("Segoe UI", 11f, FontStyle.Bold);
+        private static readonly Font OrderStatusFont = new("Segoe UI Semibold", 8.8f, FontStyle.Bold);
+        private static readonly Font BannerCloseFont = new("Segoe UI", 10f, FontStyle.Bold);
+
         private RoundedButton btnTabMenu = null!, btnTabTrack = null!;
         private Panel pnlMenuView = null!, pnlTrackView = null!;
+        private Panel pnlAlertBanner = null!;
+        private Label lblAlertBanner = null!;
+        private Label btnDismissBanner = null!;
 
         // Tab Thực đơn & Giỏ hàng
         private FlowLayoutPanel flpCategories = null!;
@@ -212,6 +220,43 @@ namespace CafeManagementSystem.Forms.Customer
 
             tabBar.Controls.AddRange(new Control[] { btnTabMenu, btnTabTrack, connHost });
 
+            // ================= 2B. INLINE ALERT BANNER =================
+            pnlAlertBanner = new Panel
+            {
+                Dock = DockStyle.Top,
+                Height = 40,
+                BackColor = Color.FromArgb(254, 243, 199),
+                Padding = new Padding(22, 0, 14, 0),
+                Visible = false
+            };
+            pnlAlertBanner.Paint += (s, e) =>
+            {
+                using var p = new Pen(CafeTheme.WarningAmber);
+                e.Graphics.DrawLine(p, 0, pnlAlertBanner.Height - 1, pnlAlertBanner.Width, pnlAlertBanner.Height - 1);
+            };
+            btnDismissBanner = new Label
+            {
+                Text = "✕",
+                Dock = DockStyle.Right,
+                Width = 32,
+                Font = BannerCloseFont,
+                ForeColor = CafeTheme.DangerRed,
+                TextAlign = ContentAlignment.MiddleCenter,
+                Cursor = Cursors.Hand
+            };
+            btnDismissBanner.Click += (s, e) => pnlAlertBanner.Visible = false;
+            lblAlertBanner = new Label
+            {
+                Dock = DockStyle.Fill,
+                Font = CafeTheme.FontBodyBold(9.2f),
+                ForeColor = CafeTheme.DangerRed,
+                TextAlign = ContentAlignment.MiddleLeft,
+                AutoEllipsis = true,
+                UseMnemonic = false
+            };
+            pnlAlertBanner.Controls.Add(lblAlertBanner);
+            pnlAlertBanner.Controls.Add(btnDismissBanner);
+
             // ================= 3. VIEW 1: THỰC ĐƠN + GIỎ HÀNG =================
             pnlMenuView = new Panel { Dock = DockStyle.Fill, BackColor = CafeTheme.CreamBg };
 
@@ -394,12 +439,13 @@ namespace CafeManagementSystem.Forms.Customer
                     SwitchTab(false);
                     _ = LoadMyOrdersAsync();
                 }
-            });
+            }, anchorToggle: btnNotif);
             pnlNotifDrawer.Anchor = AnchorStyles.Top | AnchorStyles.Right;
 
             // Gắn các vùng vào Form
             Controls.Add(pnlMenuView);
             Controls.Add(pnlTrackView);
+            Controls.Add(pnlAlertBanner);
             Controls.Add(tabBar);
             Controls.Add(header);
             Controls.Add(pnlNotifDrawer);
@@ -439,6 +485,7 @@ namespace CafeManagementSystem.Forms.Customer
             var catRes = await ApiService.GetAsync<List<CategoryDto>>("api/menu/categories");
             var menuRes = await ApiService.GetAsync<List<MenuItemDto>>("api/menu/items");
             var topRes = await ApiService.GetAsync<List<ToppingDto>>("api/menu/toppings");
+            if (IsDisposed || !IsHandleCreated || _isClosing) return;
 
             if (catRes.Success && catRes.Data != null) _categories = catRes.Data;
             if (menuRes.Success && menuRes.Data != null) _allMenu = menuRes.Data;
@@ -449,9 +496,29 @@ namespace CafeManagementSystem.Forms.Customer
             await LoadMyOrdersAsync();
         }
 
+        private static void ClearControlsWithDispose(Control.ControlCollection controls)
+        {
+            while (controls.Count > 0)
+            {
+                var c = controls[0];
+                controls.RemoveAt(0);
+                c.Dispose();
+            }
+        }
+
+        private void ShowAlertBanner(string message, bool isUrgent = false)
+        {
+            if (IsDisposed || pnlAlertBanner == null || pnlAlertBanner.IsDisposed) return;
+            lblAlertBanner.Text = message;
+            pnlAlertBanner.BackColor = isUrgent ? Color.FromArgb(254, 226, 226) : Color.FromArgb(254, 243, 199);
+            lblAlertBanner.ForeColor = isUrgent ? CafeTheme.DangerRed : Color.FromArgb(146, 64, 14);
+            btnDismissBanner.ForeColor = lblAlertBanner.ForeColor;
+            pnlAlertBanner.Visible = true;
+        }
+
         private void RenderCategories()
         {
-            flpCategories.Controls.Clear();
+            ClearControlsWithDispose(flpCategories.Controls);
             flpCategories.Controls.Add(CreateCatButton(0, "Tất cả"));
             foreach (var c in _categories)
                 flpCategories.Controls.Add(CreateCatButton(c.MaDM, c.TenDM));
@@ -490,7 +557,7 @@ namespace CafeManagementSystem.Forms.Customer
         private void RenderMenuItems()
         {
             flpMenuItems.SuspendLayout();
-            flpMenuItems.Controls.Clear();
+            ClearControlsWithDispose(flpMenuItems.Controls);
 
             string kw = txtSearch.Text.Trim();
             var filtered = _allMenu.Where(m =>
@@ -549,7 +616,7 @@ namespace CafeManagementSystem.Forms.Customer
             card.Controls.Add(new Label
             {
                 Text = item.TenDM.ToUpper(),
-                Font = new Font("Segoe UI Semibold", 8f, FontStyle.Bold),
+                Font = CatBadgeFont,
                 ForeColor = Color.FromArgb(245, 240, 235),
                 BackColor = catColor,
                 Location = new Point(S(14), S(11)),
@@ -603,7 +670,7 @@ namespace CafeManagementSystem.Forms.Customer
             int S(int px) => CafeTheme.Scale(this, px);
 
             flpCart.SuspendLayout();
-            flpCart.Controls.Clear();
+            ClearControlsWithDispose(flpCart.Controls);
 
             int availW = Math.Max(S(260), flpCart.ClientSize.Width - SystemInformation.VerticalScrollBarWidth - S(20));
 
@@ -687,7 +754,7 @@ namespace CafeManagementSystem.Forms.Customer
                         ForeColor = CafeTheme.EspressoDark,
                         BorderColor = CafeTheme.BorderNormal,
                         BorderThickness = 1f,
-                        Font = new Font("Segoe UI", 11f, FontStyle.Bold)
+                        Font = StepQtyBtnFont
                     };
 
                     var lblQtyItem = new Label
@@ -711,7 +778,7 @@ namespace CafeManagementSystem.Forms.Customer
                         ForeColor = CafeTheme.EspressoDark,
                         BorderColor = CafeTheme.BorderNormal,
                         BorderThickness = 1f,
-                        Font = new Font("Segoe UI", 11f, FontStyle.Bold)
+                        Font = StepQtyBtnFont
                     };
 
                     var btnDel = new RoundedButton
@@ -791,6 +858,7 @@ namespace CafeManagementSystem.Forms.Customer
 
                 if (!res.Success)
                 {
+                    ShowAlertBanner($"Không thể đặt món: {res.Message}", isUrgent: true);
                     NotificationService.Push("Không thể đặt món", res.Message, NotificationKind.Warning);
                     await InitializeDataAsync();
                     return;
@@ -819,6 +887,7 @@ namespace CafeManagementSystem.Forms.Customer
         private async Task LoadMyOrdersAsync()
         {
             var res = await ApiService.GetAsync<List<OrderDto>>($"api/orders/by-table/{AppSession.CurrentTableId}");
+            if (IsDisposed || !IsHandleCreated || _isClosing) return;
             if (!res.Success || res.Data == null) return;
 
             var orders = res.Data;
@@ -826,7 +895,7 @@ namespace CafeManagementSystem.Forms.Customer
             btnTabTrack.Text = $"2. Theo dõi trạng thái đơn ({activeCount})";
 
             flpOrders.SuspendLayout();
-            flpOrders.Controls.Clear();
+            ClearControlsWithDispose(flpOrders.Controls);
 
             if (orders.Count == 0)
             {
@@ -889,7 +958,7 @@ namespace CafeManagementSystem.Forms.Customer
             var badge = new PillBadge
             {
                 Text = statusLabel,
-                Font = new Font("Segoe UI Semibold", 8.8f, FontStyle.Bold),
+                Font = OrderStatusFont,
                 FillColor = badgeColor,
                 Location = new Point(cardW - S(320), S(15)),
                 Size = new Size(S(300), S(30))
@@ -1090,12 +1159,12 @@ namespace CafeManagementSystem.Forms.Customer
             {
                 if (_isClosing || IsDisposed) return;
                 _isClosing = true;
-                NotificationService.Push(
-                    "Phiên bàn đã kết thúc",
-                    string.IsNullOrWhiteSpace(evt.Reason)
-                        ? $"Quầy đã giải phóng {evt.TenBan}. Phiên đặt món đã kết thúc."
-                        : evt.Reason,
-                    NotificationKind.Info);
+                string reason = string.IsNullOrWhiteSpace(evt.Reason)
+                    ? $"Quầy đã giải phóng {evt.TenBan}. Phiên đặt món đã kết thúc."
+                    : evt.Reason;
+
+                NotificationService.Push("Phiên bàn đã kết thúc", reason, NotificationKind.Info);
+                MessageBox.Show(this, reason, "Phiên bàn đã kết thúc", MessageBoxButtons.OK, MessageBoxIcon.Information);
 
                 if (!IsDisposed)
                 {
@@ -1119,6 +1188,7 @@ namespace CafeManagementSystem.Forms.Customer
                 AppSession.CurrentTableId = evt.ToMaBan;
                 AppSession.CurrentTableName = evt.ToTenBan;
                 await SignalRService.JoinTableGroupAsync(evt.ToMaBan);
+                if (_isClosing || IsDisposed || !IsHandleCreated) return;
 
                 var user = AppSession.CurrentUser;
                 Text = $"Đặt món tại bàn — {evt.ToTenBan} | The UIT Coffee";
@@ -1145,9 +1215,12 @@ namespace CafeManagementSystem.Forms.Customer
             {
                 if (_isClosing || IsDisposed) return;
                 await InitializeDataAsync();
+                if (_isClosing || IsDisposed || !IsHandleCreated) return;
+                string msg = evt.Message + " Quý khách vui lòng chọn món khác trên thực đơn nhé!";
+                ShowAlertBanner(msg, isUrgent: true);
                 NotificationService.Push(
                     "Thông báo hết món",
-                    evt.Message + " Quý khách vui lòng chọn món khác trên thực đơn nhé!",
+                    msg,
                     NotificationKind.Warning,
                     "track");
             });
@@ -1223,6 +1296,7 @@ namespace CafeManagementSystem.Forms.Customer
                     if (_isClosing || IsDisposed || Disposing) return;
                     if (!res.Success)
                     {
+                        ShowAlertBanner($"Không thể rời bàn: {res.Message}");
                         NotificationService.Push("Không thể rời bàn", res.Message, NotificationKind.Warning);
                         return;
                     }

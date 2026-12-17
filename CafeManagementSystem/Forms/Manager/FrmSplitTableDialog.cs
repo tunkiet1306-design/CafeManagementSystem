@@ -133,7 +133,9 @@ namespace CafeManagementSystem.Forms.Manager
                 Font = CafeTheme.FontBodyBold(10f),
                 ForeColor = CafeTheme.CoffeePrimary,
                 Location = new Point(18, 344),
-                Size = new Size(360, 26)
+                Size = new Size(360, 26),
+                AutoEllipsis = true,
+                UseMnemonic = false
             };
             card.Controls.Add(lblSummary);
 
@@ -217,6 +219,7 @@ namespace CafeManagementSystem.Forms.Manager
         private void UpdateSummary()
         {
             CollectSelectedItems(out int qty, out decimal money);
+            lblSummary.ForeColor = CafeTheme.CoffeePrimary;
             lblSummary.Text = $"Đã chọn tách: {qty} ly/món  •  Tạm tính: {money:N0} đ";
         }
 

@@ -42,7 +42,8 @@ namespace CafeManagementSystem.Forms.Admin
             var hdrRight = new FlowLayoutPanel
             {
                 Dock = DockStyle.Right,
-                Width = 610,
+                AutoSize = true,
+                AutoSizeMode = AutoSizeMode.GrowAndShrink,
                 FlowDirection = FlowDirection.RightToLeft,
                 Padding = new Padding(0, 16, 18, 0),
                 BackColor = Color.Transparent,
@@ -50,17 +51,20 @@ namespace CafeManagementSystem.Forms.Admin
             };
 
             btnViewPayroll = AdminUiHelper.CreateTabButton("3. Lương nhân viên", false);
-            btnViewPayroll.Size = new Size(188, 36);
-            btnViewPayroll.Margin = new Padding(8, 0, 0, 0);
+            btnViewPayroll.Size = new Size(166, 36);
+            btnViewPayroll.AutoEllipsis = true;
+            btnViewPayroll.Margin = new Padding(6, 0, 0, 0);
             btnViewPayroll.Click += (s, e) => SwitchView(2);
 
             btnViewInvoices = AdminUiHelper.CreateTabButton("2. Hóa đơn chi tiết", false);
-            btnViewInvoices.Size = new Size(184, 36);
-            btnViewInvoices.Margin = new Padding(8, 0, 0, 0);
+            btnViewInvoices.Size = new Size(166, 36);
+            btnViewInvoices.AutoEllipsis = true;
+            btnViewInvoices.Margin = new Padding(6, 0, 0, 0);
             btnViewInvoices.Click += (s, e) => SwitchView(1);
 
             btnViewCharts = AdminUiHelper.CreateTabButton("1. Biểu đồ thống kê", true);
-            btnViewCharts.Size = new Size(184, 36);
+            btnViewCharts.Size = new Size(166, 36);
+            btnViewCharts.AutoEllipsis = true;
             btnViewCharts.Margin = new Padding(0);
             btnViewCharts.Click += (s, e) => SwitchView(0);
 
@@ -68,6 +72,22 @@ namespace CafeManagementSystem.Forms.Admin
             hdrRight.Controls.Add(btnViewInvoices);
             hdrRight.Controls.Add(btnViewCharts);
             header.Controls.Add(hdrRight);
+
+            var headerLabels = header.Controls.OfType<Label>().ToList();
+            foreach (var lbl in headerLabels)
+            {
+                lbl.Height = Math.Max(22, lbl.PreferredHeight);
+                lbl.AutoSize = false;
+                lbl.AutoEllipsis = true;
+            }
+            void LayoutHeaderLabels()
+            {
+                int maxW = Math.Max(180, header.ClientSize.Width - hdrRight.Width - 36);
+                foreach (var lbl in headerLabels)
+                    lbl.Width = maxW;
+            }
+            header.Layout += (s, e) => LayoutHeaderLabels();
+            header.Resize += (s, e) => LayoutHeaderLabels();
 
             var body = new Panel
             {
@@ -533,9 +553,9 @@ namespace CafeManagementSystem.Forms.Admin
                 return;
             }
 
-            if (_report.PaidInvoices.Count == 0 && _report.StaffPayrolls.All(p => p.SoCaLam == 0))
+            if (_report.PaidInvoices.Count == 0)
             {
-                NotificationService.Push("Trống dữ liệu", "Không có hóa đơn hay chấm công nào trong khoảng thời gian đã chọn để xuất CSV.", NotificationKind.Warning, "reports");
+                NotificationService.Push("Trống dữ liệu", "Không có hóa đơn nào trong khoảng thời gian đã chọn để xuất CSV.", NotificationKind.Warning, "reports");
                 return;
             }
 
@@ -561,24 +581,6 @@ namespace CafeManagementSystem.Forms.Admin
                     inv.TongTien.ToString("0"),
                     inv.TienGiam.ToString("0"),
                     inv.ThucThu.ToString("0")));
-            }
-
-            sb.AppendLine();
-            sb.AppendLine("BANG LUONG NHAN VIEN THEO CA");
-            sb.AppendLine("MaNV,HoTen,ChucVu,LuongTheoCa,SoCaLam,SoCaDungGioHoacSom,SoCaDiTre,TongLuongCa,TongThuong,TongThucLanh");
-            foreach (var p in _report.StaffPayrolls)
-            {
-                sb.AppendLine(string.Join(",",
-                    p.MaNV,
-                    FormatCsvField(p.HoTen),
-                    FormatCsvField(p.ChucVu),
-                    p.LuongTheoCa.ToString("0"),
-                    p.SoCaLam,
-                    p.SoCaDungGioHoacSom,
-                    p.SoCaDiTre,
-                    p.TongLuongCa.ToString("0"),
-                    p.TongThuong.ToString("0"),
-                    p.TongThucLanh.ToString("0")));
             }
 
             WriteCsvFile(sfd.FileName, sb.ToString());

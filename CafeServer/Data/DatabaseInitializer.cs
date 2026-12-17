@@ -294,6 +294,46 @@ BEGIN
 END;";
 
             await db.Database.ExecuteSqlRawAsync(ddl);
+
+            const string indexDdl = @"
+SET ANSI_NULLS ON;
+SET QUOTED_IDENTIFIER ON;
+
+IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = N'UX_CHAMCONG_CA_MaNV_NgayLam_TenCa' AND object_id = OBJECT_ID(N'[dbo].[CHAMCONG_CA]'))
+BEGIN
+    ;WITH Dedup AS (
+        SELECT [MaChamCong],
+               ROW_NUMBER() OVER (
+                   PARTITION BY [MaNV], [NgayLam], [TenCa]
+                   ORDER BY CASE WHEN [ThoiGianCheckOut] IS NOT NULL THEN 0 ELSE 1 END, [MaChamCong] ASC
+               ) AS rn
+        FROM [dbo].[CHAMCONG_CA]
+    )
+    DELETE FROM Dedup WHERE rn > 1;
+
+    EXEC(N'CREATE UNIQUE NONCLUSTERED INDEX [UX_CHAMCONG_CA_MaNV_NgayLam_TenCa] ON [dbo].[CHAMCONG_CA] ([MaNV] ASC, [NgayLam] ASC, [TenCa] ASC)');
+END;
+
+IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = N'IX_CHAMCONG_CA_MaNV_Open' AND object_id = OBJECT_ID(N'[dbo].[CHAMCONG_CA]'))
+BEGIN
+    EXEC(N'CREATE NONCLUSTERED INDEX [IX_CHAMCONG_CA_MaNV_Open] ON [dbo].[CHAMCONG_CA] ([MaNV] ASC) INCLUDE ([NgayLam], [TenCa], [ThoiGianCheckIn]) WHERE [ThoiGianCheckOut] IS NULL');
+END;
+
+IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = N'IX_CHAMCONG_CA_NgayLam_MaNV' AND object_id = OBJECT_ID(N'[dbo].[CHAMCONG_CA]'))
+BEGIN
+    EXEC(N'CREATE NONCLUSTERED INDEX [IX_CHAMCONG_CA_NgayLam_MaNV] ON [dbo].[CHAMCONG_CA] ([NgayLam] ASC, [MaNV] ASC) INCLUDE ([TenCa], [GioBatDauCa], [GioKetThucCa], [ThoiGianCheckIn], [ThoiGianCheckOut], [TrangThaiCheckIn], [SoPhutTre], [TrangThaiCheckOut], [LuongCa], [TienThuong], [GhiChuQuanLy])');
+END;";
+
+            await db.Database.OpenConnectionAsync();
+            try
+            {
+                await db.Database.ExecuteSqlRawAsync("SET ANSI_NULLS ON; SET QUOTED_IDENTIFIER ON;");
+                await db.Database.ExecuteSqlRawAsync(indexDdl);
+            }
+            finally
+            {
+                await db.Database.CloseConnectionAsync();
+            }
         }
 
         private static async Task SeedDataAsync(CafeDbContext db)
