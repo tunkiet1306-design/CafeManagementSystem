@@ -1,5 +1,6 @@
 using CafeManagementSystem.Services;
 using CafeManagementSystem.UI;
+using CafeShared.Constants;
 using CafeShared.DTOs;
 using System.Drawing.Drawing2D;
 using System.Text;
@@ -359,16 +360,17 @@ namespace CafeManagementSystem.Forms.Admin
             payrollTop.Controls.Add(lblPayrollSummary);
 
             dgvPayroll = AdminUiHelper.CreateFlatGrid();
-            dgvPayroll.Columns.Add(new DataGridViewTextBoxColumn { Name = "MaNV", HeaderText = "Mã", FillWeight = 7 });
-            dgvPayroll.Columns.Add(new DataGridViewTextBoxColumn { Name = "HoTen", HeaderText = "Họ tên nhân viên", FillWeight = 20 });
-            dgvPayroll.Columns.Add(new DataGridViewTextBoxColumn { Name = "ChucVu", HeaderText = "Chức vụ", FillWeight = 12 });
-            dgvPayroll.Columns.Add(new DataGridViewTextBoxColumn { Name = "LuongTheoCa", HeaderText = "Lương/ca", FillWeight = 12 });
-            dgvPayroll.Columns.Add(new DataGridViewTextBoxColumn { Name = "SoCaLam", HeaderText = "Số ca", FillWeight = 9 });
-            dgvPayroll.Columns.Add(new DataGridViewTextBoxColumn { Name = "DungGio", HeaderText = "Đúng giờ / Sớm", FillWeight = 13 });
-            dgvPayroll.Columns.Add(new DataGridViewTextBoxColumn { Name = "DiTre", HeaderText = "Đi trễ (TK)", FillWeight = 11 });
-            dgvPayroll.Columns.Add(new DataGridViewTextBoxColumn { Name = "TongLuongCa", HeaderText = "Lương theo ca", FillWeight = 14 });
-            dgvPayroll.Columns.Add(new DataGridViewTextBoxColumn { Name = "TongThuong", HeaderText = "Thưởng", FillWeight = 11 });
-            dgvPayroll.Columns.Add(new DataGridViewTextBoxColumn { Name = "TongThucLanh", HeaderText = "Tổng thực lãnh", FillWeight = 15 });
+            dgvPayroll.Columns.Add(new DataGridViewTextBoxColumn { Name = "MaNV", HeaderText = "Mã", FillWeight = 6 });
+            dgvPayroll.Columns.Add(new DataGridViewTextBoxColumn { Name = "HoTen", HeaderText = "Họ tên nhân viên", FillWeight = 18 });
+            dgvPayroll.Columns.Add(new DataGridViewTextBoxColumn { Name = "ChucVu", HeaderText = "Chức vụ", FillWeight = 11 });
+            dgvPayroll.Columns.Add(new DataGridViewTextBoxColumn { Name = "LuongTheoGio", HeaderText = "Lương/giờ", FillWeight = 11 });
+            dgvPayroll.Columns.Add(new DataGridViewTextBoxColumn { Name = "SoCaLam", HeaderText = "Số ca", FillWeight = 7 });
+            dgvPayroll.Columns.Add(new DataGridViewTextBoxColumn { Name = "TongGioLam", HeaderText = "Tổng giờ làm", FillWeight = 12 });
+            dgvPayroll.Columns.Add(new DataGridViewTextBoxColumn { Name = "DungGio", HeaderText = "Đúng giờ / Sớm", FillWeight = 11 });
+            dgvPayroll.Columns.Add(new DataGridViewTextBoxColumn { Name = "DiTre", HeaderText = "Đi trễ (TK)", FillWeight = 9 });
+            dgvPayroll.Columns.Add(new DataGridViewTextBoxColumn { Name = "TongLuongCa", HeaderText = "Lương giờ thực tế", FillWeight = 14 });
+            dgvPayroll.Columns.Add(new DataGridViewTextBoxColumn { Name = "TongThuong", HeaderText = "Thưởng", FillWeight = 10 });
+            dgvPayroll.Columns.Add(new DataGridViewTextBoxColumn { Name = "TongThucLanh", HeaderText = "Tổng thực lãnh", FillWeight = 14 });
             dgvPayroll.CellFormatting += DgvPayroll_CellFormatting;
 
             pnlPayrollHost.Controls.Add(dgvPayroll);
@@ -513,17 +515,20 @@ namespace CafeManagementSystem.Forms.Admin
 
             dgvPayroll.Rows.Clear();
             int totalShifts = 0;
+            int totalMinutes = 0;
             decimal totalBaseSalary = 0;
             foreach (var p in _report.StaffPayrolls)
             {
                 totalShifts += p.SoCaLam;
+                totalMinutes += p.TongPhutLamThucTe;
                 totalBaseSalary += p.TongLuongCa;
                 dgvPayroll.Rows.Add(
                     p.MaNV,
                     p.HoTen,
                     p.ChucVu,
-                    $"{p.LuongTheoCa:N0} đ",
+                    $"{p.LuongTheoGio:N0} đ/h",
                     p.SoCaLam,
+                    ShiftSchedules.FormatDuration(p.TongPhutLamThucTe),
                     $"{p.SoCaDungGioHoacSom} ca",
                     p.SoCaDiTre,
                     $"{p.TongLuongCa:N0} đ",
@@ -531,9 +536,9 @@ namespace CafeManagementSystem.Forms.Admin
                     $"{p.TongThucLanh:N0} đ");
             }
             lblPayrollSummary.Text =
-                $"Kỳ {_report.FromDate:dd/MM/yyyy} - {_report.ToDate:dd/MM/yyyy}: Tổng {totalShifts} ca xác nhận  •  " +
-                $"Lương ca: {totalBaseSalary:N0} đ  •  Thưởng: {_report.TongThuongNhanVien:N0} đ  •  " +
-                $"Tổng chi lương: {_report.TongLuongNhanVien:N0} đ  (Lương tính theo ca, không phụ thuộc giờ check-in/out)";
+                $"Kỳ {_report.FromDate:dd/MM/yyyy} - {_report.ToDate:dd/MM/yyyy}: Tổng {totalShifts} ca ({ShiftSchedules.FormatDuration(totalMinutes)})  •  " +
+                $"Lương giờ: {totalBaseSalary:N0} đ  •  Thưởng: {_report.TongThuongNhanVien:N0} đ  •  " +
+                $"Tổng chi lương: {_report.TongLuongNhanVien:N0} đ";
 
             pnlRevenueChart.Invalidate();
             pnlTopItemsChart.Invalidate();
@@ -602,15 +607,17 @@ namespace CafeManagementSystem.Forms.Admin
             if (sfd.ShowDialog(FindForm()) != DialogResult.OK) return;
 
             var sb = new StringBuilder();
-            sb.AppendLine("MaNV,HoTen,ChucVu,LuongTheoCa,SoCaLam,SoCaDungGioHoacSom,SoCaDiTre,TongLuongCa,TongThuong,TongThucLanh");
+            sb.AppendLine("MaNV,HoTen,ChucVu,LuongTheoGio,SoCaLam,TongGioLam,TongPhutLamThucTe,SoCaDungGioHoacSom,SoCaDiTre,TongLuongGio,TongThuong,TongThucLanh");
             foreach (var p in _report.StaffPayrolls)
             {
                 sb.AppendLine(string.Join(",",
                     p.MaNV,
                     FormatCsvField(p.HoTen),
                     FormatCsvField(p.ChucVu),
-                    p.LuongTheoCa.ToString("0"),
+                    p.LuongTheoGio.ToString("0"),
                     p.SoCaLam,
+                    FormatCsvField(ShiftSchedules.FormatDuration(p.TongPhutLamThucTe)),
+                    p.TongPhutLamThucTe,
                     p.SoCaDungGioHoacSom,
                     p.SoCaDiTre,
                     p.TongLuongCa.ToString("0"),
@@ -701,6 +708,8 @@ namespace CafeManagementSystem.Forms.Admin
                 if (barH >= 2f)
                 {
                     var barRect = new Rectangle((int)Math.Round(barX), (int)Math.Round(barY), (int)Math.Round(barW), (int)Math.Round(barH));
+                    if (barRect.Width <= 0 || barRect.Height <= 0)
+                        continue;
                     using var barPath = CafeTheme.CreateRoundedPath(barRect, Math.Min(6, barRect.Height / 2));
                     using var grad = new LinearGradientBrush(barRect, CafeTheme.CaramelAccent, CafeTheme.CoffeePrimary, LinearGradientMode.Vertical);
                     g.FillPath(grad, barPath);

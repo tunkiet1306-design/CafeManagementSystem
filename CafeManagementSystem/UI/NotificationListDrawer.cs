@@ -221,7 +221,7 @@ namespace CafeManagementSystem.UI
                 TextAlign = ContentAlignment.MiddleRight,
                 AutoSize = true
             };
-            lnkClear.Click += (s, e) => NotificationService.Clear();
+            lnkClear.Click += (s, e) => NotificationService.Clear(syncServer: true);
 
             toolbar.Controls.AddRange(new Control[] { lnkReadAll, lnkClear });
 

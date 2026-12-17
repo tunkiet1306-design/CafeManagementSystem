@@ -40,7 +40,22 @@ namespace CafeManagementSystem.Forms.Kds
             DoubleBuffered = true;
             BuildUI();
 
-            Load += async (s, e) => await Task.WhenAll(LoadAllKdsDataAsync(), RefreshShiftStateAsync());
+            bool skipShiftCheck = _openedFromManager || (AppSession.CurrentUser?.RoleId == 1);
+            Load += async (s, e) =>
+            {
+                if (skipShiftCheck)
+                    await LoadAllKdsDataAsync();
+                else
+                    await Task.WhenAll(LoadAllKdsDataAsync(), RefreshShiftStateAsync(), NotificationService.LoadHistoryAsync());
+            };
+            Shown += (s, e) =>
+            {
+                if (!IsDisposed)
+                {
+                    Activate();
+                    BringToFront();
+                }
+            };
             SignalRService.OnNewOrderReceived += HandleNewOrderReceived;
             SignalRService.OnOrderPushedToKds += HandleOrderPushed;
             SignalRService.OnOrderStatusChanged += HandleOrderStatusChanged;
@@ -88,9 +103,12 @@ namespace CafeManagementSystem.Forms.Kds
                 Height = 28
             };
 
+            bool skipShiftCheck = _openedFromManager || user.RoleId == 1;
             lblUser = new Label
             {
-                Text = $"Nhân viên pha chế: {user.FullName}  •  Chưa xác nhận vô ca",
+                Text = skipShiftCheck
+                    ? $"Quản lý hỗ trợ quầy bar: {user.FullName}  •  Chế độ điều phối KDS"
+                    : $"Nhân viên pha chế: {user.FullName}  •  Chưa xác nhận vô ca",
                 UseMnemonic = false,
                 Font = CafeTheme.FontSmall(8.8f),
                 ForeColor = CafeTheme.CaramelAccent,
@@ -165,7 +183,8 @@ namespace CafeManagementSystem.Forms.Kds
                 Margin = new Padding(8, 0, 0, 0),
                 NormalColor = CafeTheme.SuccessGreen,
                 HoverColor = CafeTheme.SuccessHover,
-                Font = CafeTheme.FontBodyBold(8.8f)
+                Font = CafeTheme.FontBodyBold(8.8f),
+                Visible = !skipShiftCheck
             };
             btnShiftAction.Click += async (s, e) => await OpenShiftDialogAsync();
 
@@ -187,7 +206,12 @@ namespace CafeManagementSystem.Forms.Kds
                 Margin = new Padding(0, 6, 4, 0)
             };
 
-            hdrRight.Controls.AddRange(new Control[] { btnLogout, btnRefresh, btnSound, btnNotif, btnShiftAction, lblClock, badgeConn });
+            var rightControls = new List<Control> { btnLogout, btnRefresh, btnSound, btnNotif };
+            if (!skipShiftCheck)
+                rightControls.Add(btnShiftAction);
+            rightControls.Add(lblClock);
+            rightControls.Add(badgeConn);
+            hdrRight.Controls.AddRange(rightControls.ToArray());
             header.Controls.AddRange(new Control[] { lblTitle, lblUser, hdrRight });
 
             void LayoutHeaderTitles()
@@ -550,6 +574,7 @@ namespace CafeManagementSystem.Forms.Kds
             NgayLap = order.NgayLap,
             MaBan = order.MaBan,
             TenBan = order.TenBan,
+            LoaiDon = order.LoaiDon,
             TenKH = order.TenKH,
             TrangThaiDon = order.TrangThaiDon,
             ThoiGianDuKienPhut = order.ThoiGianDuKienPhut > 0 ? order.ThoiGianDuKienPhut : 5,
@@ -657,11 +682,14 @@ namespace CafeManagementSystem.Forms.Kds
             };
             _timerCards[order.MaHD] = card;
 
+            bool isTakeaway = order.LoaiDon == OrderTypes.MangVe || !order.MaBan.HasValue;
+            string placeLabel = isTakeaway ? "🛍 MANG VỀ" : order.TenBan;
+
             var lblHeader = new Label
             {
-                Text = $"#{queuePos}  •  {order.TenBan} (Đơn #{order.MaHD})",
+                Text = $"#{queuePos}  •  {placeLabel} (Đơn #{order.MaHD})",
                 Font = CafeTheme.FontHeading(11.8f),
-                ForeColor = CafeTheme.EspressoDark,
+                ForeColor = isTakeaway ? CafeTheme.CoffeePrimary : CafeTheme.EspressoDark,
                 Location = new Point(pad, S(18)),
                 Size = new Size(innerW - S(106), S(28)),
                 AutoEllipsis = true
@@ -869,7 +897,7 @@ namespace CafeManagementSystem.Forms.Kds
 
         private async Task RejectPendingOrderAsync(KdsOrderCardDto order, RoundedButton btn)
         {
-            if (MessageBox.Show($"Từ chối và hủy đơn #{order.MaHD} ({order.TenBan})?", "Xác nhận hủy đơn",
+            if (MessageBox.Show(this, $"Từ chối và hủy đơn #{order.MaHD} ({order.TenBan})?", "Xác nhận hủy đơn",
                 MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
 
             btn.Enabled = false;
@@ -968,6 +996,7 @@ namespace CafeManagementSystem.Forms.Kds
                 selectedMaMon = distinctItems[0].MaMon;
                 selectedTenMon = distinctItems[0].TenMon;
                 var confirm = MessageBox.Show(
+                    this,
                     $"Xác nhận báo hết món '{selectedTenMon}'?\n\n" +
                     "Hệ thống sẽ:\n" +
                     "• Cập nhật thực đơn sang Hết hàng (ẩn khỏi máy Khách)\n" +

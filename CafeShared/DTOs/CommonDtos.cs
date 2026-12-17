@@ -48,4 +48,15 @@ namespace CafeShared.DTOs
         public decimal DonGia { get; set; }
         public List<int> CategoryIds { get; set; } = new();
     }
+
+    public class NotificationHistoryDto
+    {
+        public int MaTB { get; set; }
+        public string Title { get; set; } = string.Empty;
+        public string Message { get; set; } = string.Empty;
+        public string Kind { get; set; } = "Info";
+        public string? TargetTab { get; set; }
+        public DateTime CreatedAt { get; set; }
+        public bool IsRead { get; set; }
+    }
 }

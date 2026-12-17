@@ -156,6 +156,10 @@ namespace CafeServer.Hubs
                     await BroadcastStaffPresenceAsync(maNV, isOnline: true);
                 }
             }
+            else if (!CallerClaimsHelper.IsStaff(Context.User) && CallerClaimsHelper.GetUserId(Context.User) is int maKH && maKH > 0)
+            {
+                await Groups.AddToGroupAsync(Context.ConnectionId, SignalREvents.CustomerGroup(maKH));
+            }
 
             await base.OnConnectedAsync();
         }

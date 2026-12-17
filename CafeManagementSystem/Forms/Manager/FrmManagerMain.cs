@@ -38,8 +38,16 @@ namespace CafeManagementSystem.Forms.Manager
 
             Load += async (s, e) =>
             {
-                await Task.WhenAll(RefreshBadgesAsync(), RefreshShiftStateAsync());
                 SelectNav("tables");
+                await Task.WhenAll(RefreshBadgesAsync(), RefreshShiftStateAsync(), NotificationService.LoadHistoryAsync());
+            };
+            Shown += (s, e) =>
+            {
+                if (!IsDisposed)
+                {
+                    Activate();
+                    BringToFront();
+                }
             };
 
             SubscribeSignalR();

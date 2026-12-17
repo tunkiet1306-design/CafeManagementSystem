@@ -474,13 +474,13 @@ namespace CafeManagementSystem.Forms.Admin
         {
             if (!_selectedIngId.HasValue)
             {
-                MessageBox.Show("Vui lòng chọn nguyên liệu ở bảng bên trái để lập phiếu.", "Chưa chọn nguyên liệu", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                MessageBox.Show(FindForm(), "Vui lòng chọn nguyên liệu ở bảng bên trái để lập phiếu.", "Chưa chọn nguyên liệu", MessageBoxButtons.OK, MessageBoxIcon.Warning);
                 return;
             }
 
             if (!AdminUiHelper.ParseQuantity(txtSlipQty.Value, out decimal qty) || qty <= 0)
             {
-                MessageBox.Show("Số lượng nhập/xuất phải lớn hơn 0.", "Dữ liệu không hợp lệ", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                MessageBox.Show(FindForm(), "Số lượng nhập/xuất phải lớn hơn 0.", "Dữ liệu không hợp lệ", MessageBoxButtons.OK, MessageBoxIcon.Warning);
                 return;
             }
 
@@ -510,20 +510,20 @@ namespace CafeManagementSystem.Forms.Admin
         {
             if (!isNew && !_selectedIngId.HasValue)
             {
-                MessageBox.Show("Vui lòng chọn nguyên liệu cần cập nhật.", "Chưa chọn nguyên liệu", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                MessageBox.Show(FindForm(), "Vui lòng chọn nguyên liệu cần cập nhật.", "Chưa chọn nguyên liệu", MessageBoxButtons.OK, MessageBoxIcon.Warning);
                 return;
             }
 
             string rawStock = string.IsNullOrWhiteSpace(txtIngStock.Value) ? "0" : txtIngStock.Value;
             if (!AdminUiHelper.ParseQuantity(rawStock, out decimal stock) || stock < 0)
             {
-                MessageBox.Show("Số lượng tồn không hợp lệ.", "Dữ liệu không hợp lệ", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                MessageBox.Show(FindForm(), "Số lượng tồn không hợp lệ.", "Dữ liệu không hợp lệ", MessageBoxButtons.OK, MessageBoxIcon.Warning);
                 return;
             }
 
             if (!AdminUiHelper.ParseQuantity(txtIngMin.Value, out decimal min) || min < 0)
             {
-                MessageBox.Show("Mức tối thiểu không hợp lệ.", "Dữ liệu không hợp lệ", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                MessageBox.Show(FindForm(), "Mức tối thiểu không hợp lệ.", "Dữ liệu không hợp lệ", MessageBoxButtons.OK, MessageBoxIcon.Warning);
                 return;
             }
 
@@ -553,7 +553,7 @@ namespace CafeManagementSystem.Forms.Admin
         private async Task DeleteIngredientAsync()
         {
             if (!_selectedIngId.HasValue) return;
-            if (MessageBox.Show("Xóa nguyên liệu này?", "Xác nhận", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes)
+            if (MessageBox.Show(FindForm(), "Xóa nguyên liệu này?", "Xác nhận", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes)
                 return;
 
             var res = await ApiService.DeleteAsync<bool>($"api/admin/inventory/ingredients/{_selectedIngId.Value}");

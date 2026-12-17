@@ -52,9 +52,9 @@ namespace CafeManagementSystem.Forms.Admin
 
         private static readonly RoleOption[] RoleOptions =
         {
-            new(1, "Quản lý cửa hàng", "Quản lý", 350000m),
-            new(2, "Thu ngân quầy", "Thu ngân", 200000m),
-            new(3, "Nhân viên pha chế", "Pha chế", 220000m)
+            new(1, "Quản lý cửa hàng", "Quản lý", 45000m),
+            new(2, "Thu ngân quầy", "Thu ngân", 25000m),
+            new(3, "Nhân viên pha chế", "Pha chế", 28000m)
         };
 
         public UcAdminStaff()
@@ -237,7 +237,7 @@ namespace CafeManagementSystem.Forms.Admin
             dgvStaff.Columns.Add(new DataGridViewTextBoxColumn { Name = "SDT", HeaderText = "SĐT", FillWeight = 13 });
             dgvStaff.Columns.Add(new DataGridViewTextBoxColumn { Name = "ChucVu", HeaderText = "Chức vụ", FillWeight = 13 });
             dgvStaff.Columns.Add(new DataGridViewTextBoxColumn { Name = "CaLamViec", HeaderText = "Ca làm", FillWeight = 12 });
-            dgvStaff.Columns.Add(new DataGridViewTextBoxColumn { Name = "LuongTheoCa", HeaderText = "Lương/ca", FillWeight = 13 });
+            dgvStaff.Columns.Add(new DataGridViewTextBoxColumn { Name = "LuongTheoCa", HeaderText = "Lương/giờ", FillWeight = 13 });
             dgvStaff.Columns.Add(new DataGridViewTextBoxColumn { Name = "TrangThai", HeaderText = "Trạng thái", FillWeight = 18 });
             dgvStaff.SelectionChanged += DgvStaff_SelectionChanged;
             dgvStaff.CellFormatting += DgvStaff_CellFormatting;
@@ -313,9 +313,9 @@ namespace CafeManagementSystem.Forms.Admin
             rightCard.Controls.AddRange(new Control[] { cboRole, txtChucVu });
 
             fy += 60;
-            rightCard.Controls.Add(AdminUiHelper.CreateFieldLabel("Lương theo ca (VNĐ / ca làm) *", fx, fy));
-            txtLuongTheoCa = new ModernTextBox { Location = new Point(fx, fy + 20), Size = new Size(fw, 36), Placeholder = "VD: 200000" };
-            txtLuongTheoCa.Value = "200000";
+            rightCard.Controls.Add(AdminUiHelper.CreateFieldLabel("Lương theo giờ (VNĐ / giờ) *", fx, fy));
+            txtLuongTheoCa = new ModernTextBox { Location = new Point(fx, fy + 20), Size = new Size(fw, 36), Placeholder = "VD: 25000" };
+            txtLuongTheoCa.Value = "25000";
             rightCard.Controls.Add(txtLuongTheoCa);
 
             fy += 62;
@@ -483,14 +483,15 @@ namespace CafeManagementSystem.Forms.Admin
             dgvAttendance.DefaultCellStyle.Padding = new Padding(4, 3, 4, 3);
             dgvAttendance.DefaultCellStyle.Font = CafeTheme.FontBody(8.8f);
             dgvAttendance.AlternatingRowsDefaultCellStyle.Padding = new Padding(4, 3, 4, 3);
-            dgvAttendance.Columns.Add(new DataGridViewTextBoxColumn { Name = "MaChamCong", HeaderText = "Mã", FillWeight = 7 });
-            dgvAttendance.Columns.Add(new DataGridViewTextBoxColumn { Name = "NgayLam", HeaderText = "Ngày", FillWeight = 13 });
-            dgvAttendance.Columns.Add(new DataGridViewTextBoxColumn { Name = "HoTen", HeaderText = "Nhân viên", FillWeight = 18 });
-            dgvAttendance.Columns.Add(new DataGridViewTextBoxColumn { Name = "TenCa", HeaderText = "Ca", FillWeight = 11 });
-            dgvAttendance.Columns.Add(new DataGridViewTextBoxColumn { Name = "CheckIn", HeaderText = "Vô ca", FillWeight = 19 });
+            dgvAttendance.Columns.Add(new DataGridViewTextBoxColumn { Name = "MaChamCong", HeaderText = "Mã", FillWeight = 6 });
+            dgvAttendance.Columns.Add(new DataGridViewTextBoxColumn { Name = "NgayLam", HeaderText = "Ngày", FillWeight = 12 });
+            dgvAttendance.Columns.Add(new DataGridViewTextBoxColumn { Name = "HoTen", HeaderText = "Nhân viên", FillWeight = 16 });
+            dgvAttendance.Columns.Add(new DataGridViewTextBoxColumn { Name = "TenCa", HeaderText = "Ca", FillWeight = 10 });
+            dgvAttendance.Columns.Add(new DataGridViewTextBoxColumn { Name = "CheckIn", HeaderText = "Vô ca", FillWeight = 17 });
             dgvAttendance.Columns.Add(new DataGridViewTextBoxColumn { Name = "CheckOut", HeaderText = "Tan ca", FillWeight = 14 });
-            dgvAttendance.Columns.Add(new DataGridViewTextBoxColumn { Name = "LuongCa", HeaderText = "Lương", FillWeight = 11 });
-            dgvAttendance.Columns.Add(new DataGridViewTextBoxColumn { Name = "TienThuong", HeaderText = "Thưởng", FillWeight = 11 });
+            dgvAttendance.Columns.Add(new DataGridViewTextBoxColumn { Name = "ThoiLuong", HeaderText = "Giờ làm", FillWeight = 9 });
+            dgvAttendance.Columns.Add(new DataGridViewTextBoxColumn { Name = "LuongCa", HeaderText = "Lương giờ", FillWeight = 10 });
+            dgvAttendance.Columns.Add(new DataGridViewTextBoxColumn { Name = "TienThuong", HeaderText = "Thưởng", FillWeight = 9 });
             dgvAttendance.SelectionChanged += DgvAttendance_SelectionChanged;
             dgvAttendance.CellFormatting += DgvAttendance_CellFormatting;
 
@@ -717,7 +718,7 @@ namespace CafeManagementSystem.Forms.Admin
                         nv.SDT,
                         nv.ChucVu,
                         nv.CaLamViec ?? "-",
-                        $"{nv.LuongTheoCa:N0} đ",
+                        $"{nv.LuongTheoGio:N0} đ/h",
                         nv.ActivityStatusText);
 
                     if (!nv.TrangThai)
@@ -749,7 +750,7 @@ namespace CafeManagementSystem.Forms.Admin
             txtUsername.Value = nv.Username;
             txtPassword.ClearValue();
             txtChucVu.Value = nv.ChucVu;
-            txtLuongTheoCa.Value = nv.LuongTheoCa.ToString("0");
+            txtLuongTheoCa.Value = nv.LuongTheoGio.ToString("0");
 
             ResetShiftComboItems();
             if (!string.IsNullOrWhiteSpace(nv.CaLamViec))
@@ -830,7 +831,7 @@ namespace CafeManagementSystem.Forms.Admin
             ResetShiftComboItems();
             cboRole.SelectedIndex = 1;
             txtChucVu.Value = "Thu ngân";
-            txtLuongTheoCa.Value = "200000";
+            txtLuongTheoCa.Value = "25000";
             btnToggleLock.Text = "Khóa / Mở tài khoản";
             btnToggleLock.NormalColor = CafeTheme.WarningAmber;
             btnToggleLock.Invalidate();
@@ -848,9 +849,9 @@ namespace CafeManagementSystem.Forms.Admin
             if (cboRole.SelectedItem is not RoleOption roleOpt) return;
 
             string salaryRaw = txtLuongTheoCa.Value.Replace(",", "").Replace(".", "").Replace(" ", "").Trim();
-            if (!decimal.TryParse(salaryRaw, out decimal luongTheoCa) || luongTheoCa < 0)
+            if (!decimal.TryParse(salaryRaw, out decimal luongTheoGio) || luongTheoGio < 0)
             {
-                NotificationService.Push("Lương theo ca không hợp lệ", "Vui lòng nhập mức lương theo ca hợp lệ (VD: 200000).", NotificationKind.Warning, "staff");
+                NotificationService.Push("Lương theo giờ không hợp lệ", "Vui lòng nhập mức lương theo giờ hợp lệ (VD: 25000).", NotificationKind.Warning, "staff");
                 return;
             }
 
@@ -863,7 +864,7 @@ namespace CafeManagementSystem.Forms.Admin
                 RoleID = roleOpt.RoleId,
                 ChucVu = string.IsNullOrWhiteSpace(txtChucVu.Value) ? roleOpt.DefaultTitle : txtChucVu.Value.Trim(),
                 CaLamViec = cboCaLamViec.SelectedItem?.ToString(),
-                LuongTheoCa = luongTheoCa,
+                LuongTheoGio = luongTheoGio,
                 TrangThai = _selectedStaff?.TrangThai ?? true
             };
 
@@ -933,7 +934,7 @@ namespace CafeManagementSystem.Forms.Admin
                 return;
             }
 
-            if (MessageBox.Show($"Xóa nhân viên '{_selectedStaff.HoTen}'?", "Xác nhận xóa", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes)
+            if (MessageBox.Show(FindForm(), $"Xóa nhân viên '{_selectedStaff.HoTen}'?", "Xác nhận xóa", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes)
                 return;
 
             var res = await ApiService.DeleteAsync<bool>($"api/admin/staff/{_selectedStaff.MaNV}?currentAdminId={adminId}");
@@ -984,6 +985,10 @@ namespace CafeManagementSystem.Forms.Admin
                     string outText = c.ThoiGianCheckOut.HasValue
                         ? $"{c.ThoiGianCheckOut.Value:HH:mm} ({c.TrangThaiCheckOut ?? "Đã ra"})"
                         : "Đang trong ca";
+                    string durationText = c.ThoiGianCheckOut.HasValue
+                        ? ShiftSchedules.FormatDuration(c.SoPhutLamThucTe)
+                        : $"{ShiftSchedules.FormatDuration((int)Math.Max(0, (DateTime.Now - c.ThoiGianCheckIn).TotalMinutes))}*";
+                    string salaryText = c.ThoiGianCheckOut.HasValue ? $"{c.LuongCa:N0} đ" : "Chờ tan ca";
 
                     dgvAttendance.Rows.Add(
                         c.MaChamCong,
@@ -992,7 +997,8 @@ namespace CafeManagementSystem.Forms.Admin
                         c.TenCa,
                         inText,
                         outText,
-                        $"{c.LuongCa:N0} đ",
+                        durationText,
+                        salaryText,
                         $"{c.TienThuong:N0} đ");
                 }
             }
@@ -1037,8 +1043,11 @@ namespace CafeManagementSystem.Forms.Admin
             if (item == null) return;
 
             _selectedAttendance = item;
+            string durInfo = item.ThoiGianCheckOut.HasValue
+                ? $"Giờ làm: {ShiftSchedules.FormatDuration(item.SoPhutLamThucTe)} • Lương: {item.LuongCa:N0} đ"
+                : $"Đơn giá: {item.DonGiaGio:N0} đ/h • Chờ tan ca";
             lblAttTitle.Text = $"{item.HoTen} — {item.TenCa} ({item.NgayLam:dd/MM/yyyy})";
-            lblAttMeta.Text = $"Quy định: {item.GioBatDauCa} - {item.GioKetThucCa}  •  Lương ca cố định: {item.LuongCa:N0} đ\n" +
+            lblAttMeta.Text = $"Quy định: {item.GioBatDauCa} - {item.GioKetThucCa} ({item.DonGiaGio:N0} đ/h)  •  {durInfo}\n" +
                               $"Check-in: {item.ThoiGianCheckIn:HH:mm:ss} ({item.TrangThaiCheckIn})";
             lblCheckInCaption.Text = $"Vô ca {item.ThoiGianCheckIn:HH:mm} ({item.TrangThaiCheckIn})";
             lblCheckOutCaption.Text = item.ThoiGianCheckOut.HasValue
@@ -1144,28 +1153,123 @@ namespace CafeManagementSystem.Forms.Admin
             if (_selectedAttendance == null || _selectedAttendance.ThoiGianCheckOut.HasValue) return;
 
             var target = _selectedAttendance;
-            if (MessageBox.Show(
-                FindForm(),
-                $"Đóng ca hộ cho nhân viên '{target.HoTen}' ({target.TenCa} — {target.NgayLam:dd/MM/yyyy})?\n\nHệ thống sẽ ghi nhận check-out ngay bây giờ với trạng thái 'Quản lý đóng ca hộ'.",
-                "Xác nhận đóng ca hộ",
-                MessageBoxButtons.YesNo,
-                MessageBoxIcon.Warning) != DialogResult.Yes)
-                return;
+            var def = ShiftSchedules.Resolve(target.TenCa);
+            DateTime shiftEnd = target.NgayLam.Date + def.EndTime;
+            DateTime defaultCheckOut = DateTime.Now <= shiftEnd ? DateTime.Now : shiftEnd;
+            if (defaultCheckOut < target.ThoiGianCheckIn)
+                defaultCheckOut = DateTime.Now >= target.ThoiGianCheckIn ? DateTime.Now : target.ThoiGianCheckIn;
+
+            DateTime? pickedCheckOut = null;
+            string? customNote = null;
+
+            using (var dlg = new Form
+            {
+                Text = "Đóng ca hộ & Chốt giờ làm thực tế",
+                ClientSize = new Size(430, 278),
+                StartPosition = FormStartPosition.CenterParent,
+                FormBorderStyle = FormBorderStyle.FixedDialog,
+                MaximizeBox = false,
+                MinimizeBox = false,
+                BackColor = CafeTheme.CreamBg,
+                Font = CafeTheme.FontBody(9.8f)
+            })
+            {
+                var lblInfo = new Label
+                {
+                    Text = $"{target.HoTen} — {target.TenCa} ({target.GioBatDauCa} - {target.GioKetThucCa})\n" +
+                           $"Vào ca: {target.ThoiGianCheckIn:HH:mm dd/MM/yyyy}  •  Đơn giá: {target.DonGiaGio:N0} đ/h",
+                    Location = new Point(18, 14),
+                    Size = new Size(394, 42),
+                    Font = CafeTheme.FontBodyBold(9.2f),
+                    ForeColor = CafeTheme.EspressoDark,
+                    UseMnemonic = false
+                };
+
+                var lblPick = new Label
+                {
+                    Text = "Giờ tan ca thực tế:",
+                    Location = new Point(18, 66),
+                    AutoSize = true,
+                    Font = CafeTheme.FontBodyBold(9.2f)
+                };
+
+                var dtpOut = new DateTimePicker
+                {
+                    Location = new Point(18, 90),
+                    Size = new Size(394, 32),
+                    Format = DateTimePickerFormat.Custom,
+                    CustomFormat = "HH:mm:ss  dd/MM/yyyy",
+                    Value = defaultCheckOut,
+                    MinDate = target.ThoiGianCheckIn
+                };
+
+                var lblPreview = new Label
+                {
+                    Location = new Point(18, 130),
+                    Size = new Size(394, 24),
+                    Font = CafeTheme.FontBodyBold(9.4f),
+                    ForeColor = CafeTheme.SuccessGreen
+                };
+
+                void UpdatePreview()
+                {
+                    var (mins, sal) = ShiftSchedules.CalculateWorkedPayroll(
+                        def, target.NgayLam, target.ThoiGianCheckIn, dtpOut.Value, target.DonGiaGio);
+                    lblPreview.Text = $"Dự kiến chốt: {ShiftSchedules.FormatDuration(mins)}  •  Lương thực lãnh: {sal:N0} đ";
+                }
+                dtpOut.ValueChanged += (_, _) => UpdatePreview();
+                UpdatePreview();
+
+                var txtNote = new ModernTextBox
+                {
+                    Location = new Point(18, 162),
+                    Size = new Size(394, 38),
+                    Placeholder = "Ghi chú đóng ca hộ (tùy chọn)..."
+                };
+                string curNote = txtBonusNote.Value.Trim();
+                if (!string.IsNullOrEmpty(curNote) && !string.Equals(curNote, (target.GhiChuQuanLy ?? string.Empty).Trim(), StringComparison.OrdinalIgnoreCase))
+                    txtNote.Value = curNote;
+
+                var btnOk = new RoundedButton
+                {
+                    Text = "Xác nhận đóng ca",
+                    Location = new Point(18, 216),
+                    Size = new Size(216, 40),
+                    NormalColor = CafeTheme.SuccessGreen,
+                    HoverColor = CafeTheme.SuccessHover
+                };
+                btnOk.Click += (_, _) =>
+                {
+                    pickedCheckOut = dtpOut.Value;
+                    customNote = string.IsNullOrWhiteSpace(txtNote.Value) ? null : txtNote.Value.Trim();
+                    dlg.DialogResult = DialogResult.OK;
+                    dlg.Close();
+                };
+
+                var btnCancel = new RoundedButton
+                {
+                    Text = "Hủy",
+                    Location = new Point(246, 216),
+                    Size = new Size(166, 40),
+                    NormalColor = CafeTheme.EspressoMid,
+                    HoverColor = CafeTheme.CoffeePrimary
+                };
+                btnCancel.Click += (_, _) => dlg.Close();
+
+                dlg.Controls.AddRange(new Control[] { lblInfo, lblPick, dtpOut, lblPreview, txtNote, btnOk, btnCancel });
+                if (dlg.ShowDialog(FindForm()) != DialogResult.OK || !pickedCheckOut.HasValue)
+                    return;
+            }
 
             btnForceCheckOut.Enabled = false;
             try
             {
-                string note = txtBonusNote.Value.Trim();
-                string existingNote = (target.GhiChuQuanLy ?? string.Empty).Trim();
-                string? noteToSend = string.IsNullOrEmpty(note) || string.Equals(note, existingNote, StringComparison.OrdinalIgnoreCase)
-                    ? null
-                    : note;
-
                 var res = await ApiService.PostAsync<ForceCheckOutShiftRequest, ShiftAttendanceDto>(
                     $"api/shifts/{target.MaChamCong}/force-checkout",
                     new ForceCheckOutShiftRequest
                     {
-                        GhiChuQuanLy = noteToSend
+                        ThoiGianCheckOut = pickedCheckOut.Value,
+                        GhiChuQuanLy = customNote
                     });
                 if (IsDisposed || !IsHandleCreated) return;
 

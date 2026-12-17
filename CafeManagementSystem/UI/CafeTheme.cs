@@ -35,6 +35,20 @@ namespace CafeManagementSystem.UI
             return (int)Math.Round(px * factor);
         }
 
+        /// <summary>
+        /// Gỡ bỏ và Dispose toàn bộ control con để tránh rò rỉ GDI+/HWND handle khi render danh sách lặp lại.
+        /// </summary>
+        public static void DisposeChildren(Control? container)
+        {
+            if (container == null || container.IsDisposed) return;
+            while (container.Controls.Count > 0)
+            {
+                var child = container.Controls[0];
+                container.Controls.RemoveAt(0);
+                child.Dispose();
+            }
+        }
+
         public static GraphicsPath CreateRoundedPath(Rectangle rect, int radius)
         {
             var path = new GraphicsPath();

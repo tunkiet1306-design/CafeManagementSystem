@@ -69,7 +69,49 @@ namespace CafeServer.Controllers
                     "Vui lòng duyệt hoặc hủy đơn chờ tại Quầy trước khi thanh toán!"));
             }
 
+            return Ok(ApiResponse<BillSummaryDto>.Ok(BuildBillSummary(table, activeOrders)));
+        }
+
+        // Lấy bảng chi tiết hóa đơn theo một đơn hàng cụ thể (dùng cho Mang về hoặc thanh toán từng đơn)
+        [HttpGet("bill-by-order/{maHD}")]
+        public async Task<IActionResult> GetBillByOrder(int maHD)
+        {
+            var order = await _db.HoaDons
+                .Include(h => h.Ban)
+                .Include(h => h.KhachHang)
+                .Include(h => h.ChiTietHoaDons).ThenInclude(c => c.MonAn)
+                .FirstOrDefaultAsync(h => h.MaHD == maHD);
+
+            if (order == null)
+                return NotFound(ApiResponse<BillSummaryDto>.Fail($"Không tìm thấy đơn hàng #{maHD}."));
+
+            if (!CallerClaimsHelper.IsStaff(User))
+            {
+                int? callerId = CallerClaimsHelper.GetUserId(User);
+                bool ownsOrder = callerId.HasValue && (
+                    order.MaKH == callerId.Value ||
+                    (order.MaBan.HasValue && await _tableSessions.IsTableOwnedByCustomerAsync(_db, order.MaBan.Value, callerId.Value)));
+                if (!ownsOrder)
+                    return StatusCode(403, ApiResponse<BillSummaryDto>.Fail("Bạn không có quyền xem hóa đơn của đơn hàng này."));
+            }
+
+            if (order.TrangThaiDon == OrderStatus.DaThanhToan)
+                return Conflict(ApiResponse<BillSummaryDto>.Fail($"Đơn hàng #{maHD} đã được thanh toán."));
+
+            if (order.TrangThaiDon == OrderStatus.DaHuy)
+                return Conflict(ApiResponse<BillSummaryDto>.Fail($"Đơn hàng #{maHD} đã bị hủy."));
+
+            if (order.TrangThaiDon == OrderStatus.ChoXacNhan)
+                return Conflict(ApiResponse<BillSummaryDto>.Fail($"Đơn #{maHD} đang Chờ xác nhận. Vui lòng duyệt đơn tại Quầy trước khi thanh toán!"));
+
+            return Ok(ApiResponse<BillSummaryDto>.Ok(BuildBillSummary(order.Ban, new List<CafeServer.Models.HoaDon> { order }, order.MaHD)));
+        }
+
+        private static BillSummaryDto BuildBillSummary(CafeServer.Models.Ban? table, List<CafeServer.Models.HoaDon> activeOrders, int? targetOrderId = null)
+        {
             var customer = activeOrders.Select(h => h.KhachHang).FirstOrDefault(k => k != null);
+            var firstOrder = activeOrders[0];
+            string loaiDon = firstOrder.LoaiDon;
             var items = activeOrders
                 .SelectMany(h => h.ChiTietHoaDons)
                 .Select(c => new BillLineItemDto
@@ -85,11 +127,16 @@ namespace CafeServer.Controllers
                 })
                 .ToList();
 
-            var summary = new BillSummaryDto
+            string tenBanDisplay = table?.TenBan
+                ?? (loaiDon == OrderTypes.MangVe ? $"Mang về #{firstOrder.MaHD}" : $"Đơn #{firstOrder.MaHD}");
+
+            return new BillSummaryDto
             {
-                MaBan = table.MaBan,
-                TenBan = table.TenBan,
-                TrangThaiBan = table.TrangThai,
+                MaBan = table?.MaBan ?? firstOrder.MaBan,
+                TargetOrderId = targetOrderId,
+                LoaiDon = loaiDon,
+                TenBan = tenBanDisplay,
+                TrangThaiBan = table?.TrangThai ?? firstOrder.TrangThaiDon,
                 MaKH = customer?.MaKH,
                 TenKH = customer?.TenKH ?? "Khách lẻ",
                 SDT = customer?.SDT,
@@ -99,8 +146,6 @@ namespace CafeServer.Controllers
                 Items = items,
                 TamTinh = items.Sum(i => i.ThanhTien)
             };
-
-            return Ok(ApiResponse<BillSummaryDto>.Ok(summary));
         }
 
         // UC15: Kiểm tra mã khuyến mãi (Voucher)
@@ -129,21 +174,38 @@ namespace CafeServer.Controllers
             }, $"Áp dụng mã {km.MaKM} (-{km.PhanTramGiam}%) thành công!"));
         }
 
-        // UC14: Thanh toán tiền mặt toàn bàn
+        // UC14: Thanh toán tiền mặt (toàn bàn hoặc 1 đơn mang về/theo MaHD)
         [HttpPost("checkout-cash")]
         [Authorize(Roles = "1,2")]
         public async Task<IActionResult> CheckoutCash([FromBody] CheckoutRequest req)
         {
-            var (status, response) = await _settlement.ExecuteFullTableCheckoutAsync(
-                req.MaBan,
-                req.MaNV,
-                req.MaKM,
-                req.DiemSuDung,
-                "TienMat",
-                null,
-                req.TienKhachDua);
+            if (req.MaHD.HasValue)
+            {
+                var (status, response) = await _settlement.ExecuteSingleOrderCheckoutAsync(
+                    req.MaHD.Value,
+                    req.MaNV,
+                    req.MaKM,
+                    req.DiemSuDung,
+                    "TienMat",
+                    null,
+                    req.TienKhachDua);
+                return StatusCode(status, response);
+            }
 
-            return StatusCode(status, response);
+            if (req.MaBan.HasValue)
+            {
+                var (status, response) = await _settlement.ExecuteFullTableCheckoutAsync(
+                    req.MaBan.Value,
+                    req.MaNV,
+                    req.MaKM,
+                    req.DiemSuDung,
+                    "TienMat",
+                    null,
+                    req.TienKhachDua);
+                return StatusCode(status, response);
+            }
+
+            return BadRequest(ApiResponse<CheckoutResultDto>.Fail("Vui lòng chọn bàn hoặc đơn hàng cần thanh toán."));
         }
 
         // UC08/UC14: Tạo mã VietQR động chuẩn NAPAS 247 (SePay tự động đối soát) hoặc VNPAY Sandbox
@@ -152,41 +214,89 @@ namespace CafeServer.Controllers
         [HttpPost("create-vietqr")]
         public async Task<IActionResult> CreateQrPayment([FromBody] VnPayCreateRequest req)
         {
+            bool isStaff = CallerClaimsHelper.IsStaff(User);
             bool isManagerOrCashier = CallerClaimsHelper.IsManagerOrCashier(User);
             int? callerId = CallerClaimsHelper.GetUserId(User);
-            if (!CallerClaimsHelper.IsStaff(User))
-            {
-                if (callerId == null || !await _tableSessions.IsTableOwnedByCustomerAsync(_db, req.MaBan, callerId.Value))
-                    return StatusCode(403, ApiResponse<VnPayCreateResponse>.Fail("Bạn không có quyền tạo mã thanh toán cho bàn này."));
-            }
 
             int? effectiveMaNV = isManagerOrCashier ? req.MaNV : null;
             string? effectiveMaKM = isManagerOrCashier ? req.MaKM : null;
             int effectiveDiemSuDung = isManagerOrCashier ? req.DiemSuDung : 0;
-            var effectiveSplitItems = isManagerOrCashier ? req.SplitItems : null;
 
-            var table = await _db.Bans.FindAsync(req.MaBan);
-            if (table == null)
-                return NotFound(ApiResponse<VnPayCreateResponse>.Fail("Không tìm thấy bàn."));
+            List<CafeServer.Models.HoaDon> activeOrders;
+            string targetLabel;
+            int? sessionMaBan = req.MaBan;
+            int? targetOrderId = req.MaHD;
+            var effectiveSplitItems = isManagerOrCashier && !req.MaHD.HasValue ? req.SplitItems : null;
 
-            var activeOrders = await _db.HoaDons
-                .Include(h => h.KhachHang)
-                .Include(h => h.ChiTietHoaDons).ThenInclude(c => c.MonAn)
-                .Where(h => h.MaBan == req.MaBan
-                            && h.TrangThaiDon != OrderStatus.DaThanhToan
-                            && h.TrangThaiDon != OrderStatus.DaHuy)
-                .ToListAsync();
+            if (req.MaHD.HasValue)
+            {
+                var order = await _db.HoaDons
+                    .Include(h => h.Ban)
+                    .Include(h => h.KhachHang)
+                    .Include(h => h.ChiTietHoaDons).ThenInclude(c => c.MonAn)
+                    .FirstOrDefaultAsync(h => h.MaHD == req.MaHD.Value);
 
-            if (activeOrders.Count == 0)
-                return BadRequest(ApiResponse<VnPayCreateResponse>.Fail("Bàn không có đơn hàng cần thanh toán."));
+                if (order == null)
+                    return NotFound(ApiResponse<VnPayCreateResponse>.Fail($"Không tìm thấy đơn hàng #{req.MaHD.Value}."));
 
-            if (activeOrders.Any(h => h.TrangThaiDon == OrderStatus.ChoXacNhan))
-                return Conflict(ApiResponse<VnPayCreateResponse>.Fail("Bàn còn đơn Chờ xác nhận. Vui lòng duyệt/hủy đơn chờ trước!"));
+                if (!isStaff)
+                {
+                    bool ownsOrder = callerId.HasValue && (
+                        order.MaKH == callerId.Value ||
+                        (order.MaBan.HasValue && await _tableSessions.IsTableOwnedByCustomerAsync(_db, order.MaBan.Value, callerId.Value)));
+                    if (!ownsOrder)
+                        return StatusCode(403, ApiResponse<VnPayCreateResponse>.Fail("Bạn không có quyền tạo mã thanh toán cho đơn hàng này."));
+                }
+
+                if (order.TrangThaiDon == OrderStatus.DaThanhToan)
+                    return Conflict(ApiResponse<VnPayCreateResponse>.Fail($"Đơn hàng #{order.MaHD} đã được thanh toán."));
+                if (order.TrangThaiDon == OrderStatus.DaHuy)
+                    return Conflict(ApiResponse<VnPayCreateResponse>.Fail($"Đơn hàng #{order.MaHD} đã bị hủy."));
+                if (order.TrangThaiDon == OrderStatus.ChoXacNhan)
+                    return Conflict(ApiResponse<VnPayCreateResponse>.Fail($"Đơn #{order.MaHD} còn đang Chờ xác nhận. Vui lòng duyệt đơn trước!"));
+
+                sessionMaBan = order.MaBan;
+                targetLabel = order.Ban?.TenBan ?? $"Đơn Mang về #{order.MaHD}";
+                activeOrders = new List<CafeServer.Models.HoaDon> { order };
+            }
+            else if (req.MaBan.HasValue)
+            {
+                int maBan = req.MaBan.Value;
+                if (!isStaff)
+                {
+                    if (callerId == null || !await _tableSessions.IsTableOwnedByCustomerAsync(_db, maBan, callerId.Value))
+                        return StatusCode(403, ApiResponse<VnPayCreateResponse>.Fail("Bạn không có quyền tạo mã thanh toán cho bàn này."));
+                }
+
+                var table = await _db.Bans.FindAsync(maBan);
+                if (table == null)
+                    return NotFound(ApiResponse<VnPayCreateResponse>.Fail("Không tìm thấy bàn."));
+
+                activeOrders = await _db.HoaDons
+                    .Include(h => h.KhachHang)
+                    .Include(h => h.ChiTietHoaDons).ThenInclude(c => c.MonAn)
+                    .Where(h => h.MaBan == maBan
+                                && h.TrangThaiDon != OrderStatus.DaThanhToan
+                                && h.TrangThaiDon != OrderStatus.DaHuy)
+                    .ToListAsync();
+
+                if (activeOrders.Count == 0)
+                    return BadRequest(ApiResponse<VnPayCreateResponse>.Fail("Bàn không có đơn hàng cần thanh toán."));
+
+                if (activeOrders.Any(h => h.TrangThaiDon == OrderStatus.ChoXacNhan))
+                    return Conflict(ApiResponse<VnPayCreateResponse>.Fail("Bàn còn đơn Chờ xác nhận. Vui lòng duyệt/hủy đơn chờ trước!"));
+
+                targetLabel = table.TenBan;
+            }
+            else
+            {
+                return BadRequest(ApiResponse<VnPayCreateResponse>.Fail("Vui lòng chọn bàn hoặc đơn hàng để tạo mã QR."));
+            }
 
             decimal tamTinh;
             if (effectiveSplitItems != null && effectiveSplitItems.Count > 0)
             {
-                var (splitOk, splitErr, _, splitAmount) = PaymentSettlementService.ResolveSplitItems(table.TenBan, activeOrders, effectiveSplitItems);
+                var (splitOk, splitErr, _, splitAmount) = PaymentSettlementService.ResolveSplitItems(targetLabel, activeOrders, effectiveSplitItems);
                 if (!splitOk)
                     return BadRequest(ApiResponse<VnPayCreateResponse>.Fail(splitErr));
                 tamTinh = splitAmount;
@@ -208,7 +318,8 @@ namespace CafeServer.Controllers
 
             var session = new VnPayPendingSession
             {
-                MaBan = req.MaBan,
+                MaBan = sessionMaBan,
+                TargetOrderId = targetOrderId,
                 MaNV = effectiveMaNV,
                 MaKM = string.IsNullOrWhiteSpace(effectiveMaKM) ? null : effectiveMaKM.Trim().ToUpperInvariant(),
                 DiemSuDung = effectiveDiemSuDung,
@@ -218,19 +329,21 @@ namespace CafeServer.Controllers
                     : null,
                 SplitItems = effectiveSplitItems,
                 Provider = _sePay.IsEnabled ? "SePay" : "VnPay",
-                CreatedByCustomerId = !CallerClaimsHelper.IsStaff(User) ? callerId : customer?.MaKH,
+                CreatedByCustomerId = !isStaff ? callerId : customer?.MaKH,
                 CreatedAt = DateTime.Now
             };
 
             if (_sePay.IsEnabled)
             {
-                session.TxnRef = _sePay.GenerateTransferCode(req.MaBan);
+                session.TxnRef = targetOrderId.HasValue
+                    ? _sePay.GenerateTransferCodeForOrder(targetOrderId.Value)
+                    : _sePay.GenerateTransferCode(sessionMaBan ?? 0);
                 _vnPay.RegisterPendingSession(session);
 
                 string qrImageUrl = _sePay.BuildSePayQrImageUrl(tongThanhToan, session.TxnRef);
                 string emvQr = _sePay.BuildEmvCoVietQrPayload(tongThanhToan, session.TxnRef);
 
-                Console.WriteLine($"[VIETQR] Đã tạo mã QR {_sePay.BankCode} ({_sePay.AccountNumber}) | Bàn {req.MaBan} | {tongThanhToan:N0} đ | Nội dung: {session.TxnRef}");
+                Console.WriteLine($"[VIETQR] Đã tạo mã QR {_sePay.BankCode} ({_sePay.AccountNumber}) | {targetLabel} | {tongThanhToan:N0} đ | Nội dung: {session.TxnRef}");
 
                 return Ok(ApiResponse<VnPayCreateResponse>.Ok(new VnPayCreateResponse
                 {
@@ -249,7 +362,9 @@ namespace CafeServer.Controllers
 
             // Fallback sang VNPAY Sandbox nếu tắt SePay
             string clientIp = HttpContext.Connection.RemoteIpAddress?.ToString() ?? "127.0.0.1";
-            string orderInfo = $"Thanh toan ban {req.MaBan} The UIT Coffee";
+            string orderInfo = targetOrderId.HasValue
+                ? $"Thanh toan don {targetOrderId.Value} The UIT Coffee"
+                : $"Thanh toan ban {sessionMaBan} The UIT Coffee";
             try
             {
                 var (txnRef, paymentUrl) = _vnPay.CreatePaymentUrl(session, orderInfo, clientIp);
@@ -286,7 +401,7 @@ namespace CafeServer.Controllers
                 if (!isStaff)
                 {
                     bool ownsReceipt = callerId.HasValue && (
-                        await _tableSessions.IsTableOwnedByCustomerAsync(_db, doneReceipt.MaBan, callerId.Value) ||
+                        (doneReceipt.MaBan.HasValue && await _tableSessions.IsTableOwnedByCustomerAsync(_db, doneReceipt.MaBan.Value, callerId.Value)) ||
                         await _db.HoaDons.AnyAsync(h => doneReceipt.PaidOrderIds.Contains(h.MaHD) && h.MaKH == callerId.Value));
                     if (!ownsReceipt)
                         return StatusCode(403, ApiResponse<PaymentStatusCheckDto>.Fail("Bạn không có quyền kiểm tra giao dịch này."));
@@ -303,13 +418,9 @@ namespace CafeServer.Controllers
 
             if (_vnPay.TryGetPendingSession(code, out var pending) && pending != null)
             {
-                if (!isStaff)
+                if (!isStaff && !await CanCustomerAccessPendingSessionAsync(pending, callerId))
                 {
-                    bool ownsPending = callerId.HasValue && (
-                        (pending.CreatedByCustomerId.HasValue && pending.CreatedByCustomerId.Value == callerId.Value) ||
-                        await _tableSessions.IsTableOwnedByCustomerAsync(_db, pending.MaBan, callerId.Value));
-                    if (!ownsPending)
-                        return StatusCode(403, ApiResponse<PaymentStatusCheckDto>.Fail("Bạn không có quyền kiểm tra giao dịch này."));
+                    return StatusCode(403, ApiResponse<PaymentStatusCheckDto>.Fail("Bạn không có quyền kiểm tra giao dịch này."));
                 }
 
                 if (_sePay.IsEnabled && string.Equals(pending.Provider, "SePay", StringComparison.OrdinalIgnoreCase))
@@ -413,19 +524,32 @@ namespace CafeServer.Controllers
             string code = txnRef.Trim();
             if (_vnPay.TryGetPendingSession(code, out var pending) && pending != null)
             {
-                if (!CallerClaimsHelper.IsStaff(User))
+                if (!CallerClaimsHelper.IsStaff(User)
+                    && !await CanCustomerAccessPendingSessionAsync(pending, CallerClaimsHelper.GetUserId(User)))
                 {
-                    int? callerId = CallerClaimsHelper.GetUserId(User);
-                    bool ownsPending = callerId.HasValue && (
-                        (pending.CreatedByCustomerId.HasValue && pending.CreatedByCustomerId.Value == callerId.Value) ||
-                        await _tableSessions.IsTableOwnedByCustomerAsync(_db, pending.MaBan, callerId.Value));
-                    if (!ownsPending)
-                        return StatusCode(403, ApiResponse<bool>.Fail("Bạn không có quyền hủy phiên thanh toán này."));
+                    return StatusCode(403, ApiResponse<bool>.Fail("Bạn không có quyền hủy phiên thanh toán này."));
                 }
                 _vnPay.RemovePendingSession(code);
             }
 
             return Ok(ApiResponse<bool>.Ok(true));
+        }
+
+        private async Task<bool> CanCustomerAccessPendingSessionAsync(VnPayPendingSession pending, int? callerId)
+        {
+            if (!callerId.HasValue)
+                return false;
+
+            if (pending.CreatedByCustomerId.HasValue && pending.CreatedByCustomerId.Value == callerId.Value)
+                return true;
+
+            if (pending.MaBan.HasValue && await _tableSessions.IsTableOwnedByCustomerAsync(_db, pending.MaBan.Value, callerId.Value))
+                return true;
+
+            if (pending.TargetOrderId.HasValue)
+                return await _db.HoaDons.AnyAsync(h => h.MaHD == pending.TargetOrderId.Value && h.MaKH == callerId.Value);
+
+            return false;
         }
 
         // Callback từ VNPAY Sandbox (trả HTML hiển thị trên trình duyệt & bắn SignalR về WinForms)

@@ -19,12 +19,18 @@ namespace CafeServer.Controllers
         private readonly CafeDbContext _db;
         private readonly IHubContext<CafeHub> _hub;
         private readonly TableSessionRegistry _tableSessions;
+        private readonly NotificationStoreService _notifications;
 
-        public SupportController(CafeDbContext db, IHubContext<CafeHub> hub, TableSessionRegistry tableSessions)
+        public SupportController(
+            CafeDbContext db,
+            IHubContext<CafeHub> hub,
+            TableSessionRegistry tableSessions,
+            NotificationStoreService notifications)
         {
             _db = db;
             _hub = hub;
             _tableSessions = tableSessions;
+            _notifications = notifications;
         }
 
         // UC11: Lấy danh sách yêu cầu hỗ trợ cho màn hình Quầy Quản lý (Client 2)
@@ -135,6 +141,13 @@ namespace CafeServer.Controllers
 
             await _hub.Clients.Group(SignalREvents.GroupQuanLy)
                 .SendAsync(SignalREvents.NotifySupportRequest, dto);
+
+            await _notifications.SaveAsync(
+                SignalREvents.GroupQuanLy,
+                $"Hỗ trợ {table.TenBan}",
+                entity.NoiDungYeuCau,
+                "Warning",
+                "support");
 
             return Ok(ApiResponse<SupportRequestDto>.Ok(dto, "Đã gửi yêu cầu hỗ trợ tới quầy. Nhân viên sẽ ra ngay!"));
         }

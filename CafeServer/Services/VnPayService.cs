@@ -11,7 +11,8 @@ namespace CafeServer.Services
     {
         public string TxnRef { get; set; } = string.Empty;
         public string Provider { get; set; } = "VnPay";
-        public int MaBan { get; set; }
+        public int? MaBan { get; set; }
+        public int? TargetOrderId { get; set; }
         public int? MaNV { get; set; }
         public int? CreatedByCustomerId { get; set; }
         public string? MaKM { get; set; }

@@ -21,27 +21,31 @@ namespace CafeServer.Controllers
         private readonly IHubContext<CafeHub> _hub;
         private readonly VnPayService _vnPay;
         private readonly TableSessionRegistry _tableSessions;
+        private readonly NotificationStoreService _notifications;
 
         public TablesController(
             CafeDbContext db,
             IHubContext<CafeHub> hub,
             VnPayService vnPay,
-            TableSessionRegistry tableSessions)
+            TableSessionRegistry tableSessions,
+            NotificationStoreService notifications)
         {
             _db = db;
             _hub = hub;
             _vnPay = vnPay;
             _tableSessions = tableSessions;
+            _notifications = notifications;
         }
 
         [HttpGet]
         public async Task<IActionResult> GetAll()
         {
             var activeOrders = await _db.HoaDons
-                .Where(h => h.TrangThaiDon != OrderStatus.DaThanhToan
+                .Where(h => h.MaBan != null
+                            && h.TrangThaiDon != OrderStatus.DaThanhToan
                             && h.TrangThaiDon != OrderStatus.DaHuy)
                 .OrderByDescending(h => h.NgayLap)
-                .Select(h => new { h.MaBan, h.MaKH })
+                .Select(h => new { MaBan = h.MaBan!.Value, h.MaKH })
                 .ToListAsync();
 
             var activeTableSet = activeOrders.Select(x => x.MaBan).ToHashSet();
@@ -108,6 +112,7 @@ namespace CafeServer.Controllers
             var activeOrder = await _db.HoaDons
                 .Include(h => h.Ban)
                 .Where(h => h.MaKH == effectiveMaKH
+                            && h.MaBan != null
                             && h.TrangThaiDon != OrderStatus.DaThanhToan
                             && h.TrangThaiDon != OrderStatus.DaHuy)
                 .OrderByDescending(h => h.NgayLap)
@@ -137,10 +142,12 @@ namespace CafeServer.Controllers
             var activeOrders = await _db.HoaDons
                 .Include(h => h.KhachHang)
                 .Include(h => h.ChiTietHoaDons)
-                .Where(h => h.TrangThaiDon != OrderStatus.DaThanhToan && h.TrangThaiDon != OrderStatus.DaHuy)
+                .Where(h => h.MaBan != null
+                            && h.TrangThaiDon != OrderStatus.DaThanhToan
+                            && h.TrangThaiDon != OrderStatus.DaHuy)
                 .ToListAsync();
 
-            var activeTableSet = activeOrders.Select(o => o.MaBan).ToHashSet();
+            var activeTableSet = activeOrders.Select(o => o.MaBan!.Value).ToHashSet();
             var healed = new List<Ban>();
             foreach (var b in tables)
             {
@@ -427,6 +434,15 @@ namespace CafeServer.Controllers
                 };
                 await _hub.Clients.Group(SignalREvents.GroupKDS).SendAsync(SignalREvents.UpdateOrderStatus, evt);
                 await _hub.Clients.Group(SignalREvents.GroupQuanLy).SendAsync(SignalREvents.UpdateOrderStatus, evt);
+            }
+
+            if (isStaff && cancelledOrderIds.Count > 0)
+            {
+                await _notifications.SaveAsync(
+                    SignalREvents.GroupKDS,
+                    $"Giải phóng {releasedTable.TenBan}",
+                    $"Quầy đã giải phóng {releasedTable.TenBan} và hủy {cancelledOrderIds.Count} đơn ({string.Join(", ", cancelledOrderIds.Select(id => $"#{id}"))}).",
+                    "Warning");
             }
 
             // Nếu Quản lý/Thu ngân giải phóng (kick) bàn -> báo trực tiếp cho Client Khách đang ngồi bàn đó thoát về màn Chọn bàn
@@ -939,6 +955,13 @@ namespace CafeServer.Controllers
                 ThoiGianGui = reqSupport.ThoiGianGui,
                 TrangThai = reqSupport.TrangThai
             });
+
+            await _notifications.SaveAsync(
+                SignalREvents.GroupQuanLy,
+                "Yêu cầu thanh toán",
+                $"{table.TenBan}: Khách yêu cầu thanh toán tiền mặt tại bàn.",
+                "Warning",
+                "support");
 
             return Ok(ApiResponse<string>.Ok("OK", "Đã gửi yêu cầu thanh toán xuống quầy thu ngân. Nhân viên sẽ hỗ trợ ngay!"));
         }

@@ -10,11 +10,14 @@ namespace CafeManagementSystem.Forms.Manager
     {
         private static readonly HttpClient _qrHttp = new() { Timeout = TimeSpan.FromSeconds(8) };
 
-        private int _maBan;
+        private int? _maBan;
+        private readonly int? _targetOrderId;
+        private bool IsSingleOrderMode => _targetOrderId.HasValue && !_maBan.HasValue;
 
         private Label lblHeaderSub = null!;
         private Label lblCustomerInfo = null!;
         private CheckBox chkSplitMode = null!;
+        private RoundedButton btnSwitchTable = null!;
         private DataGridView dgvItems = null!;
 
         private ModernTextBox txtVoucher = null!;
@@ -63,9 +66,10 @@ namespace CafeManagementSystem.Forms.Manager
 
         public CheckoutResultDto? LastReceipt { get; private set; }
 
-        public FrmPaymentDialog(int maBan)
+        public FrmPaymentDialog(int? maBan, int? targetOrderId = null)
         {
             _maBan = maBan;
+            _targetOrderId = targetOrderId;
             DoubleBuffered = true;
             BuildUI();
 
@@ -88,7 +92,7 @@ namespace CafeManagementSystem.Forms.Manager
         {
             SuspendLayout();
 
-            Text = $"Thanh toán bàn #{_maBan} — The UIT Coffee";
+            Text = IsSingleOrderMode ? $"Thanh toán đơn #{_targetOrderId} (Mang về) — The UIT Coffee" : $"Thanh toán bàn #{_maBan} — The UIT Coffee";
             ClientSize = new Size(1080, 756);
             StartPosition = FormStartPosition.CenterParent;
             FormBorderStyle = FormBorderStyle.FixedDialog;
@@ -109,7 +113,7 @@ namespace CafeManagementSystem.Forms.Manager
             });
             lblHeaderSub = new Label
             {
-                Text = $"Đang tải thông tin bàn #{_maBan}...",
+                Text = IsSingleOrderMode ? $"Đang tải thông tin đơn #{_targetOrderId}..." : $"Đang tải thông tin bàn #{_maBan}...",
                 Font = CafeTheme.FontSmall(9.2f),
                 ForeColor = CafeTheme.CaramelAccent,
                 Location = new Point(24, 41),
@@ -137,13 +141,14 @@ namespace CafeManagementSystem.Forms.Manager
             };
             btnReload.Click += async (s, e) => await LoadBillAsync();
 
-            var btnSwitchTable = new RoundedButton
+            btnSwitchTable = new RoundedButton
             {
                 Text = "Chuyển bàn",
                 Size = new Size(124, 38),
                 Margin = new Padding(0),
                 NormalColor = CafeTheme.InfoBlue,
-                HoverColor = Color.FromArgb(32, 86, 145)
+                HoverColor = Color.FromArgb(32, 86, 145),
+                Visible = !IsSingleOrderMode
             };
             btnSwitchTable.Click += async (s, e) => await SwitchTableDuringPaymentAsync();
 
@@ -176,7 +181,8 @@ namespace CafeManagementSystem.Forms.Manager
                 ForeColor = CafeTheme.InfoBlue,
                 Location = new Point(352, 13),
                 AutoSize = true,
-                Cursor = Cursors.Hand
+                Cursor = Cursors.Hand,
+                Visible = !IsSingleOrderMode
             };
             chkSplitMode.CheckedChanged += (s, e) => OnSplitModeToggled();
 
@@ -625,7 +631,10 @@ namespace CafeManagementSystem.Forms.Manager
             if (lblModalError != null && !lblModalError.IsDisposed)
                 lblModalError.Visible = false;
 
-            var res = await ApiService.GetAsync<BillSummaryDto>($"api/payment/bill-by-table/{_maBan}");
+            string url = _targetOrderId.HasValue
+                ? $"api/payment/bill-by-order/{_targetOrderId.Value}"
+                : $"api/payment/bill-by-table/{_maBan}";
+            var res = await ApiService.GetAsync<BillSummaryDto>(url);
             if (IsDisposed || !IsHandleCreated) return;
 
             if (!res.Success || res.Data == null)
@@ -943,11 +952,11 @@ namespace CafeManagementSystem.Forms.Manager
             try
             {
                 ApiResponse<CheckoutResultDto> res;
-                if (chkSplitMode.Checked)
+                if (chkSplitMode.Checked && _maBan.HasValue)
                 {
                     res = await ApiService.PostAsync<SplitBillRequest, CheckoutResultDto>("api/payment/split-bill", new SplitBillRequest
                     {
-                        MaBan = _maBan,
+                        MaBan = _maBan.Value,
                         MaNV = AppSession.CurrentUser?.UserId,
                         MaKM = _appliedVoucher?.MaKM,
                         DiemSuDung = (int)nudPoints.Value,
@@ -960,7 +969,8 @@ namespace CafeManagementSystem.Forms.Manager
                 {
                     res = await ApiService.PostAsync<CheckoutRequest, CheckoutResultDto>("api/payment/checkout-cash", new CheckoutRequest
                     {
-                        MaBan = _maBan,
+                        MaBan = IsSingleOrderMode ? null : _maBan,
+                        MaHD = _targetOrderId,
                         MaNV = AppSession.CurrentUser?.UserId,
                         MaKM = _appliedVoucher?.MaKM,
                         DiemSuDung = (int)nudPoints.Value,
@@ -1008,7 +1018,8 @@ namespace CafeManagementSystem.Forms.Manager
 
                 var res = await ApiService.PostAsync<VnPayCreateRequest, VnPayCreateResponse>("api/payment/create-vietqr", new VnPayCreateRequest
                 {
-                    MaBan = _maBan,
+                    MaBan = IsSingleOrderMode ? null : _maBan,
+                    MaHD = _targetOrderId,
                     MaNV = AppSession.CurrentUser?.UserId,
                     MaKM = _appliedVoucher?.MaKM,
                     DiemSuDung = (int)nudPoints.Value,
@@ -1140,7 +1151,7 @@ namespace CafeManagementSystem.Forms.Manager
                 if (chkAutoPrint.Checked)
                     ReceiptPrintService.ShowPrintPreview(receipt, this);
 
-                if (receipt.TableReleased)
+                if (receipt.TableReleased || IsSingleOrderMode)
                 {
                     DialogResult = DialogResult.OK;
                     Close();
@@ -1173,7 +1184,7 @@ namespace CafeManagementSystem.Forms.Manager
                 if (chkAutoPrint.Checked)
                     ReceiptPrintService.ShowPrintPreview(res.Data, this);
 
-                if (res.Data.TableReleased)
+                if (res.Data.TableReleased || IsSingleOrderMode)
                 {
                     DialogResult = DialogResult.OK;
                     Close();
@@ -1193,6 +1204,7 @@ namespace CafeManagementSystem.Forms.Manager
 
         private async Task SwitchTableDuringPaymentAsync()
         {
+            if (!_maBan.HasValue) return;
             if (lblModalError != null && !lblModalError.IsDisposed)
                 lblModalError.Visible = false;
 
@@ -1205,7 +1217,7 @@ namespace CafeManagementSystem.Forms.Manager
             }
 
             var emptyTables = tablesRes.Data
-                .Where(t => t.MaBan != _maBan && t.TrangThai == CafeShared.Constants.TableStatus.Trong)
+                .Where(t => t.MaBan != _maBan.Value && t.TrangThai == CafeShared.Constants.TableStatus.Trong)
                 .ToList();
 
             if (emptyTables.Count == 0)
@@ -1267,7 +1279,7 @@ namespace CafeManagementSystem.Forms.Manager
 
             var trRes = await ApiService.PostAsync<TransferTableRequest, string>("api/tables/transfer", new TransferTableRequest
             {
-                FromMaBan = _maBan,
+                FromMaBan = _maBan.Value,
                 ToMaBan = target.MaBan
             });
             if (IsDisposed || !IsHandleCreated) return;
@@ -1291,7 +1303,7 @@ namespace CafeManagementSystem.Forms.Manager
 
         private void HandleTableTransferredSignalR(TableTransferredEvent evt)
         {
-            if (!IsHandleCreated || IsDisposed || evt.FromMaBan != _maBan) return;
+            if (!IsHandleCreated || IsDisposed || !_maBan.HasValue || evt.FromMaBan != _maBan.Value) return;
             BeginInvoke(() =>
             {
                 if (IsDisposed) return;
@@ -1309,7 +1321,10 @@ namespace CafeManagementSystem.Forms.Manager
         private void HandlePaymentSuccessSignalR(PaymentSuccessEvent evt)
         {
             if (!IsHandleCreated || IsDisposed) return;
-            if (evt.MaBan != _maBan) return;
+            bool match = IsSingleOrderMode
+                ? (_targetOrderId.HasValue && evt.PaidOrderIds.Contains(_targetOrderId.Value))
+                : (_maBan.HasValue && evt.MaBan == _maBan.Value);
+            if (!match) return;
 
             BeginInvoke(async () =>
             {
@@ -1331,7 +1346,7 @@ namespace CafeManagementSystem.Forms.Manager
                 if (evt.Receipt != null)
                     LastReceipt = evt.Receipt;
 
-                if (evt.Receipt?.TableReleased == true || evt.TableReleased)
+                if (evt.Receipt?.TableReleased == true || evt.TableReleased || IsSingleOrderMode)
                 {
                     _handledExternalPayment = true;
                     NotificationService.Push(

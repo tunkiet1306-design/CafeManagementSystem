@@ -43,16 +43,26 @@ namespace CafeManagementSystem.Forms.Customer
         private bool _isClosing = false;
 
         private readonly bool _startOnTrackingTab;
+        private readonly bool _isTakeaway;
 
         public bool ReturnToTableSelection { get; private set; }
 
-        public FrmCustomerMain(bool startOnTrackingTab = false)
+        public FrmCustomerMain(bool startOnTrackingTab = false, bool isTakeaway = false)
         {
             _startOnTrackingTab = startOnTrackingTab;
+            _isTakeaway = isTakeaway;
             DoubleBuffered = true;
             BuildUI();
 
             Load += async (s, e) => await InitializeDataAsync();
+            Shown += (s, e) =>
+            {
+                if (!IsDisposed)
+                {
+                    Activate();
+                    BringToFront();
+                }
+            };
             SignalRService.OnOrderStatusChanged += HandleOrderStatusChanged;
             SignalRService.OnMenuRefreshed += HandleMenuRefreshed;
             SignalRService.OnPaymentSuccess += HandlePaymentSuccess;
@@ -82,7 +92,10 @@ namespace CafeManagementSystem.Forms.Customer
             SuspendLayout();
 
             var user = AppSession.CurrentUser!;
-            Text = $"Đặt món tại bàn — {AppSession.CurrentTableName} | The UIT Coffee";
+            string placeTitle = _isTakeaway ? "Mang về" : (AppSession.CurrentTableName ?? "Bàn");
+            Text = _isTakeaway
+                ? "Đặt món Mang về — The UIT Coffee"
+                : $"Đặt món tại bàn — {placeTitle} | The UIT Coffee";
             ClientSize = new Size(1240, 740);
             MinimumSize = new Size(1060, 640);
             StartPosition = FormStartPosition.CenterScreen;
@@ -103,7 +116,9 @@ namespace CafeManagementSystem.Forms.Customer
 
             lblUserSub = new Label
             {
-                Text = $"{AppSession.CurrentTableName}  •  {user.FullName} ({user.DiemTichLuy} điểm • {user.HangThanhVien ?? "Thành viên"})",
+                Text = _isTakeaway
+                    ? $"🛍 MUA MANG VỀ  •  {user.FullName} ({user.DiemTichLuy} điểm • {user.HangThanhVien ?? "Thành viên"})"
+                    : $"{AppSession.CurrentTableName}  •  {user.FullName} ({user.DiemTichLuy} điểm • {user.HangThanhVien ?? "Thành viên"})",
                 Font = CafeTheme.FontSmall(9.2f),
                 ForeColor = CafeTheme.CaramelAccent,
                 Location = new Point(22, 40),
@@ -132,7 +147,7 @@ namespace CafeManagementSystem.Forms.Customer
 
             var btnLeaveTable = new RoundedButton
             {
-                Text = "Đổi bàn",
+                Text = _isTakeaway ? "Chọn bàn" : "Đổi bàn",
                 Size = new Size(92, 38),
                 Margin = new Padding(8, 0, 0, 0),
                 NormalColor = CafeTheme.EspressoMid,
@@ -148,7 +163,8 @@ namespace CafeManagementSystem.Forms.Customer
                 Size = new Size(118, 38),
                 Margin = new Padding(8, 0, 0, 0),
                 NormalColor = CafeTheme.InfoBlue,
-                HoverColor = Color.FromArgb(32, 86, 145)
+                HoverColor = Color.FromArgb(32, 86, 145),
+                Visible = !_isTakeaway
             };
             btnPay.Click += BtnRequestPayment_Click;
 
@@ -158,7 +174,8 @@ namespace CafeManagementSystem.Forms.Customer
                 Size = new Size(118, 38),
                 Margin = new Padding(8, 0, 0, 0),
                 NormalColor = CafeTheme.WarningAmber,
-                HoverColor = Color.FromArgb(185, 108, 32)
+                HoverColor = Color.FromArgb(185, 108, 32),
+                Visible = !_isTakeaway
             };
             btnSupport.Click += (s, e) =>
             {
@@ -174,7 +191,14 @@ namespace CafeManagementSystem.Forms.Customer
             };
             btnNotif.Click += (s, e) => ToggleNotificationDrawer();
 
-            hdrRight.Controls.AddRange(new Control[] { btnLogout, btnLeaveTable, btnPay, btnSupport, btnNotif });
+            var rightBtns = new List<Control> { btnLogout, btnLeaveTable };
+            if (!_isTakeaway)
+            {
+                rightBtns.Add(btnPay);
+                rightBtns.Add(btnSupport);
+            }
+            rightBtns.Add(btnNotif);
+            hdrRight.Controls.AddRange(rightBtns.ToArray());
             header.Controls.AddRange(new Control[] { lblBrand, lblUserSub, hdrRight });
 
             // ================= 2. TAB NAVIGATION BAR =================
@@ -267,7 +291,7 @@ namespace CafeManagementSystem.Forms.Customer
             var cartHeader = new Panel { Dock = DockStyle.Top, Height = 52, BackColor = Color.Transparent };
             lblCartTitle = new Label
             {
-                Text = $"GIỎ HÀNG ({AppSession.CurrentTableName})",
+                Text = _isTakeaway ? "GIỎ HÀNG (MANG VỀ)" : $"GIỎ HÀNG ({AppSession.CurrentTableName})",
                 Font = CafeTheme.FontSubHeading(11.5f),
                 ForeColor = CafeTheme.EspressoDark,
                 Location = new Point(16, 15),
@@ -400,7 +424,9 @@ namespace CafeManagementSystem.Forms.Customer
             var trackTop = new Panel { Dock = DockStyle.Top, Height = 44, BackColor = Color.Transparent };
             lblOrderSummary = new Label
             {
-                Text = "Danh sách đơn hàng của bàn hiện tại (cập nhật thời gian thực qua SignalR)",
+                Text = _isTakeaway
+                    ? "Danh sách đơn hàng Mang về của bạn (cập nhật thời gian thực qua SignalR)"
+                    : "Danh sách đơn hàng của bàn hiện tại (cập nhật thời gian thực qua SignalR)",
                 Font = CafeTheme.FontSubHeading(11f),
                 ForeColor = CafeTheme.TextPrimary,
                 Location = new Point(0, 8),
@@ -831,7 +857,7 @@ namespace CafeManagementSystem.Forms.Customer
 
         private async void BtnPlaceOrder_Click(object? sender, EventArgs e)
         {
-            if (_isClosing || _cart.Count == 0 || !AppSession.CurrentTableId.HasValue || AppSession.CurrentUser == null) return;
+            if (_isClosing || _cart.Count == 0 || (!_isTakeaway && !AppSession.CurrentTableId.HasValue) || AppSession.CurrentUser == null) return;
 
             btnPlaceOrder.Enabled = false;
             btnPlaceOrder.Text = "Đang gửi đơn...";
@@ -839,7 +865,8 @@ namespace CafeManagementSystem.Forms.Customer
             {
                 var req = new PlaceOrderRequest
                 {
-                    MaBan = AppSession.CurrentTableId.Value,
+                    MaBan = _isTakeaway ? null : AppSession.CurrentTableId,
+                    LoaiDon = _isTakeaway ? OrderTypes.MangVe : OrderTypes.TaiQuan,
                     MaKH = AppSession.CurrentUser.UserId,
                     Items = _cart.Select(c => new CartItemRequest
                     {
@@ -886,7 +913,10 @@ namespace CafeManagementSystem.Forms.Customer
 
         private async Task LoadMyOrdersAsync()
         {
-            var res = await ApiService.GetAsync<List<OrderDto>>($"api/orders/by-table/{AppSession.CurrentTableId}");
+            string url = _isTakeaway
+                ? "api/orders/my-takeaway"
+                : $"api/orders/by-table/{AppSession.CurrentTableId}";
+            var res = await ApiService.GetAsync<List<OrderDto>>(url);
             if (IsDisposed || !IsHandleCreated || _isClosing) return;
             if (!res.Success || res.Data == null) return;
 
@@ -901,7 +931,9 @@ namespace CafeManagementSystem.Forms.Customer
             {
                 flpOrders.Controls.Add(new Label
                 {
-                    Text = "Bàn hiện chưa gửi đơn đặt món nào. Hãy chuyển sang tab Thực đơn để gọi món!",
+                    Text = _isTakeaway
+                        ? "Bạn chưa có đơn Mang về nào hôm nay. Hãy chuyển sang tab Thực đơn để gọi món!"
+                        : "Bàn hiện chưa gửi đơn đặt món nào. Hãy chuyển sang tab Thực đơn để gọi món!",
                     Font = CafeTheme.FontBody(10.5f),
                     ForeColor = CafeTheme.TextSecondary,
                     AutoSize = true,
@@ -925,7 +957,10 @@ namespace CafeManagementSystem.Forms.Customer
             {
                 OrderStatus.ChoXacNhan => ("CHỜ QUẦY XÁC NHẬN", CafeTheme.WarningAmber, 1),
                 OrderStatus.DangPhaChe => ("ĐANG PHA CHẾ", CafeTheme.InfoBlue, 2),
-                OrderStatus.DaHoanThanh => ("ĐÃ HOÀN THÀNH - ĐANG MANG RA BÀN", CafeTheme.SuccessGreen, 3),
+                OrderStatus.DaHoanThanh => (_isTakeaway ? "ĐÃ XONG - MỜI NHẬN ĐỒ" : "ĐÃ HOÀN THÀNH - ĐANG MANG RA BÀN", CafeTheme.SuccessGreen, 3),
+                OrderStatus.DaThanhToan => (!order.DaPhaCheXong
+                    ? ("ĐÃ THANH TOÁN - ĐANG PHA CHẾ", CafeTheme.InfoBlue, 2)
+                    : ("ĐÃ THANH TOÁN - HOÀN TẤT", CafeTheme.SuccessGreen, 3)),
                 OrderStatus.DaHuy => ("ĐÃ HỦY", CafeTheme.DangerRed, 0),
                 _ => (order.TrangThaiDon, CafeTheme.TextSecondary, 0)
             };
@@ -1058,6 +1093,20 @@ namespace CafeManagementSystem.Forms.Customer
                 };
                 card.Controls.Add(btnCancel);
             }
+            else if (_isTakeaway && (order.TrangThaiDon == OrderStatus.DangPhaChe || order.TrangThaiDon == OrderStatus.DaHoanThanh))
+            {
+                var btnPayOrder = new RoundedButton
+                {
+                    Text = "Thanh toán VietQR",
+                    Location = new Point(cardW - S(186), cardH - S(46)),
+                    Size = new Size(S(166), S(36)),
+                    NormalColor = CafeTheme.InfoBlue,
+                    HoverColor = Color.FromArgb(32, 86, 145),
+                    Font = CafeTheme.FontBodyBold(9f)
+                };
+                btnPayOrder.Click += async (s, e) => await OpenTakeawayOrderPaymentAsync(order.MaHD);
+                card.Controls.Add(btnPayOrder);
+            }
 
             return card;
         }
@@ -1092,7 +1141,7 @@ namespace CafeManagementSystem.Forms.Customer
 
         private void HandleSupportResolved(SupportResolvedEvent evt)
         {
-            if (!IsHandleCreated || IsDisposed || _isClosing) return;
+            if (!IsHandleCreated || IsDisposed || _isClosing || _isTakeaway) return;
             if (evt.MaBan != AppSession.CurrentTableId) return;
 
             BeginInvoke(() =>
@@ -1108,7 +1157,10 @@ namespace CafeManagementSystem.Forms.Customer
         private void HandleOrderStatusChanged(OrderStatusChangedEvent evt)
         {
             if (!IsHandleCreated || IsDisposed) return;
-            if (evt.MaBan != AppSession.CurrentTableId) return;
+            bool match = _isTakeaway
+                ? (evt.LoaiDon == OrderTypes.MangVe && evt.MaKH == AppSession.CurrentUser?.UserId)
+                : (evt.MaBan == AppSession.CurrentTableId);
+            if (!match) return;
 
             BeginInvoke(async () =>
             {
@@ -1152,7 +1204,7 @@ namespace CafeManagementSystem.Forms.Customer
 
         private void HandleTableSessionEnded(TableSessionEndedEvent evt)
         {
-            if (!IsHandleCreated || IsDisposed || _isClosing) return;
+            if (!IsHandleCreated || IsDisposed || _isClosing || _isTakeaway) return;
             if (evt.MaBan != AppSession.CurrentTableId) return;
 
             BeginInvoke(() =>
@@ -1177,7 +1229,7 @@ namespace CafeManagementSystem.Forms.Customer
 
         private void HandleTableTransferred(TableTransferredEvent evt)
         {
-            if (!IsHandleCreated || IsDisposed || _isClosing) return;
+            if (!IsHandleCreated || IsDisposed || _isClosing || _isTakeaway) return;
             if (evt.FromMaBan != AppSession.CurrentTableId) return;
 
             BeginInvoke(async () =>
@@ -1209,7 +1261,10 @@ namespace CafeManagementSystem.Forms.Customer
         private void HandleItemOutOfStock(ItemOutOfStockEvent evt)
         {
             if (!IsHandleCreated || IsDisposed || _isClosing) return;
-            if (evt.MaBan.HasValue && evt.MaBan.Value != AppSession.CurrentTableId) return;
+            bool match = _isTakeaway
+                ? (!evt.MaBan.HasValue && (!evt.MaKH.HasValue || evt.MaKH == AppSession.CurrentUser?.UserId))
+                : (!evt.MaBan.HasValue || evt.MaBan.Value == AppSession.CurrentTableId);
+            if (!match) return;
 
             BeginInvoke(async () =>
             {
@@ -1229,18 +1284,24 @@ namespace CafeManagementSystem.Forms.Customer
         private void HandlePaymentSuccess(PaymentSuccessEvent evt)
         {
             if (!IsHandleCreated || IsDisposed) return;
-            if (evt.MaBan != AppSession.CurrentTableId) return;
+            bool match = _isTakeaway
+                ? (evt.LoaiDon == OrderTypes.MangVe && evt.MaKH == AppSession.CurrentUser?.UserId)
+                : (evt.MaBan == AppSession.CurrentTableId);
+            if (!match) return;
 
-            BeginInvoke(() =>
+            BeginInvoke(async () =>
             {
+                if (IsDisposed || !IsHandleCreated) return;
                 if (evt.Receipt != null && AppSession.CurrentUser != null)
                 {
                     AppSession.CurrentUser.DiemTichLuy = evt.Receipt.TongDiemMoi;
                     AppSession.CurrentUser.HangThanhVien = evt.Receipt.HangThanhVienMoi ?? AppSession.CurrentUser.HangThanhVien;
-                    lblUserSub.Text = $"{AppSession.CurrentTableName}  •  {AppSession.CurrentUser.FullName} ({AppSession.CurrentUser.DiemTichLuy} điểm • {AppSession.CurrentUser.HangThanhVien})";
+                    lblUserSub.Text = _isTakeaway
+                        ? $"🛍 MUA MANG VỀ  •  {AppSession.CurrentUser.FullName} ({AppSession.CurrentUser.DiemTichLuy} điểm • {AppSession.CurrentUser.HangThanhVien})"
+                        : $"{AppSession.CurrentTableName}  •  {AppSession.CurrentUser.FullName} ({AppSession.CurrentUser.DiemTichLuy} điểm • {AppSession.CurrentUser.HangThanhVien})";
                 }
 
-                // Nếu hộp thoại thanh toán tại bàn đang mở -> để hộp thoại tự hiển thị màn hình Thành công & ghi log
+                // Nếu hộp thoại thanh toán đang mở -> để hộp thoại tự hiển thị màn hình Thành công & ghi log
                 if (_isInPaymentDialog) return;
 
                 string pts = evt.Receipt != null && evt.Receipt.DiemCongThem > 0
@@ -1252,6 +1313,12 @@ namespace CafeManagementSystem.Forms.Customer
                     $"Cảm ơn Quý khách đã thanh toán {evt.TongThanhToan:N0} đ ({evt.PhuongThucTT})!{pts}",
                     NotificationKind.Success);
 
+                if (_isTakeaway)
+                {
+                    await LoadMyOrdersAsync();
+                    return;
+                }
+
                 if (evt.TableReleased)
                 {
                     _isClosing = true;
@@ -1260,6 +1327,23 @@ namespace CafeManagementSystem.Forms.Customer
                     Close();
                 }
             });
+        }
+
+        private async Task OpenTakeawayOrderPaymentAsync(int maHD)
+        {
+            if (_isClosing) return;
+            _isInPaymentDialog = true;
+            try
+            {
+                using var dlg = new FrmCustomerPaymentDialog(null, $"Mang về #{maHD}", maHD);
+                dlg.ShowDialog(this);
+                if (!IsDisposed && IsHandleCreated && !_isClosing)
+                    await LoadMyOrdersAsync();
+            }
+            finally
+            {
+                _isInPaymentDialog = false;
+            }
         }
 
         private void BtnRequestPayment_Click(object? sender, EventArgs e)

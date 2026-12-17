@@ -1,3 +1,4 @@
+using CafeShared.Constants;
 using CafeShared.DTOs;
 using System.Drawing.Printing;
 
@@ -26,11 +27,11 @@ namespace CafeManagementSystem.Services
             }
             catch (Exception ex)
             {
-                MessageBox.Show(
-                    $"Không thể mở xem trước in hóa đơn: {ex.Message}\n\nHãy kiểm tra máy in mặc định hoặc dịch vụ Print Spooler trên Windows.",
-                    "Lỗi in hóa đơn",
-                    MessageBoxButtons.OK,
-                    MessageBoxIcon.Warning);
+                string errMsg = $"Không thể mở xem trước in hóa đơn: {ex.Message}\n\nHãy kiểm tra máy in mặc định hoặc dịch vụ Print Spooler trên Windows.";
+                if (owner != null)
+                    MessageBox.Show(owner, errMsg, "Lỗi in hóa đơn", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                else
+                    MessageBox.Show(errMsg, "Lỗi in hóa đơn", MessageBoxButtons.OK, MessageBoxIcon.Warning);
             }
         }
 
@@ -94,7 +95,7 @@ namespace CafeManagementSystem.Services
                 ? $"#{r.PrimaryOrderId} ({string.Join(", ", r.PaidOrderIds.Select(x => "#" + x))})"
                 : $"#{r.PrimaryOrderId}";
             DrawKeyValue(g, left, width, ref y, fBody, fBold, brush, "Mã HĐ:", orderIdsDisplay);
-            DrawKeyValue(g, left, width, ref y, fBody, fBold, brush, "Bàn:", r.TenBan);
+            DrawKeyValue(g, left, width, ref y, fBody, fBold, brush, r.LoaiDon == OrderTypes.MangVe ? "Hình thức:" : "Bàn:", r.TenBan);
             DrawKeyValue(g, left, width, ref y, fBody, fBody, brush, "Ngày giờ:", r.NgayThanhToan.ToString("dd/MM/yyyy HH:mm:ss"));
             DrawKeyValue(g, left, width, ref y, fBody, fBody, brush, "Thu ngân:", r.ThuNgan);
             DrawKeyValue(g, left, width, ref y, fBody, fBody, brush, "Khách hàng:", r.KhachHang);

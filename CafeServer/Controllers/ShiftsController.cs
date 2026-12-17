@@ -24,12 +24,18 @@ namespace CafeServer.Controllers
         private readonly CafeDbContext _db;
         private readonly IHubContext<CafeHub> _hub;
         private readonly StaffPresenceRegistry _presence;
+        private readonly NotificationStoreService _notifications;
 
-        public ShiftsController(CafeDbContext db, IHubContext<CafeHub> hub, StaffPresenceRegistry presence)
+        public ShiftsController(
+            CafeDbContext db,
+            IHubContext<CafeHub> hub,
+            StaffPresenceRegistry presence,
+            NotificationStoreService notifications)
         {
             _db = db;
             _hub = hub;
             _presence = presence;
+            _notifications = notifications;
         }
 
         private static bool ValidatePhotoBase64(string? rawBase64, out string normalizedBase64, out string? errorMessage)
@@ -147,6 +153,8 @@ namespace CafeServer.Controllers
             TrangThaiCheckIn = c.TrangThaiCheckIn,
             SoPhutTre = c.SoPhutTre,
             TrangThaiCheckOut = c.TrangThaiCheckOut,
+            SoPhutLamThucTe = c.SoPhutLamThucTe,
+            DonGiaGio = c.DonGiaGio > 0 ? c.DonGiaGio : (c.NhanVien?.LuongTheoGio ?? 0m),
             LuongCa = c.LuongCa,
             TienThuong = c.TienThuong,
             GhiChuQuanLy = c.GhiChuQuanLy,
@@ -190,6 +198,7 @@ namespace CafeServer.Controllers
                 ActiveShift = openShift != null ? MapDto(openShift, includePhotos: false) : null,
                 DefaultShiftName = defaultDef.Name,
                 LuongTheoCa = nv.LuongTheoCa,
+                LuongTheoGio = nv.LuongTheoGio,
                 ShiftsThisMonth = monthRecords.Count,
                 EstimatedSalaryThisMonth = monthRecords.Sum(x => x.LuongCa + x.TienThuong)
             };
@@ -288,6 +297,11 @@ namespace CafeServer.Controllers
                             DateTime autoOut = stale.NgayLam.Date.Add(staleDef.EndTime);
                             if (autoOut < stale.ThoiGianCheckIn) autoOut = stale.ThoiGianCheckIn;
                             if (autoOut > now) autoOut = now;
+                            decimal staleRate = stale.DonGiaGio > 0 ? stale.DonGiaGio : nv.LuongTheoGio;
+                            var (staleMins, stalePay) = ShiftSchedules.CalculateWorkedPayroll(staleDef, stale.NgayLam, stale.ThoiGianCheckIn, autoOut, staleRate);
+                            stale.DonGiaGio = staleRate;
+                            stale.SoPhutLamThucTe = staleMins;
+                            stale.LuongCa = stalePay;
                             stale.ThoiGianCheckOut = autoOut;
                             stale.TrangThaiCheckOut = "Quên check-out (Tự đóng qua ngày)";
                         }
@@ -313,21 +327,16 @@ namespace CafeServer.Controllers
                             return;
                         }
 
-                        bool isRequestFullTime = ShiftSchedules.IsFullTime(shiftDef.Name);
-                        if (isRequestFullTime && todayShiftNames.Any(t => !ShiftSchedules.IsFullTime(t)))
+                        foreach (string existingName in todayShiftNames)
                         {
-                            await tx.RollbackAsync();
-                            earlyFail = Conflict(ApiResponse<ShiftAttendanceDto>.Fail(
-                                "Bạn đã chấm công ca lẻ trong ngày hôm nay nên không thể vào ca Full-time."));
-                            return;
-                        }
-
-                        if (!isRequestFullTime && todayShiftNames.Any(t => ShiftSchedules.IsFullTime(t)))
-                        {
-                            await tx.RollbackAsync();
-                            earlyFail = Conflict(ApiResponse<ShiftAttendanceDto>.Fail(
-                                "Bạn đã chấm công ca Full-time trong ngày hôm nay nên không thể vào thêm ca lẻ."));
-                            return;
+                            if (ShiftSchedules.TryResolveKnownShift(existingName, out var existingDef) &&
+                                ShiftSchedules.HasTimeOverlap(shiftDef, existingDef))
+                            {
+                                await tx.RollbackAsync();
+                                earlyFail = Conflict(ApiResponse<ShiftAttendanceDto>.Fail(
+                                    $"{shiftDef.DisplayLabel} bị trùng khung giờ với {existingDef.DisplayLabel} bạn đã chấm công trong ngày hôm nay."));
+                                return;
+                            }
                         }
 
                         DateTime scheduledStart = today.Add(shiftDef.StartTime);
@@ -353,8 +362,10 @@ namespace CafeServer.Controllers
                             AnhCheckIn = normalizedPhoto,
                             TrangThaiCheckIn = eval,
                             SoPhutTre = lateMinutes,
-                            // Lương tính cố định theo ca, KHÔNG phụ thuộc thời gian check-in/out
-                            LuongCa = nv.LuongTheoCa,
+                            // Lương tính theo thời gian làm thực tế khi check-out
+                            SoPhutLamThucTe = 0,
+                            DonGiaGio = nv.LuongTheoGio,
+                            LuongCa = 0m,
                             TienThuong = 0m,
                             GhiChuQuanLy = note
                         };
@@ -386,6 +397,8 @@ namespace CafeServer.Controllers
                 return earlyFail;
 
             bool isOnline = _presence.IsOnline(lockedNv!.MaNV);
+            string checkInMsg = $"{lockedNv.HoTen} xác nhận vô {resolvedShift!.Name} lúc {checkInTime:HH:mm} ({checkInEval}).";
+            await _notifications.SaveAsync("Admin", "Chấm công ca làm", checkInMsg, "Info", "staff");
             await _hub.Clients.Group(SignalREvents.GroupQuanLy).SendAsync(SignalREvents.StaffStatusChanged, new StaffStatusChangedEvent
             {
                 MaNV = lockedNv.MaNV,
@@ -394,15 +407,15 @@ namespace CafeServer.Controllers
                 IsOnline = isOnline,
                 IsInShift = true,
                 ActivityStatusText = StaffPresenceRegistry.ComputeActivityStatus(lockedNv.TrangThai, isOnline, isInShift: true),
-                EventMessage = $"{lockedNv.HoTen} xác nhận vô {resolvedShift!.Name} lúc {checkInTime:HH:mm} ({checkInEval}).",
+                EventMessage = checkInMsg,
                 Timestamp = checkInTime
             });
 
-            Console.WriteLine($"[SHIFT] NV #{lockedNv.MaNV} ({lockedNv.HoTen}) check-in {resolvedShift.Name} luc {checkInTime:HH:mm} - {checkInEval} - Luong ca: {savedRecord!.LuongCa:N0}d");
+            Console.WriteLine($"[SHIFT] NV #{lockedNv.MaNV} ({lockedNv.HoTen}) check-in {resolvedShift.Name} luc {checkInTime:HH:mm} - {checkInEval} - Don gia: {savedRecord!.DonGiaGio:N0}d/h");
 
             return Ok(ApiResponse<ShiftAttendanceDto>.Ok(
                 MapDto(savedRecord, includePhotos: false),
-                $"Đã xác nhận vô {resolvedShift.Name} lúc {checkInTime:HH:mm} ({checkInEval}) • Lương ca: {savedRecord.LuongCa:N0} đ."));
+                $"Đã xác nhận vô {resolvedShift.Name} lúc {checkInTime:HH:mm} ({checkInEval}) • Đơn giá: {savedRecord.DonGiaGio:N0} đ/giờ (chốt lương khi tan ca)."));
         }
 
         // Xác nhận tan ca (Check-out bằng chụp nhận diện khuôn mặt — không làm thay đổi tiền lương ca)
@@ -480,6 +493,7 @@ namespace CafeServer.Controllers
                         return;
                     }
 
+                    var shiftDef = ShiftSchedules.Resolve(record.TenCa, record.ThoiGianCheckIn);
                     string eval;
                     if (record.NgayLam.Date < now.Date)
                     {
@@ -487,7 +501,6 @@ namespace CafeServer.Controllers
                     }
                     else
                     {
-                        var shiftDef = ShiftSchedules.Resolve(record.TenCa, record.ThoiGianCheckIn);
                         DateTime scheduledEnd = record.NgayLam.Date.Add(shiftDef.EndTime);
                         int diffEndMins = (int)Math.Round((now - scheduledEnd).TotalMinutes);
 
@@ -499,9 +512,16 @@ namespace CafeServer.Controllers
                         };
                     }
 
+                    decimal hourlyRate = record.DonGiaGio > 0 ? record.DonGiaGio : nv.LuongTheoGio;
+                    var (workedMinutes, calculatedSalary) = ShiftSchedules.CalculateWorkedPayroll(
+                        shiftDef, record.NgayLam, record.ThoiGianCheckIn, now, hourlyRate);
+
                     record.ThoiGianCheckOut = now;
                     record.TrangThaiCheckOut = eval;
                     record.AnhCheckOut = normalizedPhoto;
+                    record.DonGiaGio = hourlyRate;
+                    record.SoPhutLamThucTe = workedMinutes;
+                    record.LuongCa = calculatedSalary;
 
                     if (!string.IsNullOrWhiteSpace(req.GhiChu))
                     {
@@ -536,6 +556,9 @@ namespace CafeServer.Controllers
                 return earlyFail;
 
             bool isOnline = _presence.IsOnline(lockedNv!.MaNV);
+            string durText = ShiftSchedules.FormatDuration(savedRecord!.SoPhutLamThucTe);
+            string checkOutMsg = $"{lockedNv.HoTen} tan {savedRecord.TenCa} lúc {checkOutTime:HH:mm} ({checkOutEval} • {durText} • {savedRecord.LuongCa:N0} đ).";
+            await _notifications.SaveAsync("Admin", "Chấm công ca làm", checkOutMsg, "Info", "staff");
             await _hub.Clients.Group(SignalREvents.GroupQuanLy).SendAsync(SignalREvents.StaffStatusChanged, new StaffStatusChangedEvent
             {
                 MaNV = lockedNv.MaNV,
@@ -544,15 +567,15 @@ namespace CafeServer.Controllers
                 IsOnline = isOnline,
                 IsInShift = stillInShift,
                 ActivityStatusText = StaffPresenceRegistry.ComputeActivityStatus(lockedNv.TrangThai, isOnline, stillInShift),
-                EventMessage = $"{lockedNv.HoTen} xác nhận tan {savedRecord!.TenCa} lúc {checkOutTime:HH:mm} ({checkOutEval}).",
+                EventMessage = checkOutMsg,
                 Timestamp = checkOutTime
             });
 
-            Console.WriteLine($"[SHIFT] NV #{lockedNv.MaNV} check-out {savedRecord.TenCa} luc {checkOutTime:HH:mm} - {checkOutEval}");
+            Console.WriteLine($"[SHIFT] NV #{lockedNv.MaNV} check-out {savedRecord.TenCa} luc {checkOutTime:HH:mm} - {checkOutEval} - {durText} - {savedRecord.LuongCa:N0}d");
 
             return Ok(ApiResponse<ShiftAttendanceDto>.Ok(
                 MapDto(savedRecord, includePhotos: false),
-                $"Đã xác nhận tan {savedRecord.TenCa} lúc {checkOutTime:HH:mm} ({checkOutEval})."));
+                $"Đã xác nhận tan {savedRecord.TenCa} lúc {checkOutTime:HH:mm} ({checkOutEval}) • Thực làm: {durText} • Lương: {savedRecord.LuongCa:N0} đ."));
         }
 
         // Quản lý đóng ca hộ cho nhân viên quên check-out
@@ -606,8 +629,30 @@ namespace CafeServer.Controllers
                         return;
                     }
 
-                    record.ThoiGianCheckOut = DateTime.Now;
+                    var shiftDef = ShiftSchedules.Resolve(record.TenCa, record.ThoiGianCheckIn);
+                    DateTime scheduledEnd = record.NgayLam.Date.Add(shiftDef.EndTime);
+                    DateTime now = DateTime.Now;
+                    DateTime suggestedOut = now < scheduledEnd ? now : scheduledEnd;
+                    if (suggestedOut < record.ThoiGianCheckIn) suggestedOut = record.ThoiGianCheckIn;
+
+                    DateTime checkOutAt = req?.ThoiGianCheckOut ?? suggestedOut;
+                    if (checkOutAt < record.ThoiGianCheckIn)
+                    {
+                        await tx.RollbackAsync();
+                        earlyFail = BadRequest(ApiResponse<ShiftAttendanceDto>.Fail(
+                            $"Giờ check-out ({checkOutAt:HH:mm dd/MM}) không được nhỏ hơn giờ check-in ({record.ThoiGianCheckIn:HH:mm dd/MM})."));
+                        return;
+                    }
+
+                    decimal hourlyRate = record.DonGiaGio > 0 ? record.DonGiaGio : (nv?.LuongTheoGio ?? record.NhanVien?.LuongTheoGio ?? 30000m);
+                    var (workedMinutes, calculatedSalary) = ShiftSchedules.CalculateWorkedPayroll(
+                        shiftDef, record.NgayLam, record.ThoiGianCheckIn, checkOutAt, hourlyRate);
+
+                    record.ThoiGianCheckOut = checkOutAt;
                     record.TrangThaiCheckOut = "Quản lý đóng ca hộ";
+                    record.DonGiaGio = hourlyRate;
+                    record.SoPhutLamThucTe = workedMinutes;
+                    record.LuongCa = calculatedSalary;
 
                     if (!string.IsNullOrWhiteSpace(req?.GhiChuQuanLy))
                     {
@@ -797,6 +842,8 @@ namespace CafeServer.Controllers
                     TrangThaiCheckIn = c.TrangThaiCheckIn,
                     SoPhutTre = c.SoPhutTre,
                     TrangThaiCheckOut = c.TrangThaiCheckOut,
+                    SoPhutLamThucTe = c.SoPhutLamThucTe,
+                    DonGiaGio = c.DonGiaGio > 0 ? c.DonGiaGio : (c.NhanVien != null ? c.NhanVien.LuongTheoGio : 0m),
                     LuongCa = c.LuongCa,
                     TienThuong = c.TienThuong,
                     GhiChuQuanLy = c.GhiChuQuanLy,

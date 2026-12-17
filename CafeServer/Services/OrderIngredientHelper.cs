@@ -1,5 +1,6 @@
 using CafeServer.Data;
 using CafeServer.Models;
+using CafeShared.Constants;
 using CafeShared.DTOs;
 using Microsoft.EntityFrameworkCore;
 
@@ -104,12 +105,20 @@ namespace CafeServer.Services
         public static OrderDto MapOrderDto(HoaDon h)
         {
             var (etaMinutes, readyAt) = PrepTimeEstimator.ResolveForOrder(h);
+            string loaiDon = string.IsNullOrWhiteSpace(h.LoaiDon)
+                ? (h.MaBan.HasValue ? OrderTypes.TaiQuan : OrderTypes.MangVe)
+                : h.LoaiDon;
+            string tenBan = loaiDon == OrderTypes.MangVe || !h.MaBan.HasValue
+                ? "Mang về"
+                : (h.Ban?.TenBan ?? $"Bàn {h.MaBan}");
+
             return new OrderDto
             {
                 MaHD = h.MaHD,
                 NgayLap = h.NgayLap,
                 MaBan = h.MaBan,
-                TenBan = h.Ban?.TenBan ?? $"Bàn {h.MaBan}",
+                TenBan = tenBan,
+                LoaiDon = loaiDon,
                 MaKH = h.MaKH,
                 TenKH = h.KhachHang?.TenKH ?? "Khách lẻ",
                 TongTien = h.TongTien,

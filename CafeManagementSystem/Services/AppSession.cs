@@ -10,6 +10,7 @@ namespace CafeManagementSystem.Services
         public static string? AccessToken { get; set; }
         public static int? CurrentTableId { get; set; }
         public static string? CurrentTableName { get; set; }
+        public static bool IsTakeawayMode { get; set; }
 
         public static string ApplyServerUrl(string? rawUrl, bool persist = false)
         {
@@ -26,7 +27,8 @@ namespace CafeManagementSystem.Services
             AccessToken = null;
             CurrentTableId = null;
             CurrentTableName = null;
-            NotificationService.Clear();
+            IsTakeawayMode = false;
+            NotificationService.ClearLocal();
         }
     }
 }

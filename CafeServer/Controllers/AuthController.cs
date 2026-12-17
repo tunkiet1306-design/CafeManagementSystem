@@ -85,7 +85,8 @@ namespace CafeServer.Controllers
                         AccessToken = staffToken,
                         TokenExpiresAt = staffExp,
                         CaLamViec = staff.CaLamViec,
-                        LuongTheoCa = staff.LuongTheoCa
+                        LuongTheoCa = staff.LuongTheoCa,
+                        LuongTheoGio = staff.LuongTheoGio
                     }, $"Chào mừng {staff.HoTen}!"));
                 }
 
@@ -180,7 +181,8 @@ namespace CafeServer.Controllers
                     AccessToken = token,
                     TokenExpiresAt = exp,
                     CaLamViec = nv.CaLamViec,
-                    LuongTheoCa = nv.LuongTheoCa
+                    LuongTheoCa = nv.LuongTheoCa,
+                    LuongTheoGio = nv.LuongTheoGio
                 }, $"Đăng nhập {nv.ChucVu} thành công!"));
             }
 
@@ -201,7 +203,8 @@ namespace CafeServer.Controllers
                     AccessToken = token,
                     TokenExpiresAt = exp,
                     CaLamViec = nv.CaLamViec,
-                    LuongTheoCa = nv.LuongTheoCa
+                    LuongTheoCa = nv.LuongTheoCa,
+                    LuongTheoGio = nv.LuongTheoGio
                 }, "Đăng nhập màn hình Pha chế (KDS) thành công!"));
             }
 

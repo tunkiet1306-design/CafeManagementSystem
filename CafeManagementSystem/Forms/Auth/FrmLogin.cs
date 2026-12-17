@@ -395,7 +395,7 @@ namespace CafeManagementSystem.Forms.Auth
         {
             if (string.IsNullOrWhiteSpace(txtIdentifier.Value) || string.IsNullOrWhiteSpace(txtPassword.Value))
             {
-                MessageBox.Show("Vui lòng nhập đầy đủ tài khoản và mật khẩu.", "Thiếu thông tin",
+                MessageBox.Show(this, "Vui lòng nhập đầy đủ tài khoản và mật khẩu.", "Thiếu thông tin",
                     MessageBoxButtons.OK, MessageBoxIcon.Warning);
                 return;
             }
@@ -413,14 +413,17 @@ namespace CafeManagementSystem.Forms.Auth
                 };
 
                 var res = await ApiService.PostAsync<LoginRequest, LoginResponse>("api/auth/login", req);
+                if (IsDisposed) return;
+
                 if (!res.Success || res.Data == null)
                 {
-                    MessageBox.Show(res.Message, "Đăng nhập không thành công", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    MessageBox.Show(this, res.Message, "Đăng nhập không thành công", MessageBoxButtons.OK, MessageBoxIcon.Warning);
                     return;
                 }
 
                 AppSession.CurrentUser = res.Data;
                 AppSession.AccessToken = res.Data.AccessToken;
+                AppSession.IsTakeawayMode = false;
                 AppSession.DeviceMode = res.Data.RoleId switch
                 {
                     0 => DeviceModes.ClientKhachHang,
@@ -429,9 +432,11 @@ namespace CafeManagementSystem.Forms.Auth
                 };
 
                 var (connected, sigMsg) = await SignalRService.ConnectAsync(res.Data.SignalRGroup);
+                if (IsDisposed) return;
+
                 if (!connected)
                 {
-                    MessageBox.Show(sigMsg, "Cảnh báo kết nối trực tuyến", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    MessageBox.Show(this, sigMsg, "Cảnh báo kết nối trực tuyến", MessageBoxButtons.OK, MessageBoxIcon.Warning);
                 }
 
                 Hide();
@@ -441,42 +446,61 @@ namespace CafeManagementSystem.Forms.Auth
                     while (AppSession.CurrentUser != null)
                     {
                         TableDto? selectedTable;
+                        bool isTakeaway;
                         bool startOnTrackingTab;
 
                         using (var tableForm = new FrmTableSelection(allowAutoResume: firstTableLoad))
                         {
                             firstTableLoad = false;
-                            if (tableForm.ShowDialog() != DialogResult.OK || tableForm.SelectedTable == null)
+                            if (tableForm.ShowDialog() != DialogResult.OK)
                                 break;
 
+                            isTakeaway = tableForm.IsTakeawaySelected;
                             selectedTable = tableForm.SelectedTable;
                             startOnTrackingTab = tableForm.StartOnTrackingTab;
+
+                            if (!isTakeaway && selectedTable == null)
+                                break;
                         }
 
-                        AppSession.CurrentTableId = selectedTable.MaBan;
-                        AppSession.CurrentTableName = selectedTable.TenBan;
-                        await SignalRService.JoinTableGroupAsync(selectedTable.MaBan);
+                        AppSession.IsTakeawayMode = isTakeaway;
+                        if (isTakeaway)
+                        {
+                            AppSession.CurrentTableId = null;
+                            AppSession.CurrentTableName = "Mang về";
+                        }
+                        else if (selectedTable != null)
+                        {
+                            AppSession.CurrentTableId = selectedTable.MaBan;
+                            AppSession.CurrentTableName = selectedTable.TenBan;
+                            await SignalRService.JoinTableGroupAsync(selectedTable.MaBan);
+                        }
 
                         DialogResult mainResult;
                         bool returnToTableSelection;
-                        using (var mainForm = new FrmCustomerMain(startOnTrackingTab))
+                        using (var mainForm = new FrmCustomerMain(startOnTrackingTab, isTakeaway))
                         {
                             mainResult = mainForm.ShowDialog();
                             returnToTableSelection = mainForm.ReturnToTableSelection;
                         }
 
-                        if (mainResult != DialogResult.OK && mainResult != DialogResult.Abort && !returnToTableSelection)
+                        if (!isTakeaway && selectedTable != null)
                         {
-                            try
+                            if (mainResult != DialogResult.OK && mainResult != DialogResult.Abort && !returnToTableSelection)
                             {
-                                await ApiService.PostAsync<object, string>($"api/tables/release/{selectedTable.MaBan}", new { });
+                                try
+                                {
+                                    await ApiService.PostAsync<object, string>($"api/tables/release/{selectedTable.MaBan}", new { });
+                                }
+                                catch { }
                             }
-                            catch { }
+
+                            await SignalRService.LeaveTableGroupAsync(selectedTable.MaBan);
                         }
 
-                        await SignalRService.LeaveTableGroupAsync(selectedTable.MaBan);
                         AppSession.CurrentTableId = null;
                         AppSession.CurrentTableName = null;
+                        AppSession.IsTakeawayMode = false;
 
                         if (mainResult == DialogResult.Abort || (mainResult != DialogResult.OK && !returnToTableSelection))
                             break;
@@ -506,15 +530,42 @@ namespace CafeManagementSystem.Forms.Auth
                 AppSession.Clear();
                 txtPassword.ClearValue();
             }
-            finally
+            catch (Exception ex)
             {
-                btnLogin.Enabled = true;
-                btnLogin.Text = "ĐĂNG NHẬP";
+                Program.WriteCrashLog("BtnLogin_Click", ex);
+                await SignalRService.DisconnectAsync();
+                AppSession.Clear();
                 if (!Visible && !IsDisposed)
                 {
                     Show();
                     Activate();
                     Refresh();
+                }
+                if (!IsDisposed)
+                {
+                    MessageBox.Show(this,
+                        $"Không thể mở màn hình chính do lỗi hệ thống:\n{ex.Message}",
+                        "Lỗi đăng nhập",
+                        MessageBoxButtons.OK,
+                        MessageBoxIcon.Error);
+                }
+            }
+            finally
+            {
+                if (!IsDisposed)
+                {
+                    if (!btnLogin.IsDisposed)
+                    {
+                        btnLogin.Enabled = true;
+                        btnLogin.Text = "ĐĂNG NHẬP";
+                    }
+                    if (!Visible)
+                    {
+                        Show();
+                        Activate();
+                        BringToFront();
+                        Refresh();
+                    }
                 }
             }
         }

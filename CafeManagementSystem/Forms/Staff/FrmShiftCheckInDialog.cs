@@ -86,7 +86,7 @@ namespace CafeManagementSystem.Forms.Staff
             });
             header.Controls.Add(new Label
             {
-                Text = $"{user.FullName} ({user.RoleName})  •  Lương cố định: {_shiftState.LuongTheoCa:N0} đ/ca  •  {DateTime.Now:HH:mm dd/MM/yyyy}",
+                Text = $"{user.FullName} ({user.RoleName})  •  Đơn giá: {_shiftState.LuongTheoGio:N0} đ/giờ  •  {DateTime.Now:HH:mm dd/MM/yyyy}",
                 Font = CafeTheme.FontSmall(8.8f),
                 ForeColor = CafeTheme.CaramelAccent,
                 Location = new Point(22, 41),
@@ -289,9 +289,13 @@ namespace CafeManagementSystem.Forms.Staff
                     Location = new Point(12, 10),
                     Size = new Size(234, 22)
                 });
+                var shiftDef = ShiftSchedules.Resolve(active.TenCa);
+                var (estMins, estPay) = ShiftSchedules.CalculateWorkedPayroll(
+                    shiftDef, active.NgayLam, active.ThoiGianCheckIn, DateTime.Now, active.DonGiaGio > 0 ? active.DonGiaGio : _shiftState.LuongTheoGio);
+
                 activeBox.Controls.Add(new Label
                 {
-                    Text = $"Vào ca lúc: {active.ThoiGianCheckIn:HH:mm:ss dd/MM/yyyy}",
+                    Text = $"Vào: {active.ThoiGianCheckIn:HH:mm:ss} ({active.TrangThaiCheckIn}) • {(active.DonGiaGio > 0 ? active.DonGiaGio : _shiftState.LuongTheoGio):N0} đ/h",
                     Font = CafeTheme.FontSmall(8.6f),
                     ForeColor = CafeTheme.TextPrimary,
                     Location = new Point(12, 36),
@@ -299,7 +303,7 @@ namespace CafeManagementSystem.Forms.Staff
                 });
                 activeBox.Controls.Add(new Label
                 {
-                    Text = $"Check-in: {active.TrangThaiCheckIn} • Lương ca: {active.LuongCa:N0} đ",
+                    Text = $"Tạm tính: {estPay:N0} đ ({ShiftSchedules.FormatDuration(estMins)})",
                     Font = CafeTheme.FontSmall(8.4f),
                     ForeColor = CafeTheme.SuccessGreen,
                     Location = new Point(12, 60),
@@ -313,14 +317,14 @@ namespace CafeManagementSystem.Forms.Staff
             var noteBox = new RoundedPanel
             {
                 Location = new Point(16, y),
-                Size = new Size(258, 98),
+                Size = new Size(258, 102),
                 BorderRadius = 10,
                 FillColor = Color.FromArgb(245, 249, 255),
                 BorderColor = Color.FromArgb(196, 218, 244)
             };
             noteBox.Controls.Add(new Label
             {
-                Text = "Lưu ý tính lương theo ca:",
+                Text = "Tính lương theo giờ thực tế:",
                 Font = CafeTheme.FontBodyBold(8.8f),
                 ForeColor = CafeTheme.InfoBlue,
                 Location = new Point(10, 8),
@@ -328,11 +332,11 @@ namespace CafeManagementSystem.Forms.Staff
             });
             noteBox.Controls.Add(new Label
             {
-                Text = "Tiền lương được tính cố định theo mỗi ca xác nhận vô ca. Ảnh & giờ check-in/out chỉ dùng để Quản lý kiểm tra đi sớm/trễ xét thưởng cuối tháng.",
+                Text = "Lương = Thời gian làm thực tế trong khung giờ ca × Đơn giá/giờ (làm tròn 1.000 đ). Hãy bấm Tan ca khi hết giờ hoặc báo Quản lý đóng ca hộ nếu quên.",
                 Font = CafeTheme.FontSmall(8.2f),
                 ForeColor = CafeTheme.TextPrimary,
                 Location = new Point(10, 28),
-                Size = new Size(238, 64)
+                Size = new Size(238, 68)
             });
             pnlInfoScroll.Controls.Add(noteBox);
             y += 110;

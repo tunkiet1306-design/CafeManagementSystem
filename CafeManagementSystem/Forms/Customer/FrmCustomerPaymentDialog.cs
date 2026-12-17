@@ -9,8 +9,10 @@ namespace CafeManagementSystem.Forms.Customer
     {
         private static readonly HttpClient _qrHttp = new() { Timeout = TimeSpan.FromSeconds(8) };
 
-        private int _maBan;
+        private int? _maBan;
+        private readonly int? _targetOrderId;
         private string _tenBan;
+        private bool IsTakeaway => _targetOrderId.HasValue && !_maBan.HasValue;
 
         private Label lblHeaderTitle = null!;
         private Label lblSub = null!;
@@ -45,10 +47,11 @@ namespace CafeManagementSystem.Forms.Customer
 
         public bool PaidSuccessfully { get; private set; }
 
-        public FrmCustomerPaymentDialog(int maBan, string tenBan)
+        public FrmCustomerPaymentDialog(int? maBan, string tenBan, int? targetOrderId = null)
         {
             _maBan = maBan;
             _tenBan = tenBan;
+            _targetOrderId = targetOrderId;
             DoubleBuffered = true;
             BuildUI();
 
@@ -75,7 +78,7 @@ namespace CafeManagementSystem.Forms.Customer
         {
             SuspendLayout();
 
-            Text = $"Thanh toán tại bàn — {_tenBan}";
+            Text = IsTakeaway ? $"Thanh toán đơn Mang về — {_tenBan}" : $"Thanh toán tại bàn — {_tenBan}";
             ClientSize = new Size(940, 620);
             StartPosition = FormStartPosition.CenterParent;
             FormBorderStyle = FormBorderStyle.FixedDialog;
@@ -87,7 +90,7 @@ namespace CafeManagementSystem.Forms.Customer
             var header = new Panel { Dock = DockStyle.Top, Height = 68, BackColor = CafeTheme.EspressoDark };
             lblHeaderTitle = new Label
             {
-                Text = $"THANH TOÁN TẠI BÀN — {_tenBan.ToUpper()}",
+                Text = IsTakeaway ? $"THANH TOÁN ĐƠN MANG VỀ — #{_targetOrderId}" : $"THANH TOÁN TẠI BÀN — {_tenBan.ToUpper()}",
                 Font = CafeTheme.FontHeading(14f),
                 ForeColor = Color.White,
                 Location = new Point(22, 10),
@@ -134,7 +137,7 @@ namespace CafeManagementSystem.Forms.Customer
 
             var lblBillTitle = new Label
             {
-                Text = "CHI TIẾT HÓA ĐƠN CỦA BÀN",
+                Text = IsTakeaway ? "CHI TIẾT ĐƠN HÀNG MANG VỀ" : "CHI TIẾT HÓA ĐƠN CỦA BÀN",
                 Font = CafeTheme.FontSubHeading(10.5f),
                 ForeColor = CafeTheme.EspressoDark,
                 Dock = DockStyle.Top,
@@ -433,7 +436,10 @@ namespace CafeManagementSystem.Forms.Customer
 
         private async Task LoadBillAndAutoCreateQrAsync()
         {
-            var res = await ApiService.GetAsync<BillSummaryDto>($"api/payment/bill-by-table/{_maBan}");
+            string url = _targetOrderId.HasValue
+                ? $"api/payment/bill-by-order/{_targetOrderId.Value}"
+                : $"api/payment/bill-by-table/{_maBan}";
+            var res = await ApiService.GetAsync<BillSummaryDto>(url);
             if (IsDisposed || !IsHandleCreated) return;
 
             if (!res.Success || res.Data == null)
@@ -445,6 +451,10 @@ namespace CafeManagementSystem.Forms.Customer
             }
 
             _bill = res.Data;
+            if (IsTakeaway && btnCash != null && !btnCash.IsDisposed)
+            {
+                btnCash.Text = "Thanh toán tiền mặt tại Quầy khi nhận món";
+            }
             dgvItems.Rows.Clear();
             foreach (var it in _bill.Items)
             {
@@ -459,6 +469,17 @@ namespace CafeManagementSystem.Forms.Customer
 
         private async Task RequestCashPaymentAsync()
         {
+            if (IsTakeaway)
+            {
+                NotificationService.Push(
+                    "Thanh toán tại Quầy",
+                    $"Vui lòng đọc mã đơn #{_targetOrderId} cho Thu ngân để thanh toán tiền mặt khi nhận đồ.",
+                    NotificationKind.Info,
+                    "track");
+                Close();
+                return;
+            }
+
             if (lblModalError != null && !lblModalError.IsDisposed)
                 lblModalError.Visible = false;
 
@@ -500,7 +521,8 @@ namespace CafeManagementSystem.Forms.Customer
 
                 var res = await ApiService.PostAsync<VnPayCreateRequest, VnPayCreateResponse>("api/payment/create-vietqr", new VnPayCreateRequest
                 {
-                    MaBan = _maBan
+                    MaBan = _maBan,
+                    MaHD = _targetOrderId
                 });
                 if (IsDisposed || !IsHandleCreated) return;
 
@@ -614,13 +636,17 @@ namespace CafeManagementSystem.Forms.Customer
 
         private void HandlePaymentSuccess(PaymentSuccessEvent evt)
         {
-            if (IsDisposed || !IsHandleCreated || evt.MaBan != _maBan) return;
+            if (IsDisposed || !IsHandleCreated) return;
+            bool match = _targetOrderId.HasValue
+                ? evt.PaidOrderIds.Contains(_targetOrderId.Value)
+                : _maBan.HasValue && evt.MaBan == _maBan.Value;
+            if (!match) return;
             BeginInvoke(() => ShowSuccessScreen(evt.Receipt, evt.MaGiaoDich ?? evt.TxnRef));
         }
 
         private void HandleTableTransferred(TableTransferredEvent evt)
         {
-            if (IsDisposed || !IsHandleCreated || _paymentCompleted || evt.FromMaBan != _maBan) return;
+            if (IsDisposed || !IsHandleCreated || _paymentCompleted || !_maBan.HasValue || evt.FromMaBan != _maBan.Value) return;
             BeginInvoke(() =>
             {
                 if (IsDisposed || _paymentCompleted) return;
@@ -634,7 +660,7 @@ namespace CafeManagementSystem.Forms.Customer
 
         private void HandleTableSessionEnded(TableSessionEndedEvent evt)
         {
-            if (IsDisposed || !IsHandleCreated || _paymentCompleted || evt.MaBan != _maBan) return;
+            if (IsDisposed || !IsHandleCreated || _paymentCompleted || !_maBan.HasValue || evt.MaBan != _maBan.Value) return;
             BeginInvoke(() =>
             {
                 if (IsDisposed || _paymentCompleted) return;

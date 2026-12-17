@@ -153,7 +153,7 @@ namespace CafeManagementSystem.Forms.Auth
         {
             if (string.IsNullOrWhiteSpace(txtEmail.Value))
             {
-                MessageBox.Show("Vui lòng nhập Email trước khi bấm Gửi mã OTP.", "Thiếu thông tin",
+                MessageBox.Show(this, "Vui lòng nhập Email trước khi bấm Gửi mã OTP.", "Thiếu thông tin",
                     MessageBoxButtons.OK, MessageBoxIcon.Warning);
                 return;
             }
@@ -170,7 +170,7 @@ namespace CafeManagementSystem.Forms.Auth
                 });
                 if (IsDisposed || !IsHandleCreated) return;
 
-                MessageBox.Show(res.Message, res.Success ? "Đã gửi mã OTP" : "Không thể gửi OTP",
+                MessageBox.Show(this, res.Message, res.Success ? "Đã gửi mã OTP" : "Không thể gửi OTP",
                     MessageBoxButtons.OK, res.Success ? MessageBoxIcon.Information : MessageBoxIcon.Warning);
 
                 if (res.Success)
@@ -213,7 +213,7 @@ namespace CafeManagementSystem.Forms.Auth
                 });
                 if (IsDisposed || !IsHandleCreated) return;
 
-                MessageBox.Show(res.Message, res.Success ? "Đăng ký thành công" : "Đăng ký thất bại",
+                MessageBox.Show(this, res.Message, res.Success ? "Đăng ký thành công" : "Đăng ký thất bại",
                     MessageBoxButtons.OK, res.Success ? MessageBoxIcon.Information : MessageBoxIcon.Warning);
 
                 if (res.Success) Close();

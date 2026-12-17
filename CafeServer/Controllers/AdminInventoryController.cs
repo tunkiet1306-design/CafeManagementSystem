@@ -1,6 +1,7 @@
 using CafeServer.Data;
 using CafeServer.Hubs;
 using CafeServer.Models;
+using CafeServer.Services;
 using CafeShared.Constants;
 using CafeShared.DTOs;
 using Microsoft.AspNetCore.Authorization;
@@ -17,11 +18,16 @@ namespace CafeServer.Controllers
     {
         private readonly CafeDbContext _db;
         private readonly IHubContext<CafeHub> _hub;
+        private readonly NotificationStoreService _notifications;
 
-        public AdminInventoryController(CafeDbContext db, IHubContext<CafeHub> hub)
+        public AdminInventoryController(
+            CafeDbContext db,
+            IHubContext<CafeHub> hub,
+            NotificationStoreService notifications)
         {
             _db = db;
             _hub = hub;
+            _notifications = notifications;
         }
 
         [HttpGet("ingredients")]
@@ -299,17 +305,24 @@ namespace CafeServer.Controllers
             IsLowStock = n.SoLuongTon <= n.MucToiThieu
         };
 
-        private Task NotifyLowStockAsync(NguyenLieu nl)
+        private async Task NotifyLowStockAsync(NguyenLieu nl)
         {
-            return _hub.Clients.Group(SignalREvents.GroupQuanLy).SendAsync(SignalREvents.LowStockWarning, new LowStockAlertDto
+            string msg = $"Cảnh báo tồn kho thấp: {nl.TenNL} chỉ còn {nl.SoLuongTon:0.##} {nl.DonViTinh} (ngưỡng tối thiểu {nl.MucToiThieu:0.##} {nl.DonViTinh}).";
+            await _hub.Clients.Group(SignalREvents.GroupQuanLy).SendAsync(SignalREvents.LowStockWarning, new LowStockAlertDto
             {
                 MaNL = nl.MaNL,
                 TenNL = nl.TenNL,
                 DonViTinh = nl.DonViTinh,
                 SoLuongTon = nl.SoLuongTon,
                 MucToiThieu = nl.MucToiThieu,
-                Message = $"Cảnh báo tồn kho thấp: {nl.TenNL} chỉ còn {nl.SoLuongTon:0.##} {nl.DonViTinh} (ngưỡng tối thiểu {nl.MucToiThieu:0.##} {nl.DonViTinh})."
+                Message = msg
             });
+            await _notifications.SaveAsync(
+                "Admin",
+                "Cảnh báo tồn kho thấp",
+                msg,
+                "Urgent",
+                "inventory");
         }
     }
 }

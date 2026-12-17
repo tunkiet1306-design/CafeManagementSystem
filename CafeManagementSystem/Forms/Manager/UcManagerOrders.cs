@@ -12,6 +12,8 @@ namespace CafeManagementSystem.Forms.Manager
         private FlowLayoutPanel flpOrders = null!;
         private string _activeFilter = OrderStatus.ChoXacNhan;
         private List<OrderDto> _allOrders = new();
+        private bool _isRefreshing;
+        private bool _pendingRefresh;
 
         public event Action? DataMutated;
 
@@ -99,26 +101,45 @@ namespace CafeManagementSystem.Forms.Manager
 
         public async Task RefreshAsync()
         {
-            var res = await ApiService.GetAsync<List<OrderDto>>("api/orders/active");
-            if (IsDisposed || !IsHandleCreated) return;
-            if (!res.Success || res.Data == null) return;
+            if (_isRefreshing)
+            {
+                _pendingRefresh = true;
+                return;
+            }
+            _isRefreshing = true;
+            try
+            {
+                do
+                {
+                    _pendingRefresh = false;
+                    var res = await ApiService.GetAsync<List<OrderDto>>("api/orders/active");
+                    if (IsDisposed || !IsHandleCreated) return;
+                    if (res.Success && res.Data != null)
+                    {
+                        _allOrders = res.Data;
+                        int cPending = _allOrders.Count(o => o.TrangThaiDon == OrderStatus.ChoXacNhan);
+                        int cBrewing = _allOrders.Count(o => o.TrangThaiDon == OrderStatus.DangPhaChe);
+                        int cDone = _allOrders.Count(o => o.TrangThaiDon == OrderStatus.DaHoanThanh);
 
-            _allOrders = res.Data;
-            int cPending = _allOrders.Count(o => o.TrangThaiDon == OrderStatus.ChoXacNhan);
-            int cBrewing = _allOrders.Count(o => o.TrangThaiDon == OrderStatus.DangPhaChe);
-            int cDone = _allOrders.Count(o => o.TrangThaiDon == OrderStatus.DaHoanThanh);
+                        btnTabPending.Text = $"Chờ xác nhận ({cPending})";
+                        btnTabBrewing.Text = $"Đang pha chế ({cBrewing})";
+                        btnTabDone.Text = $"Đã hoàn thành ({cDone})";
 
-            btnTabPending.Text = $"Chờ xác nhận ({cPending})";
-            btnTabBrewing.Text = $"Đang pha chế ({cBrewing})";
-            btnTabDone.Text = $"Đã hoàn thành ({cDone})";
-
-            RenderOrders();
+                        RenderOrders();
+                    }
+                }
+                while (_pendingRefresh && !IsDisposed && IsHandleCreated);
+            }
+            finally
+            {
+                _isRefreshing = false;
+            }
         }
 
         private void RenderOrders()
         {
             flpOrders.SuspendLayout();
-            flpOrders.Controls.Clear();
+            CafeTheme.DisposeChildren(flpOrders);
 
             var filtered = _allOrders.Where(o => o.TrangThaiDon == _activeFilter).ToList();
             if (filtered.Count == 0)
@@ -194,11 +215,14 @@ namespace CafeManagementSystem.Forms.Manager
                 TopAccentHeight = S(8)
             };
 
+            bool isTakeaway = order.LoaiDon == OrderTypes.MangVe || !order.MaBan.HasValue;
+            string placeLabel = isTakeaway ? "🛍 MANG VỀ" : order.TenBan;
+
             card.Controls.Add(new Label
             {
-                Text = $"Đơn #{order.MaHD}  •  {order.TenBan}",
+                Text = $"Đơn #{order.MaHD}  •  {placeLabel}",
                 Font = CafeTheme.FontHeading(12f),
-                ForeColor = CafeTheme.EspressoDark,
+                ForeColor = isTakeaway ? CafeTheme.CoffeePrimary : CafeTheme.EspressoDark,
                 Location = new Point(pad, S(18)),
                 Size = new Size(innerW - S(112), S(28)),
                 AutoEllipsis = true
@@ -325,29 +349,30 @@ namespace CafeManagementSystem.Forms.Manager
 
                 var btnPay = new RoundedButton
                 {
-                    Text = "Thanh toán bàn",
+                    Text = isTakeaway ? "Thanh toán đơn" : "Thanh toán bàn",
                     Location = new Point(cardW - pad - payW, btnY),
                     Size = new Size(payW, S(42)),
                     NormalColor = CafeTheme.InfoBlue,
                     HoverColor = Color.FromArgb(32, 86, 145),
                     Font = CafeTheme.FontBodyBold(9.2f)
                 };
-                btnPay.Click += async (s, e) => await OpenPaymentAsync(order.MaBan);
+                btnPay.Click += async (s, e) => await OpenPaymentAsync(order.MaBan, order.MaHD);
 
                 card.Controls.AddRange(new Control[] { btnRollback, btnPay });
             }
             else
             {
+                string payLabel = isTakeaway ? $"THANH TOÁN ĐƠN #{order.MaHD} (MANG VỀ)" : $"THANH TOÁN {order.TenBan.ToUpper()} & IN BILL";
                 var btnPay = new RoundedButton
                 {
-                    Text = $"THANH TOÁN {order.TenBan.ToUpper()} & IN BILL",
+                    Text = payLabel,
                     Location = new Point(pad, btnY),
                     Size = new Size(innerW, S(42)),
                     NormalColor = CafeTheme.SuccessGreen,
                     HoverColor = CafeTheme.SuccessHover,
                     Font = CafeTheme.FontBodyBold(9.5f)
                 };
-                btnPay.Click += async (s, e) => await OpenPaymentAsync(order.MaBan);
+                btnPay.Click += async (s, e) => await OpenPaymentAsync(order.MaBan, order.MaHD);
                 card.Controls.Add(btnPay);
             }
 
@@ -386,7 +411,7 @@ namespace CafeManagementSystem.Forms.Manager
 
         private async Task RejectOrderAsync(OrderDto order, RoundedButton btn)
         {
-            if (MessageBox.Show($"Từ chối đơn #{order.MaHD} ({order.TenBan}) và báo về máy Khách hàng?",
+            if (MessageBox.Show(FindForm(), $"Từ chối đơn #{order.MaHD} ({order.TenBan}) và báo về máy Khách hàng?",
                 "Xác nhận từ chối đơn", MessageBoxButtons.YesNo, MessageBoxIcon.Warning) != DialogResult.Yes) return;
 
             btn.Enabled = false;
@@ -418,6 +443,7 @@ namespace CafeManagementSystem.Forms.Manager
         private async Task CancelApprovedAsync(OrderDto order, RoundedButton btn)
         {
             if (MessageBox.Show(
+                FindForm(),
                 $"Hủy đơn #{order.MaHD} ({order.TenBan}) đang pha chế?\n\nHệ thống sẽ tự động cộng hoàn trả (Rollback) toàn bộ nguyên liệu đã trừ ngược lại vào kho và gỡ đơn khỏi KDS.",
                 "Xác nhận Hủy & Hoàn kho (Rollback)", MessageBoxButtons.YesNo, MessageBoxIcon.Warning) != DialogResult.Yes)
                 return;
@@ -449,9 +475,11 @@ namespace CafeManagementSystem.Forms.Manager
             }
         }
 
-        private async Task OpenPaymentAsync(int maBan)
+        private async Task OpenPaymentAsync(int? maBan, int maHD)
         {
-            using var dlg = new FrmPaymentDialog(maBan);
+            using var dlg = maBan.HasValue
+                ? new FrmPaymentDialog(maBan.Value)
+                : new FrmPaymentDialog(null, maHD);
             dlg.ShowDialog(FindForm());
             await RefreshAsync();
             DataMutated?.Invoke();

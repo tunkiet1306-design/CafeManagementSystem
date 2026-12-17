@@ -25,6 +25,9 @@ namespace CafeServer.Data
         public DbSet<ChiTietHoaDon> ChiTietHoaDons => Set<ChiTietHoaDon>();
         public DbSet<YeuCauHoTro> YeuCauHoTros => Set<YeuCauHoTro>();
         public DbSet<OtpXacThuc> OtpXacThucs => Set<OtpXacThuc>();
+        public DbSet<ThongBao> ThongBaos => Set<ThongBao>();
+        public DbSet<ThongBaoTrangThaiUser> ThongBaoTrangThaiUsers => Set<ThongBaoTrangThaiUser>();
+        public DbSet<ThongBaoDaDoc> ThongBaoDaDocs => Set<ThongBaoDaDoc>();
         protected override void OnModelCreating(ModelBuilder modelBuilder)
         {
             modelBuilder.Entity<CongThucDinhLuong>()
@@ -35,6 +38,12 @@ namespace CafeServer.Data
 
             modelBuilder.Entity<DanhMucTopping>()
                 .HasKey(x => new { x.MaDM, x.MaTopping });
+
+            modelBuilder.Entity<ThongBaoTrangThaiUser>()
+                .HasKey(x => new { x.UserType, x.UserId });
+
+            modelBuilder.Entity<ThongBaoDaDoc>()
+                .HasKey(x => new { x.UserType, x.UserId, x.MaTB });
 
             base.OnModelCreating(modelBuilder);
         }

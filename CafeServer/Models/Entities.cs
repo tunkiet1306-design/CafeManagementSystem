@@ -31,7 +31,8 @@ namespace CafeServer.Models
         public string Username { get; set; } = string.Empty;
         public string Password { get; set; } = string.Empty;
         public string? CaLamViec { get; set; }
-        [Column(TypeName = "decimal(18,2)")] public decimal LuongTheoCa { get; set; } = 200000m;
+        [Column(TypeName = "decimal(18,2)")] public decimal LuongTheoCa { get; set; } = 120000m;
+        [Column(TypeName = "decimal(18,2)")] public decimal LuongTheoGio { get; set; } = 30000m;
         public bool TrangThai { get; set; } = true;
     }
 
@@ -51,6 +52,8 @@ namespace CafeServer.Models
         public string TrangThaiCheckIn { get; set; } = "Đúng giờ";
         public int SoPhutTre { get; set; }
         public string? TrangThaiCheckOut { get; set; }
+        public int SoPhutLamThucTe { get; set; }
+        [Column(TypeName = "decimal(18,2)")] public decimal DonGiaGio { get; set; }
         [Column(TypeName = "decimal(18,2)")] public decimal LuongCa { get; set; }
         [Column(TypeName = "decimal(18,2)")] public decimal TienThuong { get; set; }
         public string? GhiChuQuanLy { get; set; }
@@ -174,7 +177,8 @@ namespace CafeServer.Models
         [Column(TypeName = "decimal(18,2)")] public decimal TongTien { get; set; }
         public int? MaNV { get; set; }
         public int? MaKH { get; set; }
-        public int MaBan { get; set; }
+        public int? MaBan { get; set; }
+        public string LoaiDon { get; set; } = "TaiQuan";
         public string? MaKM { get; set; }
         [Column(TypeName = "decimal(18,2)")] public decimal TienGiam { get; set; }
         public string TrangThaiDon { get; set; } = "ChoXacNhan";
@@ -223,5 +227,35 @@ namespace CafeServer.Models
         public string LoaiOTP { get; set; } = string.Empty;
         public DateTime ThoiGianHetHan { get; set; }
         public bool DaSuDung { get; set; } = false;
+    }
+
+    [Table("THONGBAO")]
+    public class ThongBao
+    {
+        [Key] public int MaTB { get; set; }
+        public string TargetScope { get; set; } = "QuanLy"; // Admin | QuanLy | KDS | Customer
+        public int? TargetUserId { get; set; }
+        public string Title { get; set; } = string.Empty;
+        public string Message { get; set; } = string.Empty;
+        public string Kind { get; set; } = "Info"; // Info | Success | Warning | Urgent
+        public string? TargetTab { get; set; }
+        public DateTime CreatedAt { get; set; } = DateTime.Now;
+    }
+
+    [Table("THONGBAO_TRANGTHAI_USER")]
+    public class ThongBaoTrangThaiUser
+    {
+        public string UserType { get; set; } = "Staff"; // Staff | Customer
+        public int UserId { get; set; }
+        public int LastReadId { get; set; }
+        public int ClearedBeforeId { get; set; }
+    }
+
+    [Table("THONGBAO_DADOC")]
+    public class ThongBaoDaDoc
+    {
+        public string UserType { get; set; } = "Staff"; // Staff | Customer
+        public int UserId { get; set; }
+        public int MaTB { get; set; }
     }
 }

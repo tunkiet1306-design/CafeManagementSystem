@@ -112,11 +112,17 @@ namespace CafeManagementSystem.Services
                 Connection.On<TableTransferredEvent>(SignalREvents.NotifyTableTransferred, evt => OnTableTransferred?.Invoke(evt));
                 Connection.On<StaffStatusChangedEvent>(SignalREvents.StaffStatusChanged, evt => OnStaffStatusChanged?.Invoke(evt));
 
-                await Connection.StartAsync();
-                await Connection.InvokeAsync("JoinRoleGroup", roleGroup);
+                using var connectCts = new CancellationTokenSource(TimeSpan.FromSeconds(8));
+                await Connection.StartAsync(connectCts.Token);
+                await Connection.InvokeAsync("JoinRoleGroup", roleGroup, connectCts.Token);
 
                 OnConnectionStateChanged?.Invoke(true, "Đang trực tuyến");
                 return (true, "Đã kết nối trực tuyến với máy chủ.");
+            }
+            catch (OperationCanceledException)
+            {
+                OnConnectionStateChanged?.Invoke(false, "Quá thời gian kết nối");
+                return (false, "Kết nối SignalR bị quá thời gian (8 giây). Hệ thống vẫn hoạt động ở chế độ ngoại tuyến.");
             }
             catch (Exception ex)
             {

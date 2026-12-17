@@ -643,7 +643,7 @@ namespace CafeManagementSystem.Forms.Admin
                     txtCatName.Value = manageCats[0].TenDM;
                 }
 
-                flpToppingCats.Controls.Clear();
+                CafeTheme.DisposeChildren(flpToppingCats);
                 _toppingCatChecks.Clear();
                 foreach (var cat in _categories)
                 {
@@ -815,19 +815,19 @@ namespace CafeManagementSystem.Forms.Admin
         {
             if (!isNew && !_editingItemId.HasValue)
             {
-                MessageBox.Show("Vui lòng chọn một món trong bảng để cập nhật.", "Chưa chọn món", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                MessageBox.Show(FindForm(), "Vui lòng chọn một món trong bảng để cập nhật.", "Chưa chọn món", MessageBoxButtons.OK, MessageBoxIcon.Warning);
                 return;
             }
 
             if (!decimal.TryParse(txtItemPrice.Value.Trim().Replace(",", ""), NumberStyles.Any, CultureInfo.InvariantCulture, out decimal price) || price <= 0)
             {
-                MessageBox.Show("Đơn giá phải là số hợp lệ lớn hơn 0.", "Dữ liệu không hợp lệ", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                MessageBox.Show(FindForm(), "Đơn giá phải là số hợp lệ lớn hơn 0.", "Dữ liệu không hợp lệ", MessageBoxButtons.OK, MessageBoxIcon.Warning);
                 return;
             }
 
             if (cboItemCat.SelectedItem is not CategoryDto cat)
             {
-                MessageBox.Show("Vui lòng chọn danh mục cho món.", "Thiếu danh mục", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                MessageBox.Show(FindForm(), "Vui lòng chọn danh mục cho món.", "Thiếu danh mục", MessageBoxButtons.OK, MessageBoxIcon.Warning);
                 return;
             }
 
@@ -861,11 +861,11 @@ namespace CafeManagementSystem.Forms.Admin
         {
             if (!_editingItemId.HasValue)
             {
-                MessageBox.Show("Vui lòng chọn món cần xóa.", "Chưa chọn món", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                MessageBox.Show(FindForm(), "Vui lòng chọn món cần xóa.", "Chưa chọn món", MessageBoxButtons.OK, MessageBoxIcon.Warning);
                 return;
             }
 
-            if (MessageBox.Show("Xóa món này? (Nếu món đã có trong hóa đơn, hệ thống sẽ tự động chuyển sang Ngừng kinh doanh)",
+            if (MessageBox.Show(FindForm(), "Xóa món này? (Nếu món đã có trong hóa đơn, hệ thống sẽ tự động chuyển sang Ngừng kinh doanh)",
                 "Xác nhận xóa món", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes)
                 return;
 
@@ -888,7 +888,7 @@ namespace CafeManagementSystem.Forms.Admin
             string name = txtCatName.Value.Trim();
             if (string.IsNullOrWhiteSpace(name))
             {
-                MessageBox.Show("Vui lòng nhập tên danh mục.", "Thiếu thông tin", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                MessageBox.Show(FindForm(), "Vui lòng nhập tên danh mục.", "Thiếu thông tin", MessageBoxButtons.OK, MessageBoxIcon.Warning);
                 return;
             }
 
@@ -904,7 +904,7 @@ namespace CafeManagementSystem.Forms.Admin
                 if (cboCatManage.SelectedItem is not CategoryDto cat)
                 {
                     _suppressRefreshUntilUtc = DateTime.MinValue;
-                    MessageBox.Show("Chưa chọn danh mục để đổi tên.", "Thông báo", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    MessageBox.Show(FindForm(), "Chưa chọn danh mục để đổi tên.", "Thông báo", MessageBoxButtons.OK, MessageBoxIcon.Warning);
                     return;
                 }
                 res = await ApiService.PutAsync<UpsertCategoryRequest, CategoryDto>($"api/admin/menu/categories/{cat.MaDM}", req);
@@ -925,7 +925,7 @@ namespace CafeManagementSystem.Forms.Admin
         private async Task DeleteCategoryAsync()
         {
             if (cboCatManage.SelectedItem is not CategoryDto cat) return;
-            if (MessageBox.Show($"Xóa danh mục '{cat.TenDM}'?", "Xác nhận", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes)
+            if (MessageBox.Show(FindForm(), $"Xóa danh mục '{cat.TenDM}'?", "Xác nhận", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes)
                 return;
 
             MarkSelfMenuMutation();
@@ -1007,13 +1007,13 @@ namespace CafeManagementSystem.Forms.Admin
 
             if (cbo.SelectedItem is not IngredientDto ing)
             {
-                MessageBox.Show("Vui lòng chọn nguyên liệu.", "Thông báo", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                MessageBox.Show(FindForm(), "Vui lòng chọn nguyên liệu.", "Thông báo", MessageBoxButtons.OK, MessageBoxIcon.Warning);
                 return;
             }
 
             if (!AdminUiHelper.ParseQuantity(txtQty.Value, out decimal qty) || qty <= 0)
             {
-                MessageBox.Show("Định mức nguyên liệu phải là số dương (> 0).", "Dữ liệu không hợp lệ", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                MessageBox.Show(FindForm(), "Định mức nguyên liệu phải là số dương (> 0).", "Dữ liệu không hợp lệ", MessageBoxButtons.OK, MessageBoxIcon.Warning);
                 return;
             }
 
@@ -1062,13 +1062,13 @@ namespace CafeManagementSystem.Forms.Admin
         {
             if (!isNew && !_editingToppingId.HasValue)
             {
-                MessageBox.Show("Vui lòng chọn topping cần sửa.", "Thông báo", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                MessageBox.Show(FindForm(), "Vui lòng chọn topping cần sửa.", "Thông báo", MessageBoxButtons.OK, MessageBoxIcon.Warning);
                 return;
             }
 
             if (!decimal.TryParse(txtToppingPrice.Value.Trim().Replace(",", ""), NumberStyles.Any, CultureInfo.InvariantCulture, out decimal price) || price < 0)
             {
-                MessageBox.Show("Đơn giá topping không hợp lệ.", "Thông báo", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                MessageBox.Show(FindForm(), "Đơn giá topping không hợp lệ.", "Thông báo", MessageBoxButtons.OK, MessageBoxIcon.Warning);
                 return;
             }
 
@@ -1098,7 +1098,7 @@ namespace CafeManagementSystem.Forms.Admin
         private async Task DeleteToppingAsync()
         {
             if (!_editingToppingId.HasValue) return;
-            if (MessageBox.Show("Xóa topping này và định lượng nguyên liệu liên quan?", "Xác nhận", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes)
+            if (MessageBox.Show(FindForm(), "Xóa topping này và định lượng nguyên liệu liên quan?", "Xác nhận", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes)
                 return;
 
             MarkSelfMenuMutation();
@@ -1119,7 +1119,7 @@ namespace CafeManagementSystem.Forms.Admin
         {
             if (!_editingToppingId.HasValue)
             {
-                MessageBox.Show("Vui lòng chọn một topping ở bảng trên trước.", "Chưa chọn topping", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                MessageBox.Show(FindForm(), "Vui lòng chọn một topping ở bảng trên trước.", "Chưa chọn topping", MessageBoxButtons.OK, MessageBoxIcon.Warning);
                 return;
             }
 

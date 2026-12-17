@@ -35,12 +35,28 @@ namespace CafeServer.Controllers
             _ => "Nhân viên"
         };
 
-        private static decimal DefaultSalaryByRole(int roleId) => roleId switch
+        private static decimal DefaultHourlyRateByRole(int roleId) => roleId switch
         {
-            1 => 350000m,
-            3 => 220000m,
-            _ => 200000m
+            1 => 45000m,
+            3 => 35000m,
+            _ => 30000m
         };
+
+        private static (decimal HourlyRate, decimal ShiftSalary) ResolveSalaryRates(UpsertStaffRequest req, string? caLamViec)
+        {
+            int stdHours = ShiftSchedules.TryResolveKnownShift(caLamViec, out var def)
+                ? ShiftSchedules.GetStandardHours(def)
+                : 4;
+
+            if (req.LuongTheoGio > 0)
+                return (req.LuongTheoGio, req.LuongTheoGio * stdHours);
+
+            if (req.LuongTheoCa > 0)
+                return (Math.Round(req.LuongTheoCa / stdHours, 0, MidpointRounding.AwayFromZero), req.LuongTheoCa);
+
+            decimal fallbackRate = DefaultHourlyRateByRole(req.RoleID);
+            return (fallbackRate, fallbackRate * stdHours);
+        }
 
         private StaffDto ToDto(NhanVien nv, ChamCongCa? openShift = null)
         {
@@ -56,6 +72,7 @@ namespace CafeServer.Controllers
                 Username = nv.Username,
                 CaLamViec = nv.CaLamViec,
                 LuongTheoCa = nv.LuongTheoCa,
+                LuongTheoGio = nv.LuongTheoGio,
                 TrangThai = nv.TrangThai,
                 IsOnline = isOnline,
                 IsInShift = isInShift,
@@ -92,6 +109,8 @@ namespace CafeServer.Controllers
                 return "Chức vụ không được vượt quá 50 ký tự.";
             if (caLamViec?.Length > 50)
                 return "Ca làm việc không được vượt quá 50 ký tự.";
+            if (req.LuongTheoGio < 0 || req.LuongTheoGio > 5_000_000m)
+                return "Lương theo giờ phải nằm trong khoảng từ 0 đến 5.000.000 đ.";
             if (req.LuongTheoCa < 0 || req.LuongTheoCa > 50_000_000m)
                 return "Lương theo ca phải nằm trong khoảng từ 0 đến 50.000.000 đ.";
             if (req.RoleID is < 1 or > 3)
@@ -152,6 +171,7 @@ namespace CafeServer.Controllers
             if (sdtExists)
                 return Conflict(ApiResponse<StaffDto>.Fail($"Số điện thoại '{sdt}' đã được sử dụng cho nhân viên khác."));
 
+            var (hourlyRate, shiftSalary) = ResolveSalaryRates(req, caLamViec);
             var entity = new NhanVien
             {
                 HoTen = hoTen,
@@ -161,7 +181,8 @@ namespace CafeServer.Controllers
                 Username = username,
                 Password = PasswordHelper.HashSha256(password),
                 CaLamViec = caLamViec,
-                LuongTheoCa = req.LuongTheoCa,
+                LuongTheoCa = shiftSalary,
+                LuongTheoGio = hourlyRate,
                 TrangThai = req.TrangThai
             };
 
@@ -200,13 +221,15 @@ namespace CafeServer.Controllers
 
             bool statusChanged = entity.TrangThai != req.TrangThai;
 
+            var (hourlyRate, shiftSalary) = ResolveSalaryRates(req, caLamViec);
             entity.HoTen = hoTen;
             entity.SDT = sdt;
             entity.RoleID = req.RoleID;
             entity.ChucVu = chucVu;
             entity.Username = username;
             entity.CaLamViec = caLamViec;
-            entity.LuongTheoCa = req.LuongTheoCa;
+            entity.LuongTheoCa = shiftSalary;
+            entity.LuongTheoGio = hourlyRate;
             entity.TrangThai = req.TrangThai;
 
             if (!string.IsNullOrWhiteSpace(req.Password))

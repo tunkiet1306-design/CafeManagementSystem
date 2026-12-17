@@ -20,12 +20,27 @@ namespace CafeServer.Controllers
         private readonly CafeDbContext _db;
         private readonly IHubContext<CafeHub> _hub;
         private readonly TableSessionRegistry _tableSessions;
+        private readonly NotificationStoreService _notifications;
 
-        public KdsController(CafeDbContext db, IHubContext<CafeHub> hub, TableSessionRegistry tableSessions)
+        public KdsController(
+            CafeDbContext db,
+            IHubContext<CafeHub> hub,
+            TableSessionRegistry tableSessions,
+            NotificationStoreService notifications)
         {
             _db = db;
             _hub = hub;
             _tableSessions = tableSessions;
+            _notifications = notifications;
+        }
+
+        private Task SendToOrderCustomerAsync(int? maBan, int? maKH, string method, object payload)
+        {
+            if (maBan.HasValue)
+                return _hub.Clients.Group(SignalREvents.TableGroup(maBan.Value)).SendAsync(method, payload);
+            if (maKH.HasValue && maKH.Value > 0)
+                return _hub.Clients.Group(SignalREvents.CustomerGroup(maKH.Value)).SendAsync(method, payload);
+            return Task.CompletedTask;
         }
 
         // UC11: Hàng đợi pha chế FIFO — bao gồm cả đơn Đang pha chế lẫn đơn Quản lý đã thu tiền trước nhưng Barista chưa pha xong!
@@ -78,6 +93,7 @@ namespace CafeServer.Controllers
             OrderStatusChangedEvent? evt = null;
             bool alreadyDone = false;
             string tenBan = string.Empty;
+            int? customerId = null;
             bool wasAlreadyPaid = false;
             IActionResult? earlyResult = null;
 
@@ -108,7 +124,10 @@ namespace CafeServer.Controllers
                             .Include(h => h.Ban)
                             .FirstOrDefaultAsync(h => h.MaHD == maHD) ?? lockedHd;
 
-                        tenBan = hd.Ban?.TenBan ?? $"Bàn {hd.MaBan}";
+                        tenBan = hd.LoaiDon == OrderTypes.MangVe || !hd.MaBan.HasValue
+                            ? "Mang về"
+                            : (hd.Ban?.TenBan ?? $"Bàn {hd.MaBan}");
+                        customerId = hd.MaKH;
 
                         // Nếu đơn đã hoàn thành/hủy trước đó -> trả OK nhẹ nhàng để KDS tự dọn thẻ, không bị kẹt
                         if (hd.DaPhaCheXong || hd.TrangThaiDon == OrderStatus.DaHoanThanh || hd.TrangThaiDon == OrderStatus.DaHuy)
@@ -119,6 +138,8 @@ namespace CafeServer.Controllers
                             {
                                 MaHD = hd.MaHD,
                                 MaBan = hd.MaBan,
+                                MaKH = hd.MaKH,
+                                LoaiDon = hd.LoaiDon,
                                 TrangThaiDon = hd.TrangThaiDon,
                                 DaPhaCheXong = true,
                                 Message = $"Đơn #{hd.MaHD} ({tenBan}) đã được hoàn tất trước đó."
@@ -146,6 +167,8 @@ namespace CafeServer.Controllers
                         {
                             MaHD = hd.MaHD,
                             MaBan = hd.MaBan,
+                            MaKH = hd.MaKH,
+                            LoaiDon = hd.LoaiDon,
                             TrangThaiDon = hd.TrangThaiDon,
                             DaPhaCheXong = true,
                             Message = wasAlreadyPaid
@@ -176,12 +199,15 @@ namespace CafeServer.Controllers
                 return Ok(ApiResponse<OrderStatusChangedEvent>.Ok(evt, evt.Message));
             }
 
-            await _hub.Clients.Group(SignalREvents.TableGroup(evt.MaBan))
-                .SendAsync(SignalREvents.UpdateOrderStatus, evt);
+            await SendToOrderCustomerAsync(evt.MaBan, customerId, SignalREvents.UpdateOrderStatus, evt);
             await _hub.Clients.Group(SignalREvents.GroupQuanLy)
                 .SendAsync(SignalREvents.UpdateOrderStatus, evt);
             await _hub.Clients.Group(SignalREvents.GroupKDS)
                 .SendAsync(SignalREvents.UpdateOrderStatus, evt);
+
+            await _notifications.SaveAsync("QuanLy", "Pha chế hoàn tất", evt.Message, "Success", evt.MaBan.HasValue ? "tables" : "orders");
+            if (customerId.HasValue && customerId.Value > 0)
+                await _notifications.SaveAsync("Customer", $"Đơn #{evt.MaHD} đã pha xong", evt.Message, "Success", "track", customerId.Value);
 
             Console.WriteLine($"[KDS] Don #{evt.MaHD} ({tenBan}) da hoan thanh pha che (AlreadyPaid={wasAlreadyPaid}).");
             return Ok(ApiResponse<OrderStatusChangedEvent>.Ok(evt, evt.Message));
@@ -210,6 +236,8 @@ namespace CafeServer.Controllers
             {
                 MaHD = hd.MaHD,
                 MaBan = hd.MaBan,
+                MaKH = hd.MaKH,
+                LoaiDon = hd.LoaiDon,
                 TrangThaiDon = hd.TrangThaiDon,
                 ThoiGianDuKienPhut = req.ThoiGianDuKienPhut,
                 ThoiGianDuKienXong = readyAt,
@@ -217,9 +245,11 @@ namespace CafeServer.Controllers
                 Message = $"Pha chế cập nhật thời gian dự kiến đơn #{hd.MaHD}: ~{req.ThoiGianDuKienPhut} phút (xong khoảng {readyAt:HH:mm})."
             };
 
-            await _hub.Clients.Group(SignalREvents.TableGroup(hd.MaBan)).SendAsync(SignalREvents.UpdateOrderStatus, evt);
+            await SendToOrderCustomerAsync(hd.MaBan, hd.MaKH, SignalREvents.UpdateOrderStatus, evt);
             await _hub.Clients.Group(SignalREvents.GroupQuanLy).SendAsync(SignalREvents.UpdateOrderStatus, evt);
             await _hub.Clients.Group(SignalREvents.GroupKDS).SendAsync(SignalREvents.UpdateOrderStatus, evt);
+            if (hd.MaKH.HasValue && hd.MaKH.Value > 0)
+                await _notifications.SaveAsync("Customer", $"Cập nhật đơn #{hd.MaHD}", evt.Message, "Info", "track", hd.MaKH.Value);
 
             return Ok(ApiResponse<OrderStatusChangedEvent>.Ok(evt, evt.Message));
         }
@@ -229,7 +259,7 @@ namespace CafeServer.Controllers
         public async Task<IActionResult> ReportOutOfStock(int maMon, [FromBody] ReportOutOfStockRequest? req = null)
         {
             MonAn? mon = null;
-            var cancelledOrders = new List<(int MaHD, int MaBan, string TenBan)>();
+            var cancelledOrders = new List<(int MaHD, int? MaBan, int? MaKH, string LoaiDon, string TenBan)>();
             var autoReleasedTables = new List<Ban>();
 
             var strategy = _db.Database.CreateExecutionStrategy();
@@ -285,8 +315,12 @@ namespace CafeServer.Controllers
 
                             hd.TrangThaiDon = OrderStatus.DaHuy;
                             hd.DaPhaCheXong = true;
-                            affectedTableIds.Add(hd.MaBan);
-                            cancelledOrders.Add((hd.MaHD, hd.MaBan, hd.Ban?.TenBan ?? $"Bàn {hd.MaBan}"));
+                            if (hd.MaBan.HasValue)
+                                affectedTableIds.Add(hd.MaBan.Value);
+                            string label = hd.LoaiDon == OrderTypes.MangVe || !hd.MaBan.HasValue
+                                ? "Mang về"
+                                : (hd.Ban?.TenBan ?? $"Bàn {hd.MaBan}");
+                            cancelledOrders.Add((hd.MaHD, hd.MaBan, hd.MaKH, hd.LoaiDon, label));
                         }
 
                         await _db.SaveChangesAsync();
@@ -351,6 +385,7 @@ namespace CafeServer.Controllers
 
             await _hub.Clients.All.SendAsync(SignalREvents.RefreshMenu);
             await _hub.Clients.Group(SignalREvents.GroupQuanLy).SendAsync(SignalREvents.NotifyItemOutOfStock, evt);
+            await _notifications.SaveAsync("QuanLy", "Quầy bar báo hết món", evt.Message, "Urgent", "orders");
 
             foreach (var tb in autoReleasedTables)
             {
@@ -369,16 +404,18 @@ namespace CafeServer.Controllers
                 {
                     MaHD = co.MaHD,
                     MaBan = co.MaBan,
+                    MaKH = co.MaKH,
+                    LoaiDon = co.LoaiDon,
                     TrangThaiDon = OrderStatus.DaHuy,
                     DaPhaCheXong = true,
                     Message = $"Pha chế báo hết món '{mon.TenMon}' — Đơn #{co.MaHD} đã được tự động hủy!"
                 };
                 await _hub.Clients.Group(SignalREvents.GroupKDS).SendAsync(SignalREvents.UpdateOrderStatus, statusEvt);
                 await _hub.Clients.Group(SignalREvents.GroupQuanLy).SendAsync(SignalREvents.UpdateOrderStatus, statusEvt);
-                await _hub.Clients.Group(SignalREvents.TableGroup(co.MaBan)).SendAsync(SignalREvents.UpdateOrderStatus, statusEvt);
+                await SendToOrderCustomerAsync(co.MaBan, co.MaKH, SignalREvents.UpdateOrderStatus, statusEvt);
             }
 
-            foreach (var grp in cancelledOrders.GroupBy(o => (o.MaBan, o.TenBan)))
+            foreach (var grp in cancelledOrders.Where(o => o.MaBan.HasValue).GroupBy(o => (MaBan: o.MaBan!.Value, o.TenBan)))
             {
                 var tableOrderIds = grp.Select(o => o.MaHD).ToList();
                 var tableEvt = new ItemOutOfStockEvent
@@ -395,6 +432,25 @@ namespace CafeServer.Controllers
                 await _hub.Clients.Group(SignalREvents.TableGroup(grp.Key.MaBan)).SendAsync(SignalREvents.NotifyItemOutOfStock, tableEvt);
             }
 
+            foreach (var grp in cancelledOrders.Where(o => !o.MaBan.HasValue && o.MaKH.HasValue).GroupBy(o => o.MaKH!.Value))
+            {
+                var custOrderIds = grp.Select(o => o.MaHD).ToList();
+                var custEvt = new ItemOutOfStockEvent
+                {
+                    MaMon = mon.MaMon,
+                    TenMon = mon.TenMon,
+                    MaBan = null,
+                    MaKH = grp.Key,
+                    TenBan = "Mang về",
+                    AffectedOrderIds = custOrderIds,
+                    AutoCancelledOrderIds = custOrderIds,
+                    Message = $"Pha chế báo hết món '{mon.TenMon}'{reason}. Đã tự động hủy {custOrderIds.Count} đơn Mang về: {string.Join(", ", custOrderIds.Select(id => $"#{id}"))}.",
+                    ThoiGianBao = evt.ThoiGianBao
+                };
+                await _hub.Clients.Group(SignalREvents.CustomerGroup(grp.Key)).SendAsync(SignalREvents.NotifyItemOutOfStock, custEvt);
+                await _notifications.SaveAsync("Customer", "Thông báo hết món", custEvt.Message, "Warning", "track", grp.Key);
+            }
+
             Console.WriteLine($"[KDS] Bao het mon #{mon.MaMon} ({mon.TenMon}) -> Tu dong huy {cancelledOrders.Count} don.");
             return Ok(ApiResponse<ItemOutOfStockEvent>.Ok(evt, evt.Message));
         }
@@ -402,12 +458,20 @@ namespace CafeServer.Controllers
         private static KdsOrderCardDto MapKdsCard(HoaDon h, int earlierQueueCount)
         {
             var (etaMinutes, readyAt) = PrepTimeEstimator.ResolveForOrder(h, earlierQueueCount);
+            string loaiDon = string.IsNullOrWhiteSpace(h.LoaiDon)
+                ? (h.MaBan.HasValue ? OrderTypes.TaiQuan : OrderTypes.MangVe)
+                : h.LoaiDon;
+            string tenBan = loaiDon == OrderTypes.MangVe || !h.MaBan.HasValue
+                ? "Mang về"
+                : (h.Ban?.TenBan ?? $"Bàn {h.MaBan}");
+
             return new KdsOrderCardDto
             {
                 MaHD = h.MaHD,
                 NgayLap = h.NgayLap,
                 MaBan = h.MaBan,
-                TenBan = h.Ban?.TenBan ?? $"Bàn {h.MaBan}",
+                TenBan = tenBan,
+                LoaiDon = loaiDon,
                 TenKH = h.KhachHang?.TenKH ?? "Khách lẻ",
                 TrangThaiDon = h.TrangThaiDon,
                 ThoiGianDuKienPhut = etaMinutes,

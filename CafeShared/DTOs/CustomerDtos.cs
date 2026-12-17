@@ -1,4 +1,6 @@
-﻿namespace CafeShared.DTOs
+﻿using CafeShared.Constants;
+
+namespace CafeShared.DTOs
 {
     public class SelectTableRequest
     {
@@ -43,7 +45,8 @@
 
     public class PlaceOrderRequest
     {
-        public int MaBan { get; set; }
+        public int? MaBan { get; set; }
+        public string LoaiDon { get; set; } = OrderTypes.TaiQuan;
         public int? MaKH { get; set; }
         public List<CartItemRequest> Items { get; set; } = new();
     }
@@ -64,8 +67,9 @@
     {
         public int MaHD { get; set; }
         public DateTime NgayLap { get; set; }
-        public int MaBan { get; set; }
+        public int? MaBan { get; set; }
         public string TenBan { get; set; } = string.Empty;
+        public string LoaiDon { get; set; } = OrderTypes.TaiQuan;
         public int? MaKH { get; set; }
         public string? TenKH { get; set; }
         public decimal TongTien { get; set; }
@@ -81,7 +85,9 @@
     public class OrderStatusChangedEvent
     {
         public int MaHD { get; set; }
-        public int MaBan { get; set; }
+        public int? MaBan { get; set; }
+        public int? MaKH { get; set; }
+        public string LoaiDon { get; set; } = OrderTypes.TaiQuan;
         public string TrangThaiDon { get; set; } = string.Empty;
         public string Message { get; set; } = string.Empty;
         public int? ThoiGianDuKienPhut { get; set; }

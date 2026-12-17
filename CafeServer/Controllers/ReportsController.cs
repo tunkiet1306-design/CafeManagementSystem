@@ -32,7 +32,8 @@ namespace CafeServer.Controllers
 
             var rawOrders = await (
                 from h in _db.HoaDons
-                join b in _db.Bans on h.MaBan equals b.MaBan
+                join b in _db.Bans on h.MaBan equals b.MaBan into bJoin
+                from b in bJoin.DefaultIfEmpty()
                 join kh in _db.KhachHangs on h.MaKH equals kh.MaKH into khJoin
                 from kh in khJoin.DefaultIfEmpty()
                 join nv in _db.NhanViens on h.MaNV equals nv.MaNV into nvJoin
@@ -45,7 +46,7 @@ namespace CafeServer.Controllers
                 {
                     h.MaHD,
                     h.NgayLap,
-                    b.TenBan,
+                    TenBan = b != null ? b.TenBan : "Mang về",
                     KhachHang = kh != null ? kh.TenKH : "Khách lẻ",
                     ThuNgan = nv != null ? nv.HoTen : "Thu ngân",
                     h.TongTien,
@@ -157,6 +158,7 @@ namespace CafeServer.Controllers
                     c.MaNV,
                     c.SoPhutTre,
                     c.ThoiGianCheckOut,
+                    c.SoPhutLamThucTe,
                     c.LuongCa,
                     c.TienThuong
                 })
@@ -166,11 +168,12 @@ namespace CafeServer.Controllers
                 .GroupBy(c => c.MaNV)
                 .ToDictionary(g => g.Key, g => g.ToList());
 
-            // Tính lương theo số ca nhân viên đã xác nhận vô ca (không tính theo giờ check-in/out; đi sớm/trễ chỉ dùng tham khảo xét thưởng)
+            // Tính lương theo thời gian làm việc thực tế (từ giờ vào đến giờ ra trong khung ca chuẩn) + thưởng chuyên cần
             var staffPayrolls = staffList.Select(nv =>
             {
                 var records = shiftsByStaff.GetValueOrDefault(nv.MaNV);
                 int soCa = records?.Count ?? 0;
+                int tongPhut = records?.Sum(r => r.SoPhutLamThucTe) ?? 0;
                 int dungGio = records?.Count(r => r.SoPhutTre <= 5) ?? 0;
                 int diTre = records?.Count(r => r.SoPhutTre > 5) ?? 0;
                 int chuaCheckOut = records?.Count(r => r.ThoiGianCheckOut == null) ?? 0;
@@ -184,7 +187,9 @@ namespace CafeServer.Controllers
                     ChucVu = nv.ChucVu,
                     CaLamViec = nv.CaLamViec,
                     LuongTheoCa = nv.LuongTheoCa,
+                    LuongTheoGio = nv.LuongTheoGio,
                     SoCaLam = soCa,
+                    TongPhutLamThucTe = tongPhut,
                     SoCaDungGioHoacSom = dungGio,
                     SoCaDiTre = diTre,
                     SoCaChuaCheckOut = chuaCheckOut,

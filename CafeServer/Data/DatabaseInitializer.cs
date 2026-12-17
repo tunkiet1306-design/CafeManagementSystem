@@ -112,7 +112,8 @@ BEGIN
         [Username] NVARCHAR(50) NOT NULL UNIQUE,
         [Password] NVARCHAR(255) NOT NULL,
         [CaLamViec] NVARCHAR(50) NULL,
-        [LuongTheoCa] DECIMAL(18,2) NOT NULL DEFAULT 200000,
+        [LuongTheoCa] DECIMAL(18,2) NOT NULL DEFAULT 120000,
+        [LuongTheoGio] DECIMAL(18,2) NOT NULL DEFAULT 30000,
         [TrangThai] BIT NOT NULL DEFAULT 1
     );
 END;
@@ -124,8 +125,8 @@ BEGIN
         [MaNV] INT NOT NULL,
         [NgayLam] DATE NOT NULL,
         [TenCa] NVARCHAR(50) NOT NULL,
-        [GioBatDauCa] NVARCHAR(10) NOT NULL DEFAULT N'07:00',
-        [GioKetThucCa] NVARCHAR(10) NOT NULL DEFAULT N'12:00',
+        [GioBatDauCa] NVARCHAR(10) NOT NULL DEFAULT N'06:00',
+        [GioKetThucCa] NVARCHAR(10) NOT NULL DEFAULT N'10:00',
         [ThoiGianCheckIn] DATETIME NOT NULL DEFAULT GETDATE(),
         [ThoiGianCheckOut] DATETIME NULL,
         [AnhCheckIn] NVARCHAR(MAX) NULL,
@@ -133,6 +134,8 @@ BEGIN
         [TrangThaiCheckIn] NVARCHAR(60) NOT NULL DEFAULT N'Đúng giờ',
         [SoPhutTre] INT NOT NULL DEFAULT 0,
         [TrangThaiCheckOut] NVARCHAR(60) NULL,
+        [SoPhutLamThucTe] INT NOT NULL DEFAULT 0,
+        [DonGiaGio] DECIMAL(18,2) NOT NULL DEFAULT 0,
         [LuongCa] DECIMAL(18,2) NOT NULL DEFAULT 0,
         [TienThuong] DECIMAL(18,2) NOT NULL DEFAULT 0,
         [GhiChuQuanLy] NVARCHAR(300) NULL,
@@ -187,7 +190,8 @@ BEGIN
         [TongTien] DECIMAL(18,2) NOT NULL DEFAULT 0,
         [MaNV] INT NULL,
         [MaKH] INT NULL,
-        [MaBan] INT NOT NULL,
+        [MaBan] INT NULL,
+        [LoaiDon] NVARCHAR(20) NOT NULL DEFAULT N'TaiQuan',
         [MaKM] NVARCHAR(30) NULL,
         [TienGiam] DECIMAL(18,2) NOT NULL DEFAULT 0,
         [TrangThaiDon] NVARCHAR(30) NOT NULL DEFAULT N'ChoXacNhan',
@@ -291,6 +295,71 @@ END;
 IF COL_LENGTH(N'dbo.HOADON', N'MaGiaoDich') IS NOT NULL AND COL_LENGTH(N'dbo.HOADON', N'MaGiaoDich') < 200
 BEGIN
     ALTER TABLE [dbo].[HOADON] ALTER COLUMN [MaGiaoDich] NVARCHAR(100) NULL;
+END;
+
+IF EXISTS (SELECT 1 FROM sys.columns WHERE object_id = OBJECT_ID(N'dbo.HOADON') AND name = N'MaBan' AND is_nullable = 0)
+BEGIN
+    ALTER TABLE [dbo].[HOADON] ALTER COLUMN [MaBan] INT NULL;
+END;
+
+IF COL_LENGTH(N'dbo.HOADON', N'LoaiDon') IS NULL
+BEGIN
+    ALTER TABLE [dbo].[HOADON] ADD [LoaiDon] NVARCHAR(20) NOT NULL CONSTRAINT [DF_HOADON_LoaiDon] DEFAULT(N'TaiQuan');
+END;
+
+IF COL_LENGTH(N'dbo.NHANVIEN', N'LuongTheoGio') IS NULL
+BEGIN
+    ALTER TABLE [dbo].[NHANVIEN] ADD [LuongTheoGio] DECIMAL(18,2) NOT NULL CONSTRAINT [DF_NHANVIEN_LuongTheoGio] DEFAULT(30000);
+    EXEC(N'UPDATE [dbo].[NHANVIEN] SET [LuongTheoGio] = CASE [RoleID] WHEN 1 THEN 45000 WHEN 3 THEN 35000 ELSE 30000 END');
+END;
+
+EXEC(N'UPDATE [dbo].[NHANVIEN] SET [CaLamViec] = N''Full-time 1'' WHERE [CaLamViec] = N''Full-time''');
+
+IF COL_LENGTH(N'dbo.CHAMCONG_CA', N'SoPhutLamThucTe') IS NULL
+BEGIN
+    ALTER TABLE [dbo].[CHAMCONG_CA] ADD [SoPhutLamThucTe] INT NOT NULL CONSTRAINT [DF_CHAMCONG_CA_SoPhutLamThucTe] DEFAULT(0);
+    EXEC(N'UPDATE [dbo].[CHAMCONG_CA] SET [SoPhutLamThucTe] = CASE WHEN [ThoiGianCheckOut] IS NOT NULL AND [ThoiGianCheckOut] > [ThoiGianCheckIn] THEN DATEDIFF(MINUTE, [ThoiGianCheckIn], [ThoiGianCheckOut]) ELSE 0 END');
+END;
+
+IF COL_LENGTH(N'dbo.CHAMCONG_CA', N'DonGiaGio') IS NULL
+BEGIN
+    ALTER TABLE [dbo].[CHAMCONG_CA] ADD [DonGiaGio] DECIMAL(18,2) NOT NULL CONSTRAINT [DF_CHAMCONG_CA_DonGiaGio] DEFAULT(0);
+    EXEC(N'UPDATE c SET c.[DonGiaGio] = nv.[LuongTheoGio] FROM [dbo].[CHAMCONG_CA] c JOIN [dbo].[NHANVIEN] nv ON c.[MaNV] = nv.[MaNV]');
+END;
+
+IF OBJECT_ID(N'[dbo].[THONGBAO]', N'U') IS NULL
+BEGIN
+    CREATE TABLE [dbo].[THONGBAO](
+        [MaTB] INT IDENTITY(1,1) NOT NULL PRIMARY KEY,
+        [TargetScope] NVARCHAR(30) NOT NULL,
+        [TargetUserId] INT NULL,
+        [Title] NVARCHAR(160) NOT NULL,
+        [Message] NVARCHAR(500) NOT NULL,
+        [Kind] NVARCHAR(20) NOT NULL DEFAULT N'Info',
+        [TargetTab] NVARCHAR(40) NULL,
+        [CreatedAt] DATETIME NOT NULL DEFAULT GETDATE()
+    );
+END;
+
+IF OBJECT_ID(N'[dbo].[THONGBAO_TRANGTHAI_USER]', N'U') IS NULL
+BEGIN
+    CREATE TABLE [dbo].[THONGBAO_TRANGTHAI_USER](
+        [UserType] NVARCHAR(20) NOT NULL,
+        [UserId] INT NOT NULL,
+        [LastReadId] INT NOT NULL DEFAULT 0,
+        [ClearedBeforeId] INT NOT NULL DEFAULT 0,
+        CONSTRAINT [PK_THONGBAO_TRANGTHAI_USER] PRIMARY KEY CLUSTERED ([UserType] ASC, [UserId] ASC)
+    );
+END;
+
+IF OBJECT_ID(N'[dbo].[THONGBAO_DADOC]', N'U') IS NULL
+BEGIN
+    CREATE TABLE [dbo].[THONGBAO_DADOC](
+        [UserType] NVARCHAR(20) NOT NULL,
+        [UserId] INT NOT NULL,
+        [MaTB] INT NOT NULL,
+        CONSTRAINT [PK_THONGBAO_DADOC] PRIMARY KEY CLUSTERED ([UserType] ASC, [UserId] ASC, [MaTB] ASC)
+    );
 END;";
 
             await db.Database.ExecuteSqlRawAsync(ddl);
@@ -321,7 +390,12 @@ END;
 
 IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = N'IX_CHAMCONG_CA_NgayLam_MaNV' AND object_id = OBJECT_ID(N'[dbo].[CHAMCONG_CA]'))
 BEGIN
-    EXEC(N'CREATE NONCLUSTERED INDEX [IX_CHAMCONG_CA_NgayLam_MaNV] ON [dbo].[CHAMCONG_CA] ([NgayLam] ASC, [MaNV] ASC) INCLUDE ([TenCa], [GioBatDauCa], [GioKetThucCa], [ThoiGianCheckIn], [ThoiGianCheckOut], [TrangThaiCheckIn], [SoPhutTre], [TrangThaiCheckOut], [LuongCa], [TienThuong], [GhiChuQuanLy])');
+    EXEC(N'CREATE NONCLUSTERED INDEX [IX_CHAMCONG_CA_NgayLam_MaNV] ON [dbo].[CHAMCONG_CA] ([NgayLam] ASC, [MaNV] ASC) INCLUDE ([TenCa], [GioBatDauCa], [GioKetThucCa], [ThoiGianCheckIn], [ThoiGianCheckOut], [TrangThaiCheckIn], [SoPhutTre], [TrangThaiCheckOut], [SoPhutLamThucTe], [DonGiaGio], [LuongCa], [TienThuong], [GhiChuQuanLy])');
+END;
+
+IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = N'IX_THONGBAO_Scope_User_CreatedAt' AND object_id = OBJECT_ID(N'[dbo].[THONGBAO]'))
+BEGIN
+    EXEC(N'CREATE NONCLUSTERED INDEX [IX_THONGBAO_Scope_User_CreatedAt] ON [dbo].[THONGBAO] ([TargetScope] ASC, [TargetUserId] ASC, [CreatedAt] DESC) INCLUDE ([Title], [Message], [Kind], [TargetTab])');
 END;";
 
             await db.Database.OpenConnectionAsync();
@@ -354,9 +428,9 @@ END;";
             if (!await db.NhanViens.AnyAsync())
             {
                 db.NhanViens.AddRange(
-                    new NhanVien { HoTen = "Nguyễn Văn Quản Lý", SDT = "0901000001", ChucVu = "Quản lý", RoleID = 1, Username = "admin", Password = defaultPassHash, CaLamViec = "Full-time", LuongTheoCa = 350000m, TrangThai = true },
-                    new NhanVien { HoTen = "Trần Thị Thu Ngân", SDT = "0901000002", ChucVu = "Thu ngân", RoleID = 2, Username = "thungan", Password = defaultPassHash, CaLamViec = "Ca Sáng", LuongTheoCa = 200000m, TrangThai = true },
-                    new NhanVien { HoTen = "Lê Văn Pha Chế", SDT = "0901000003", ChucVu = "Pha chế", RoleID = 3, Username = "barista", Password = defaultPassHash, CaLamViec = "Ca Sáng", LuongTheoCa = 220000m, TrangThai = true }
+                    new NhanVien { HoTen = "Nguyễn Văn Quản Lý", SDT = "0901000001", ChucVu = "Quản lý", RoleID = 1, Username = "admin", Password = defaultPassHash, CaLamViec = "Full-time 1", LuongTheoCa = 360000m, LuongTheoGio = 45000m, TrangThai = true },
+                    new NhanVien { HoTen = "Trần Thị Thu Ngân", SDT = "0901000002", ChucVu = "Thu ngân", RoleID = 2, Username = "thungan", Password = defaultPassHash, CaLamViec = "Ca Sáng", LuongTheoCa = 120000m, LuongTheoGio = 30000m, TrangThai = true },
+                    new NhanVien { HoTen = "Lê Văn Pha Chế", SDT = "0901000003", ChucVu = "Pha chế", RoleID = 3, Username = "barista", Password = defaultPassHash, CaLamViec = "Ca Sáng", LuongTheoCa = 140000m, LuongTheoGio = 35000m, TrangThai = true }
                 );
                 await db.SaveChangesAsync();
             }

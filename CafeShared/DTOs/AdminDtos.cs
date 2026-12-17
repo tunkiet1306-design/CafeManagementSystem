@@ -103,6 +103,7 @@ namespace CafeShared.DTOs
         public string Username { get; set; } = string.Empty;
         public string? CaLamViec { get; set; }
         public decimal LuongTheoCa { get; set; } = 200000m;
+        public decimal LuongTheoGio { get; set; } = 30000m;
         public bool TrangThai { get; set; }
         public bool IsOnline { get; set; }
         public bool IsInShift { get; set; }
@@ -122,6 +123,7 @@ namespace CafeShared.DTOs
         public string? Password { get; set; }
         public string? CaLamViec { get; set; }
         public decimal LuongTheoCa { get; set; } = 200000m;
+        public decimal LuongTheoGio { get; set; } = 30000m;
         public bool TrangThai { get; set; } = true;
     }
 
@@ -163,6 +165,7 @@ namespace CafeShared.DTOs
 
     public class ForceCheckOutShiftRequest
     {
+        public DateTime? ThoiGianCheckOut { get; set; }
         public string? GhiChuQuanLy { get; set; }
     }
 
@@ -182,6 +185,8 @@ namespace CafeShared.DTOs
         public string TrangThaiCheckIn { get; set; } = string.Empty;
         public int SoPhutTre { get; set; }
         public string? TrangThaiCheckOut { get; set; }
+        public int SoPhutLamThucTe { get; set; }
+        public decimal DonGiaGio { get; set; }
         public decimal LuongCa { get; set; }
         public decimal TienThuong { get; set; }
         public string? GhiChuQuanLy { get; set; }
@@ -197,6 +202,7 @@ namespace CafeShared.DTOs
         public ShiftAttendanceDto? ActiveShift { get; set; }
         public string DefaultShiftName { get; set; } = "Ca Sáng";
         public decimal LuongTheoCa { get; set; }
+        public decimal LuongTheoGio { get; set; }
         public int ShiftsThisMonth { get; set; }
         public decimal EstimatedSalaryThisMonth { get; set; }
     }
@@ -208,7 +214,9 @@ namespace CafeShared.DTOs
         public string ChucVu { get; set; } = string.Empty;
         public string? CaLamViec { get; set; }
         public decimal LuongTheoCa { get; set; }
+        public decimal LuongTheoGio { get; set; }
         public int SoCaLam { get; set; }
+        public int TongPhutLamThucTe { get; set; }
         public int SoCaDungGioHoacSom { get; set; }
         public int SoCaDiTre { get; set; }
         public int SoCaChuaCheckOut { get; set; }

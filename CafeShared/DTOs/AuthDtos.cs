@@ -33,6 +33,7 @@ namespace CafeShared.DTOs
         public DateTime TokenExpiresAt { get; set; }
         public string? CaLamViec { get; set; }
         public decimal LuongTheoCa { get; set; }
+        public decimal LuongTheoGio { get; set; }
     }
 
     public class LogoutRequest

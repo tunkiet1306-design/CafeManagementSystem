@@ -13,6 +13,7 @@ namespace CafeShared.Constants
         public const string GroupKDS = "Group_KDS";
         public const string GroupKhachHang = "Group_KhachHang";
         public static string TableGroup(int maBan) => $"Table_{maBan}";
+        public static string CustomerGroup(int maKH) => $"Customer_{maKH}";
 
         // Server -> Client (Sự kiện lắng nghe trên WinForms)
         public const string ReceiveNewOrder = "ReceiveNewOrder";
@@ -36,10 +37,12 @@ namespace CafeShared.Constants
 
         public static readonly ShiftDefinition[] All =
         {
-            new("Ca Sáng", "Ca Sáng (07:00 - 12:00)", new TimeSpan(7, 0, 0), new TimeSpan(12, 0, 0)),
-            new("Ca Chiều", "Ca Chiều (12:00 - 17:00)", new TimeSpan(12, 0, 0), new TimeSpan(17, 0, 0)),
-            new("Ca Tối", "Ca Tối (17:00 - 22:00)", new TimeSpan(17, 0, 0), new TimeSpan(22, 0, 0)),
-            new("Full-time", "Full-time (08:00 - 17:00)", new TimeSpan(8, 0, 0), new TimeSpan(17, 0, 0))
+            new("Ca Sáng", "Ca Sáng (06:00 - 10:00)", new TimeSpan(6, 0, 0), new TimeSpan(10, 0, 0)),
+            new("Ca Trưa", "Ca Trưa (10:00 - 14:00)", new TimeSpan(10, 0, 0), new TimeSpan(14, 0, 0)),
+            new("Ca Chiều", "Ca Chiều (14:00 - 18:00)", new TimeSpan(14, 0, 0), new TimeSpan(18, 0, 0)),
+            new("Ca Tối", "Ca Tối (18:00 - 22:00)", new TimeSpan(18, 0, 0), new TimeSpan(22, 0, 0)),
+            new("Full-time 1", "Full-time 1 (06:00 - 14:00)", new TimeSpan(6, 0, 0), new TimeSpan(14, 0, 0)),
+            new("Full-time 2", "Full-time 2 (14:00 - 22:00)", new TimeSpan(14, 0, 0), new TimeSpan(22, 0, 0))
         };
 
         public static bool TryResolveKnownShift(string? shiftName, out ShiftDefinition def)
@@ -47,22 +50,32 @@ namespace CafeShared.Constants
             if (!string.IsNullOrWhiteSpace(shiftName))
             {
                 string norm = shiftName.Trim().ToLowerInvariant();
+                if (norm.Contains("ft2") || norm.Contains("full-time 2") || norm.Contains("fulltime 2") || norm.Contains("full 2"))
+                {
+                    def = All[5];
+                    return true;
+                }
+                if (norm.Contains("ft1") || norm.Contains("full-time 1") || norm.Contains("fulltime 1") || norm.Contains("full 1") || norm.Contains("full"))
+                {
+                    def = All[4];
+                    return true;
+                }
                 if (norm.Contains("sáng") || norm.Contains("sang"))
                 {
                     def = All[0];
                     return true;
                 }
-                if (norm.Contains("chiều") || norm.Contains("chieu"))
+                if (norm.Contains("trưa") || norm.Contains("trua"))
                 {
                     def = All[1];
                     return true;
                 }
-                if (norm.Contains("tối") || norm.Contains("toi"))
+                if (norm.Contains("chiều") || norm.Contains("chieu"))
                 {
                     def = All[2];
                     return true;
                 }
-                if (norm.Contains("full"))
+                if (norm.Contains("tối") || norm.Contains("toi"))
                 {
                     def = All[3];
                     return true;
@@ -96,7 +109,47 @@ namespace CafeShared.Constants
         }
 
         public static bool IsFullTime(string? shiftName)
-            => TryResolveKnownShift(shiftName, out var def) && def.Name.Equals("Full-time", StringComparison.OrdinalIgnoreCase);
+            => TryResolveKnownShift(shiftName, out var def) && (def.EndTime - def.StartTime).TotalHours >= 8.0;
+
+        public static bool HasTimeOverlap(ShiftDefinition a, ShiftDefinition b)
+            => a.StartTime < b.EndTime && b.StartTime < a.EndTime;
+
+        public static int GetStandardHours(ShiftDefinition def)
+            => Math.Max(1, (int)Math.Round((def.EndTime - def.StartTime).TotalHours));
+
+        /// <summary>
+        /// Tính số phút làm việc thực tế nằm trong khung giờ chuẩn của ca và quy đổi thành tiền lương (làm tròn đến 1.000 đ).
+        /// </summary>
+        public static (int WorkedMinutes, decimal Salary) CalculateWorkedPayroll(
+            ShiftDefinition def,
+            DateTime ngayLam,
+            DateTime checkIn,
+            DateTime checkOut,
+            decimal hourlyRate)
+        {
+            DateTime shiftStart = ngayLam.Date.Add(def.StartTime);
+            DateTime shiftEnd = ngayLam.Date.Add(def.EndTime);
+            DateTime effectiveStart = checkIn > shiftStart ? checkIn : shiftStart;
+            DateTime effectiveEnd = checkOut < shiftEnd ? checkOut : shiftEnd;
+
+            int workedMinutes = effectiveEnd > effectiveStart
+                ? (int)Math.Round((effectiveEnd - effectiveStart).TotalMinutes)
+                : 0;
+
+            decimal salary = workedMinutes > 0 && hourlyRate > 0
+                ? Math.Round(((workedMinutes / 60m) * hourlyRate) / 1000m, 0, MidpointRounding.AwayFromZero) * 1000m
+                : 0m;
+
+            return (workedMinutes, salary);
+        }
+
+        public static string FormatDuration(int totalMinutes)
+        {
+            if (totalMinutes <= 0) return "0p";
+            int h = totalMinutes / 60;
+            int m = totalMinutes % 60;
+            return h > 0 ? $"{h}g {m:00}p" : $"{m}p";
+        }
 
         public static ShiftDefinition Resolve(string? shiftName, DateTime? referenceLocalTime = null)
         {
@@ -104,10 +157,16 @@ namespace CafeShared.Constants
                 return known;
 
             TimeSpan now = (referenceLocalTime ?? DateTime.Now).TimeOfDay;
-            if (now < new TimeSpan(12, 0, 0)) return All[0];
-            if (now < new TimeSpan(17, 0, 0)) return All[1];
-            return All[2];
+            if (now < new TimeSpan(10, 0, 0)) return All[0];
+            if (now < new TimeSpan(14, 0, 0)) return All[1];
+            if (now < new TimeSpan(18, 0, 0)) return All[2];
+            return All[3];
         }
+    }
+    public static class OrderTypes
+    {
+        public const string TaiQuan = "TaiQuan";
+        public const string MangVe = "MangVe";
     }
     public static class TableStatus
     {

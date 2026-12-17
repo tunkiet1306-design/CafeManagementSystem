@@ -9,7 +9,9 @@ namespace CafeManagementSystem.Forms.Manager
     public class UcManagerTables : UserControl
     {
         private FlowLayoutPanel flpTables = null!;
-        private PillBadge badgeFree = null!, badgeBusy = null!, badgePay = null!, badgeSupport = null!;
+        private PillBadge badgeFree = null!, badgeBusy = null!, badgePay = null!, badgeSupport = null!, badgeTakeaway = null!;
+        private bool _isRefreshing;
+        private bool _pendingRefresh;
 
         // Inspector cột phải
         private Label lblSelTitle = null!, lblSelMeta = null!, lblSelTotal = null!;
@@ -30,7 +32,6 @@ namespace CafeManagementSystem.Forms.Manager
         {
             DoubleBuffered = true;
             BuildUI();
-            Load += async (s, e) => await RefreshAsync();
             Disposed += (s, e) =>
             {
                 _blinkTimer?.Stop();
@@ -52,7 +53,7 @@ namespace CafeManagementSystem.Forms.Manager
             var hdrRight = new FlowLayoutPanel
             {
                 Dock = DockStyle.Right,
-                Width = 520,
+                Width = 650,
                 FlowDirection = FlowDirection.RightToLeft,
                 Padding = new Padding(0, 16, 18, 0),
                 BackColor = Color.Transparent,
@@ -73,8 +74,9 @@ namespace CafeManagementSystem.Forms.Manager
             badgePay = new PillBadge { Text = "Chờ TT: 0", Size = new Size(92, 30), Margin = new Padding(6, 3, 0, 0), FillColor = CafeTheme.WarningAmber };
             badgeBusy = new PillBadge { Text = "Có khách: 0", Size = new Size(100, 30), Margin = new Padding(6, 3, 0, 0), FillColor = CafeTheme.InfoBlue };
             badgeFree = new PillBadge { Text = "Trống: 0", Size = new Size(86, 30), Margin = new Padding(6, 3, 0, 0), FillColor = CafeTheme.SuccessGreen };
+            badgeTakeaway = new PillBadge { Text = "Mang về: 0", Size = new Size(102, 30), Margin = new Padding(6, 3, 0, 0), FillColor = CafeTheme.CoffeePrimary };
 
-            hdrRight.Controls.AddRange(new Control[] { btnRefresh, badgeSupport, badgePay, badgeBusy, badgeFree });
+            hdrRight.Controls.AddRange(new Control[] { btnRefresh, badgeSupport, badgePay, badgeBusy, badgeFree, badgeTakeaway });
             header.Controls.Add(hdrRight);
 
             var mainLayout = new TableLayoutPanel
@@ -286,30 +288,58 @@ namespace CafeManagementSystem.Forms.Manager
 
         public async Task RefreshAsync()
         {
-            var res = await ApiService.GetAsync<List<TableOverviewDto>>("api/tables/overview");
-            if (IsDisposed || !IsHandleCreated) return;
-            if (!res.Success || res.Data == null) return;
-
-            _tables = res.Data;
-            badgeFree.Text = $"Trống: {_tables.Count(t => t.TrangThai == TableStatus.Trong)}";
-            badgeBusy.Text = $"Có khách: {_tables.Count(t => t.TrangThai == TableStatus.DangPhucVu)}";
-            badgePay.Text = $"Chờ TT: {_tables.Count(t => t.TrangThai == TableStatus.ChoThanhToan)}";
-            badgeSupport.Text = $"Hỗ trợ: {_tables.Sum(t => t.PendingSupportCount)}";
-
-            RenderTableCards();
-
-            if (_selectedMaBan.HasValue)
+            if (_isRefreshing)
             {
-                var current = _tables.FirstOrDefault(t => t.MaBan == _selectedMaBan.Value);
-                if (current != null)
-                    await LoadSelectedTableDetailsAsync(current);
+                _pendingRefresh = true;
+                return;
+            }
+            _isRefreshing = true;
+            try
+            {
+                do
+                {
+                    _pendingRefresh = false;
+                    var overviewTask = ApiService.GetAsync<List<TableOverviewDto>>("api/tables/overview");
+                    var activeOrdersTask = ApiService.GetAsync<List<OrderDto>>("api/orders/active");
+                    await Task.WhenAll(overviewTask, activeOrdersTask);
+                    if (IsDisposed || !IsHandleCreated) return;
+
+                    var res = overviewTask.Result;
+                    if (res.Success && res.Data != null)
+                    {
+                        _tables = res.Data;
+                        badgeFree.Text = $"Trống: {_tables.Count(t => t.TrangThai == TableStatus.Trong)}";
+                        badgeBusy.Text = $"Có khách: {_tables.Count(t => t.TrangThai == TableStatus.DangPhucVu)}";
+                        badgePay.Text = $"Chờ TT: {_tables.Count(t => t.TrangThai == TableStatus.ChoThanhToan)}";
+                        badgeSupport.Text = $"Hỗ trợ: {_tables.Sum(t => t.PendingSupportCount)}";
+
+                        int takeawayCount = activeOrdersTask.Result.Success && activeOrdersTask.Result.Data != null
+                            ? activeOrdersTask.Result.Data.Count(o => o.LoaiDon == OrderTypes.MangVe || !o.MaBan.HasValue)
+                            : 0;
+                        badgeTakeaway.Text = $"Mang về: {takeawayCount}";
+
+                        RenderTableCards();
+
+                        if (_selectedMaBan.HasValue)
+                        {
+                            var current = _tables.FirstOrDefault(t => t.MaBan == _selectedMaBan.Value);
+                            if (current != null)
+                                await LoadSelectedTableDetailsAsync(current);
+                        }
+                    }
+                }
+                while (_pendingRefresh && !IsDisposed && IsHandleCreated);
+            }
+            finally
+            {
+                _isRefreshing = false;
             }
         }
 
         private void RenderTableCards()
         {
             flpTables.SuspendLayout();
-            flpTables.Controls.Clear();
+            CafeTheme.DisposeChildren(flpTables);
 
             foreach (var tb in _tables)
             {
@@ -464,7 +494,7 @@ namespace CafeManagementSystem.Forms.Manager
                 : new List<OrderDto>();
 
             flpSelOrders.SuspendLayout();
-            flpSelOrders.Controls.Clear();
+            CafeTheme.DisposeChildren(flpSelOrders);
 
             if (_selectedOrders.Count == 0)
             {
@@ -626,7 +656,7 @@ namespace CafeManagementSystem.Forms.Manager
                 string confirmMsg =
                     $"{tb.TenBan} hiện đang có {tb.ActiveOrderCount} đơn chưa thanh toán ({tb.CurrentTotal:N0} đ).\n\n" +
                     "Bạn có chắc muốn HỦY toàn bộ đơn đó (tự động hoàn kho nguyên liệu), ĐÓNG phiên máy Khách và giải phóng bàn về Trống không?";
-                if (MessageBox.Show(confirmMsg, "Xác nhận giải phóng bàn đang có đơn",
+                if (MessageBox.Show(FindForm(), confirmMsg, "Xác nhận giải phóng bàn đang có đơn",
                     MessageBoxButtons.YesNo, MessageBoxIcon.Warning) != DialogResult.Yes)
                     return;
             }

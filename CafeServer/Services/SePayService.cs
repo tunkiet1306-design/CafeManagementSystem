@@ -69,6 +69,11 @@ namespace CafeServer.Services
             return $"UITB{maBan:D2}{Random.Shared.Next(10000, 99999)}";
         }
 
+        public string GenerateTransferCodeForOrder(int maHD)
+        {
+            return $"UITMV{maHD:D4}{Random.Shared.Next(1000, 9999)}";
+        }
+
         public string BuildSePayQrImageUrl(decimal amount, string transferCode)
         {
             long vnd = (long)Math.Round(amount, 0, MidpointRounding.AwayFromZero);

@@ -13,12 +13,14 @@ namespace CafeManagementSystem.Forms.Customer
         private Label lblStatusCount = null!;
         private NotificationBellButton btnNotif = null!;
         private NotificationListDrawer pnlNotifDrawer = null!;
+        private RoundedButton btnTakeaway = null!;
         private List<TableDto> _tables = new();
         private readonly bool _allowAutoResume;
         private bool _autoResumeChecked;
         private bool _isSelectingTable;
 
         public TableDto? SelectedTable { get; private set; }
+        public bool IsTakeawaySelected { get; private set; }
         public bool StartOnTrackingTab { get; private set; }
 
         public FrmTableSelection(bool allowAutoResume = true)
@@ -27,6 +29,14 @@ namespace CafeManagementSystem.Forms.Customer
             DoubleBuffered = true;
             BuildUI();
             Load += async (s, e) => await OnFormLoadedAsync();
+            Shown += (s, e) =>
+            {
+                if (!IsDisposed)
+                {
+                    Activate();
+                    BringToFront();
+                }
+            };
             SignalRService.OnTableStatusChanged += HandleTableChanged;
             NotificationService.OnNotificationsChanged += HandleNotificationsChanged;
             FormClosed += (s, e) =>
@@ -38,7 +48,8 @@ namespace CafeManagementSystem.Forms.Customer
 
         private async Task OnFormLoadedAsync()
         {
-            await LoadTablesAsync();
+            await Task.WhenAll(LoadTablesAsync(), NotificationService.LoadHistoryAsync());
+            if (IsDisposed || !IsHandleCreated) return;
 
             // Nếu khách hàng vừa đăng nhập lại mà đã có bàn đang phục vụ/chờ thanh toán -> tự động quay lại bàn đó ở tab Theo dõi đơn
             if (_allowAutoResume && !_autoResumeChecked && AppSession.CurrentUser != null)
@@ -91,7 +102,7 @@ namespace CafeManagementSystem.Forms.Customer
             var hdrRight = new FlowLayoutPanel
             {
                 Dock = DockStyle.Right,
-                Width = 410,
+                Width = 585,
                 FlowDirection = FlowDirection.RightToLeft,
                 Padding = new Padding(0, 19, 22, 0),
                 BackColor = Color.Transparent,
@@ -101,7 +112,7 @@ namespace CafeManagementSystem.Forms.Customer
             var btnLogout = new RoundedButton
             {
                 Text = "Đăng xuất",
-                Size = new Size(105, 38),
+                Size = new Size(102, 38),
                 Margin = new Padding(10, 0, 0, 0),
                 NormalColor = CafeTheme.DangerRed,
                 HoverColor = Color.FromArgb(175, 48, 48)
@@ -111,7 +122,7 @@ namespace CafeManagementSystem.Forms.Customer
             var btnRefresh = new RoundedButton
             {
                 Text = "Làm mới",
-                Size = new Size(105, 38),
+                Size = new Size(96, 38),
                 Margin = new Padding(10, 0, 0, 0),
                 NormalColor = CafeTheme.EspressoMid,
                 HoverColor = CafeTheme.CoffeePrimary,
@@ -122,13 +133,25 @@ namespace CafeManagementSystem.Forms.Customer
 
             btnNotif = new NotificationBellButton("🔔 Thông báo")
             {
-                Size = new Size(140, 38),
-                Margin = new Padding(0),
+                Size = new Size(136, 38),
+                Margin = new Padding(10, 0, 0, 0),
                 UnreadCount = NotificationService.UnreadCount
             };
             btnNotif.Click += (s, e) => ToggleNotificationDrawer();
 
-            hdrRight.Controls.AddRange(new Control[] { btnLogout, btnRefresh, btnNotif });
+            btnTakeaway = new RoundedButton
+            {
+                Text = "🛍 Mua mang về",
+                Size = new Size(162, 38),
+                Margin = new Padding(0),
+                NormalColor = CafeTheme.CaramelAccent,
+                HoverColor = Color.FromArgb(222, 155, 102),
+                ForeColor = CafeTheme.EspressoDark,
+                Font = CafeTheme.FontBodyBold(9.4f)
+            };
+            btnTakeaway.Click += (s, e) => EnterTakeaway(startOnTrackingTab: false);
+
+            hdrRight.Controls.AddRange(new Control[] { btnLogout, btnRefresh, btnNotif, btnTakeaway });
             header.Controls.AddRange(new Control[] { lblTitle, lblUser, hdrRight });
 
             // Legend bar (Chú thích trạng thái bàn)
@@ -236,11 +259,26 @@ namespace CafeManagementSystem.Forms.Customer
 
         private async Task LoadTablesAsync()
         {
-            var res = await ApiService.GetAsync<List<TableDto>>("api/tables");
+            var tablesTask = ApiService.GetAsync<List<TableDto>>("api/tables");
+            var takeawayTask = ApiService.GetAsync<List<OrderDto>>("api/orders/my-takeaway");
+            await Task.WhenAll(tablesTask, takeawayTask);
+            if (IsDisposed || !IsHandleCreated) return;
+
+            var res = tablesTask.Result;
             if (!res.Success || res.Data == null)
             {
                 NotificationService.Push("Lỗi tải sơ đồ bàn", res.Message, NotificationKind.Warning);
                 return;
+            }
+
+            if (takeawayTask.Result.Success && takeawayTask.Result.Data != null)
+            {
+                int activeTakeaway = takeawayTask.Result.Data.Count(o =>
+                    o.TrangThaiDon != OrderStatus.DaHuy &&
+                    (o.TrangThaiDon != OrderStatus.DaThanhToan || !o.DaPhaCheXong));
+                btnTakeaway.Text = activeTakeaway > 0
+                    ? $"🛍 Mang về ({activeTakeaway} đơn)"
+                    : "🛍 Mua mang về";
             }
 
             _tables = res.Data;
@@ -266,12 +304,7 @@ namespace CafeManagementSystem.Forms.Customer
         private void RenderTables()
         {
             flpTables.SuspendLayout();
-            while (flpTables.Controls.Count > 0)
-            {
-                var old = flpTables.Controls[0];
-                flpTables.Controls.RemoveAt(0);
-                old.Dispose();
-            }
+            CafeTheme.DisposeChildren(flpTables);
 
             int trong = _tables.Count(t => t.TrangThai == TableStatus.Trong);
             lblStatusCount.Text = $"Tổng {_tables.Count} bàn  •  Còn trống: {trong} bàn";
@@ -412,7 +445,17 @@ namespace CafeManagementSystem.Forms.Customer
 
         private void EnterTable(TableDto table, bool startOnTrackingTab)
         {
+            IsTakeawaySelected = false;
             SelectedTable = table;
+            StartOnTrackingTab = startOnTrackingTab;
+            DialogResult = DialogResult.OK;
+            Close();
+        }
+
+        private void EnterTakeaway(bool startOnTrackingTab)
+        {
+            IsTakeawaySelected = true;
+            SelectedTable = null;
             StartOnTrackingTab = startOnTrackingTab;
             DialogResult = DialogResult.OK;
             Close();
