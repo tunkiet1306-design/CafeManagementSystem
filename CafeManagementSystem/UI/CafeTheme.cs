@@ -38,13 +38,16 @@ namespace CafeManagementSystem.UI
         public static GraphicsPath CreateRoundedPath(Rectangle rect, int radius)
         {
             var path = new GraphicsPath();
-            if (radius <= 0)
+            if (rect.Width <= 0 || rect.Height <= 0)
+                return path;
+
+            int d = Math.Min(radius * 2, Math.Min(rect.Width, rect.Height));
+            if (radius <= 0 || d <= 0)
             {
                 path.AddRectangle(rect);
                 return path;
             }
 
-            int d = Math.Min(radius * 2, Math.Min(rect.Width, rect.Height));
             path.AddArc(rect.X, rect.Y, d, d, 180, 90);
             path.AddArc(rect.Right - d, rect.Y, d, d, 270, 90);
             path.AddArc(rect.Right - d, rect.Bottom - d, d, d, 0, 90);

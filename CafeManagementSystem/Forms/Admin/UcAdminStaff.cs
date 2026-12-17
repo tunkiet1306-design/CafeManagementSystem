@@ -38,6 +38,7 @@ namespace CafeManagementSystem.Forms.Admin
         private Bitmap? _checkInPhotoBmp;
         private Bitmap? _checkOutPhotoBmp;
         private DateTime _lastKnownToday = DateTime.Today;
+        private readonly ToolTip _attToolTip = new();
 
         private sealed record RoleOption(int RoleId, string Label, string DefaultTitle, decimal DefaultShiftSalary)
         {
@@ -69,6 +70,7 @@ namespace CafeManagementSystem.Forms.Admin
                 _checkInPhotoBmp = null;
                 _checkOutPhotoBmp?.Dispose();
                 _checkOutPhotoBmp = null;
+                _attToolTip.Dispose();
             };
         }
 
@@ -177,8 +179,8 @@ namespace CafeManagementSystem.Forms.Admin
                 RowCount = 1,
                 BackColor = CafeTheme.CreamBg
             };
-            host.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 64f));
-            host.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 36f));
+            host.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 60f));
+            host.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 40f));
 
             // LEFT: Bảng nhân viên
             var leftCard = new RoundedPanel
@@ -224,14 +226,19 @@ namespace CafeManagementSystem.Forms.Admin
             filterBar.Controls.AddRange(new Control[] { txtSearch, btnRefresh, badgeWrap });
 
             dgvStaff = AdminUiHelper.CreateFlatGrid();
-            dgvStaff.Columns.Add(new DataGridViewTextBoxColumn { Name = "MaNV", HeaderText = "Mã", FillWeight = 7 });
-            dgvStaff.Columns.Add(new DataGridViewTextBoxColumn { Name = "HoTen", HeaderText = "Họ tên", FillWeight = 22 });
-            dgvStaff.Columns.Add(new DataGridViewTextBoxColumn { Name = "Username", HeaderText = "Username", FillWeight = 13 });
-            dgvStaff.Columns.Add(new DataGridViewTextBoxColumn { Name = "SDT", HeaderText = "SĐT", FillWeight = 14 });
-            dgvStaff.Columns.Add(new DataGridViewTextBoxColumn { Name = "ChucVu", HeaderText = "Chức vụ", FillWeight = 12 });
-            dgvStaff.Columns.Add(new DataGridViewTextBoxColumn { Name = "CaLamViec", HeaderText = "Ca làm", FillWeight = 11 });
+            dgvStaff.ColumnHeadersDefaultCellStyle.Padding = new Padding(4, 0, 4, 0);
+            dgvStaff.ColumnHeadersDefaultCellStyle.Font = CafeTheme.FontBodyBold(8.8f);
+            dgvStaff.DefaultCellStyle.Padding = new Padding(4, 3, 4, 3);
+            dgvStaff.DefaultCellStyle.Font = CafeTheme.FontBody(8.8f);
+            dgvStaff.AlternatingRowsDefaultCellStyle.Padding = new Padding(4, 3, 4, 3);
+            dgvStaff.Columns.Add(new DataGridViewTextBoxColumn { Name = "MaNV", HeaderText = "Mã", FillWeight = 8 });
+            dgvStaff.Columns.Add(new DataGridViewTextBoxColumn { Name = "HoTen", HeaderText = "Họ tên", FillWeight = 20 });
+            dgvStaff.Columns.Add(new DataGridViewTextBoxColumn { Name = "Username", HeaderText = "Tài khoản", FillWeight = 15 });
+            dgvStaff.Columns.Add(new DataGridViewTextBoxColumn { Name = "SDT", HeaderText = "SĐT", FillWeight = 13 });
+            dgvStaff.Columns.Add(new DataGridViewTextBoxColumn { Name = "ChucVu", HeaderText = "Chức vụ", FillWeight = 13 });
+            dgvStaff.Columns.Add(new DataGridViewTextBoxColumn { Name = "CaLamViec", HeaderText = "Ca làm", FillWeight = 12 });
             dgvStaff.Columns.Add(new DataGridViewTextBoxColumn { Name = "LuongTheoCa", HeaderText = "Lương/ca", FillWeight = 13 });
-            dgvStaff.Columns.Add(new DataGridViewTextBoxColumn { Name = "TrangThai", HeaderText = "Trạng thái", FillWeight = 17 });
+            dgvStaff.Columns.Add(new DataGridViewTextBoxColumn { Name = "TrangThai", HeaderText = "Trạng thái", FillWeight = 18 });
             dgvStaff.SelectionChanged += DgvStaff_SelectionChanged;
             dgvStaff.CellFormatting += DgvStaff_CellFormatting;
 
@@ -262,33 +269,33 @@ namespace CafeManagementSystem.Forms.Admin
             };
             rightCard.Controls.Add(lblFormTitle);
 
-            int fx = 16, fw = 340, fy = 46;
+            int fx = 16, fw = 340, fy = 42;
             rightCard.Controls.Add(AdminUiHelper.CreateFieldLabel("Họ và tên *", fx, fy));
-            txtHoTen = new ModernTextBox { Location = new Point(fx, fy + 22), Size = new Size(fw, 38), Placeholder = "VD: Nguyễn Văn A" };
+            txtHoTen = new ModernTextBox { Location = new Point(fx, fy + 20), Size = new Size(fw, 36), Placeholder = "VD: Nguyễn Văn A" };
             rightCard.Controls.Add(txtHoTen);
 
-            fy += 66;
+            fy += 60;
             rightCard.Controls.Add(AdminUiHelper.CreateFieldLabel("Số điện thoại *", fx, fy));
-            txtSdt = new ModernTextBox { Location = new Point(fx, fy + 22), Size = new Size(162, 38), Placeholder = "090xxxxxxx" };
+            txtSdt = new ModernTextBox { Location = new Point(fx, fy + 20), Size = new Size(162, 36), Placeholder = "090xxxxxxx" };
 
             rightCard.Controls.Add(AdminUiHelper.CreateFieldLabel("Ca làm mặc định", fx + 174, fy));
-            cboCaLamViec = AdminUiHelper.CreateStyledComboBox(fx + 174, fy + 26, 166);
+            cboCaLamViec = AdminUiHelper.CreateStyledComboBox(fx + 174, fy + 23, 166);
             ResetShiftComboItems();
             rightCard.Controls.AddRange(new Control[] { txtSdt, cboCaLamViec });
 
-            fy += 66;
+            fy += 60;
             rightCard.Controls.Add(AdminUiHelper.CreateFieldLabel("Tên đăng nhập (Username) *", fx, fy));
-            txtUsername = new ModernTextBox { Location = new Point(fx, fy + 22), Size = new Size(fw, 38), Placeholder = "VD: thungan2" };
+            txtUsername = new ModernTextBox { Location = new Point(fx, fy + 20), Size = new Size(fw, 36), Placeholder = "VD: thungan2" };
             rightCard.Controls.Add(txtUsername);
 
-            fy += 66;
+            fy += 60;
             rightCard.Controls.Add(AdminUiHelper.CreateFieldLabel("Mật khẩu (bỏ trống khi sửa nếu không đổi)", fx, fy));
-            txtPassword = new ModernTextBox { Location = new Point(fx, fy + 22), Size = new Size(fw, 38), Placeholder = "Nhập mật khẩu >= 4 ký tự", IsPassword = true };
+            txtPassword = new ModernTextBox { Location = new Point(fx, fy + 20), Size = new Size(fw, 36), Placeholder = "Nhập mật khẩu >= 4 ký tự", IsPassword = true };
             rightCard.Controls.Add(txtPassword);
 
-            fy += 66;
+            fy += 60;
             rightCard.Controls.Add(AdminUiHelper.CreateFieldLabel("Vai trò hệ thống *", fx, fy));
-            cboRole = AdminUiHelper.CreateStyledComboBox(fx, fy + 24, 185);
+            cboRole = AdminUiHelper.CreateStyledComboBox(fx, fy + 22, 185);
             cboRole.Items.AddRange(RoleOptions);
             cboRole.SelectedIndex = 1;
             cboRole.SelectedIndexChanged += (s, e) =>
@@ -301,28 +308,28 @@ namespace CafeManagementSystem.Forms.Admin
             };
 
             rightCard.Controls.Add(AdminUiHelper.CreateFieldLabel("Chức vụ", fx + 195, fy));
-            txtChucVu = new ModernTextBox { Location = new Point(fx + 195, fy + 20), Size = new Size(145, 38), Placeholder = "Thu ngân" };
+            txtChucVu = new ModernTextBox { Location = new Point(fx + 195, fy + 19), Size = new Size(145, 36), Placeholder = "Thu ngân" };
             txtChucVu.Value = "Thu ngân";
             rightCard.Controls.AddRange(new Control[] { cboRole, txtChucVu });
 
-            fy += 66;
+            fy += 60;
             rightCard.Controls.Add(AdminUiHelper.CreateFieldLabel("Lương theo ca (VNĐ / ca làm) *", fx, fy));
-            txtLuongTheoCa = new ModernTextBox { Location = new Point(fx, fy + 22), Size = new Size(fw, 38), Placeholder = "VD: 200000" };
+            txtLuongTheoCa = new ModernTextBox { Location = new Point(fx, fy + 20), Size = new Size(fw, 36), Placeholder = "VD: 200000" };
             txtLuongTheoCa.Value = "200000";
             rightCard.Controls.Add(txtLuongTheoCa);
 
-            fy += 68;
-            var btnAdd = new RoundedButton { Text = "Thêm mới", Location = new Point(fx, fy), Size = new Size(108, 38), NormalColor = CafeTheme.SuccessGreen, HoverColor = CafeTheme.SuccessHover };
+            fy += 62;
+            var btnAdd = new RoundedButton { Text = "Thêm mới", Location = new Point(fx, fy), Size = new Size(108, 36), NormalColor = CafeTheme.SuccessGreen, HoverColor = CafeTheme.SuccessHover };
             btnAdd.Click += async (s, e) => await SaveStaffAsync(isNew: true);
 
-            var btnSave = new RoundedButton { Text = "Lưu sửa", Location = new Point(fx + 116, fy), Size = new Size(108, 38), NormalColor = CafeTheme.CoffeePrimary, HoverColor = CafeTheme.CoffeeHover };
+            var btnSave = new RoundedButton { Text = "Lưu sửa", Location = new Point(fx + 116, fy), Size = new Size(108, 36), NormalColor = CafeTheme.CoffeePrimary, HoverColor = CafeTheme.CoffeeHover };
             btnSave.Click += async (s, e) => await SaveStaffAsync(isNew: false);
 
             var btnClear = new RoundedButton
             {
                 Text = "Làm mới",
                 Location = new Point(fx + 232, fy),
-                Size = new Size(108, 38),
+                Size = new Size(108, 36),
                 NormalColor = CafeTheme.CreamBg,
                 HoverColor = Color.FromArgb(236, 228, 218),
                 ForeColor = CafeTheme.TextPrimary,
@@ -331,12 +338,12 @@ namespace CafeManagementSystem.Forms.Admin
             };
             btnClear.Click += (s, e) => ClearForm();
 
-            fy += 46;
+            fy += 42;
             btnToggleLock = new RoundedButton
             {
                 Text = "Khóa / Mở tài khoản",
                 Location = new Point(fx, fy),
-                Size = new Size(192, 38),
+                Size = new Size(192, 36),
                 NormalColor = CafeTheme.WarningAmber,
                 HoverColor = Color.FromArgb(185, 108, 32)
             };
@@ -346,20 +353,20 @@ namespace CafeManagementSystem.Forms.Admin
             {
                 Text = "Xóa nhân viên",
                 Location = new Point(fx + 202, fy),
-                Size = new Size(138, 38),
+                Size = new Size(138, 36),
                 NormalColor = CafeTheme.DangerRed,
                 HoverColor = Color.FromArgb(175, 48, 48)
             };
             btnDelete.Click += async (s, e) => await DeleteStaffAsync();
 
-            fy += 48;
+            fy += 40;
             var lblHint = new Label
             {
                 Text = "• Trạng thái 'Đang hoạt động' / 'Đang trong ca' tự động cập nhật theo phiên đăng nhập thực tế (khi nhân viên đăng xuất sẽ chuyển sang 'Không hoạt động').",
-                Font = CafeTheme.FontSmall(8.2f),
+                Font = CafeTheme.FontSmall(8f),
                 ForeColor = CafeTheme.TextSecondary,
                 Location = new Point(fx, fy),
-                Size = new Size(fw, 46)
+                Size = new Size(fw, 52)
             };
 
             rightCard.Controls.AddRange(new Control[] { btnAdd, btnSave, btnClear, btnToggleLock, btnDelete, lblHint });
@@ -471,13 +478,18 @@ namespace CafeManagementSystem.Forms.Admin
             });
 
             dgvAttendance = AdminUiHelper.CreateFlatGrid();
+            dgvAttendance.ColumnHeadersDefaultCellStyle.Padding = new Padding(4, 0, 4, 0);
+            dgvAttendance.ColumnHeadersDefaultCellStyle.Font = CafeTheme.FontBodyBold(8.8f);
+            dgvAttendance.DefaultCellStyle.Padding = new Padding(4, 3, 4, 3);
+            dgvAttendance.DefaultCellStyle.Font = CafeTheme.FontBody(8.8f);
+            dgvAttendance.AlternatingRowsDefaultCellStyle.Padding = new Padding(4, 3, 4, 3);
             dgvAttendance.Columns.Add(new DataGridViewTextBoxColumn { Name = "MaChamCong", HeaderText = "Mã", FillWeight = 7 });
             dgvAttendance.Columns.Add(new DataGridViewTextBoxColumn { Name = "NgayLam", HeaderText = "Ngày", FillWeight = 13 });
-            dgvAttendance.Columns.Add(new DataGridViewTextBoxColumn { Name = "HoTen", HeaderText = "Nhân viên", FillWeight = 20 });
-            dgvAttendance.Columns.Add(new DataGridViewTextBoxColumn { Name = "TenCa", HeaderText = "Ca làm", FillWeight = 12 });
-            dgvAttendance.Columns.Add(new DataGridViewTextBoxColumn { Name = "CheckIn", HeaderText = "Vô ca (Đánh giá)", FillWeight = 20 });
+            dgvAttendance.Columns.Add(new DataGridViewTextBoxColumn { Name = "HoTen", HeaderText = "Nhân viên", FillWeight = 18 });
+            dgvAttendance.Columns.Add(new DataGridViewTextBoxColumn { Name = "TenCa", HeaderText = "Ca", FillWeight = 11 });
+            dgvAttendance.Columns.Add(new DataGridViewTextBoxColumn { Name = "CheckIn", HeaderText = "Vô ca", FillWeight = 19 });
             dgvAttendance.Columns.Add(new DataGridViewTextBoxColumn { Name = "CheckOut", HeaderText = "Tan ca", FillWeight = 14 });
-            dgvAttendance.Columns.Add(new DataGridViewTextBoxColumn { Name = "LuongCa", HeaderText = "Lương ca", FillWeight = 12 });
+            dgvAttendance.Columns.Add(new DataGridViewTextBoxColumn { Name = "LuongCa", HeaderText = "Lương", FillWeight = 11 });
             dgvAttendance.Columns.Add(new DataGridViewTextBoxColumn { Name = "TienThuong", HeaderText = "Thưởng", FillWeight = 11 });
             dgvAttendance.SelectionChanged += DgvAttendance_SelectionChanged;
             dgvAttendance.CellFormatting += DgvAttendance_CellFormatting;
@@ -487,11 +499,11 @@ namespace CafeManagementSystem.Forms.Admin
             leftCard.Controls.Add(attWrap);
             attWrap.BringToFront();
 
-            // Right: Photo inspector & Bonus editor
+            // Right: Photo inspector & Bonus editor (compact & dynamically fitted to eliminate horizontal scroll and keep action buttons visible)
             var rightCard = new RoundedPanel
             {
                 Dock = DockStyle.Fill,
-                Padding = new Padding(16),
+                Padding = new Padding(14, 12, 14, 12),
                 BorderRadius = 14,
                 FillColor = Color.White,
                 BorderColor = CafeTheme.BorderNormal,
@@ -501,72 +513,96 @@ namespace CafeManagementSystem.Forms.Admin
             lblAttTitle = new Label
             {
                 Text = "CHỌN MỘT CA LÀM ĐỂ XEM ẢNH KHUÔN MẶT",
-                Font = CafeTheme.FontSubHeading(10.2f),
+                Font = CafeTheme.FontSubHeading(10f),
                 ForeColor = CafeTheme.CoffeePrimary,
-                Location = new Point(16, 14),
-                Size = new Size(380, 24)
+                Location = new Point(14, 10),
+                Size = new Size(364, 22),
+                AutoEllipsis = true,
+                UseMnemonic = false
             };
             lblAttMeta = new Label
             {
-                Text = "Ảnh chụp nhận diện khuôn mặt và giờ check-in/out giúp Quản lý tham khảo kiểm tra đi sớm/trễ để thưởng cuối tháng (không tính lương theo giờ).",
-                Font = CafeTheme.FontSmall(8.4f),
+                Text = "Ảnh chụp khuôn mặt và giờ check-in/out giúp Quản lý tham khảo kiểm tra đi sớm/trễ để thưởng cuối tháng (không tính lương theo giờ).",
+                Font = CafeTheme.FontSmall(8.2f),
                 ForeColor = CafeTheme.TextSecondary,
-                Location = new Point(16, 40),
-                Size = new Size(380, 38)
+                Location = new Point(14, 34),
+                Size = new Size(364, 34),
+                AutoEllipsis = true,
+                UseMnemonic = false
             };
 
             // 2 khung ảnh khuôn mặt cạnh nhau
             var photoGrid = new TableLayoutPanel
             {
-                Location = new Point(16, 86),
-                Size = new Size(384, 210),
+                Location = new Point(14, 72),
+                Size = new Size(364, 174),
                 ColumnCount = 2,
                 RowCount = 2,
                 BackColor = Color.Transparent
             };
             photoGrid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50f));
             photoGrid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50f));
-            photoGrid.RowStyles.Add(new RowStyle(SizeType.Absolute, 26f));
+            photoGrid.RowStyles.Add(new RowStyle(SizeType.Absolute, 32f));
             photoGrid.RowStyles.Add(new RowStyle(SizeType.Percent, 100f));
 
-            lblCheckInCaption = new Label { Text = "Ảnh Check-in (Vô ca)", Dock = DockStyle.Fill, Font = CafeTheme.FontBodyBold(8.6f), ForeColor = CafeTheme.EspressoDark, TextAlign = ContentAlignment.MiddleCenter };
-            lblCheckOutCaption = new Label { Text = "Ảnh Check-out (Tan ca)", Dock = DockStyle.Fill, Font = CafeTheme.FontBodyBold(8.6f), ForeColor = CafeTheme.EspressoDark, TextAlign = ContentAlignment.MiddleCenter };
+            lblCheckInCaption = new Label
+            {
+                Text = "Ảnh Check-in (Vô ca)",
+                Dock = DockStyle.Fill,
+                Font = CafeTheme.FontBodyBold(8.2f),
+                ForeColor = CafeTheme.EspressoDark,
+                TextAlign = ContentAlignment.MiddleCenter,
+                AutoEllipsis = true,
+                UseMnemonic = false
+            };
+            lblCheckOutCaption = new Label
+            {
+                Text = "Ảnh Check-out (Tan ca)",
+                Dock = DockStyle.Fill,
+                Font = CafeTheme.FontBodyBold(8.2f),
+                ForeColor = CafeTheme.EspressoDark,
+                TextAlign = ContentAlignment.MiddleCenter,
+                AutoEllipsis = true,
+                UseMnemonic = false
+            };
 
-            picCheckIn = new PictureBox { Dock = DockStyle.Fill, Margin = new Padding(0, 2, 6, 2), BackColor = CafeTheme.SoftInputBg, BorderStyle = BorderStyle.FixedSingle, SizeMode = PictureBoxSizeMode.Zoom };
-            picCheckOut = new PictureBox { Dock = DockStyle.Fill, Margin = new Padding(6, 2, 0, 2), BackColor = CafeTheme.SoftInputBg, BorderStyle = BorderStyle.FixedSingle, SizeMode = PictureBoxSizeMode.Zoom };
+            picCheckIn = new PictureBox { Dock = DockStyle.Fill, Margin = new Padding(0, 2, 5, 2), BackColor = CafeTheme.SoftInputBg, BorderStyle = BorderStyle.FixedSingle, SizeMode = PictureBoxSizeMode.Zoom };
+            picCheckOut = new PictureBox { Dock = DockStyle.Fill, Margin = new Padding(5, 2, 0, 2), BackColor = CafeTheme.SoftInputBg, BorderStyle = BorderStyle.FixedSingle, SizeMode = PictureBoxSizeMode.Zoom };
 
             photoGrid.Controls.Add(lblCheckInCaption, 0, 0);
             photoGrid.Controls.Add(lblCheckOutCaption, 1, 0);
             photoGrid.Controls.Add(picCheckIn, 0, 1);
             photoGrid.Controls.Add(picCheckOut, 1, 1);
 
-            int by = 310;
-            rightCard.Controls.Add(AdminUiHelper.CreateFieldLabel("Xét thưởng chuyên cần cho ca này (VNĐ)", 16, by));
-            txtBonus = new ModernTextBox { Location = new Point(16, by + 22), Size = new Size(384, 38), Placeholder = "VD: 20000 (hoặc 0 nếu chưa thưởng)" };
-            by += 68;
+            int by = 254;
+            var lblBonusTitle = AdminUiHelper.CreateFieldLabel("Xét thưởng chuyên cần cho ca này (VNĐ)", 14, by);
+            rightCard.Controls.Add(lblBonusTitle);
+            txtBonus = new ModernTextBox { Location = new Point(14, by + 20), Size = new Size(364, 34), Placeholder = "VD: 20000 (hoặc 0 nếu chưa thưởng)" };
+            by += 60;
 
-            rightCard.Controls.Add(AdminUiHelper.CreateFieldLabel("Ghi chú quản lý (tham khảo thưởng cuối tháng)", 16, by));
-            txtBonusNote = new ModernTextBox { Location = new Point(16, by + 22), Size = new Size(384, 38), Placeholder = "VD: Đi sớm 10 phút, thưởng chuyên cần..." };
-            by += 72;
+            var lblBonusNoteTitle = AdminUiHelper.CreateFieldLabel("Ghi chú quản lý (tham khảo thưởng cuối tháng)", 14, by);
+            rightCard.Controls.Add(lblBonusNoteTitle);
+            txtBonusNote = new ModernTextBox { Location = new Point(14, by + 20), Size = new Size(364, 34), Placeholder = "VD: Đi sớm 10 phút, thưởng chuyên cần..." };
+            by += 62;
 
             btnSaveBonus = new RoundedButton
             {
                 Text = "LƯU THƯỞNG & GHI CHÚ",
-                Location = new Point(16, by),
-                Size = new Size(384, 42),
+                Location = new Point(14, by),
+                Size = new Size(364, 38),
                 NormalColor = CafeTheme.SuccessGreen,
                 HoverColor = CafeTheme.SuccessHover,
-                Font = CafeTheme.FontBodyBold(9.5f),
+                Font = CafeTheme.FontBodyBold(9.2f),
                 Enabled = false
             };
             btnSaveBonus.Click += async (s, e) => await SaveBonusAsync();
-            by += 50;
+            by += 44;
 
             btnForceCheckOut = new RoundedButton
             {
                 Text = "Đóng ca hộ",
-                Location = new Point(16, by),
-                Size = new Size(186, 38),
+                Location = new Point(14, by),
+                Size = new Size(177, 36),
                 NormalColor = CafeTheme.WarningAmber,
                 HoverColor = Color.FromArgb(185, 108, 32),
                 Font = CafeTheme.FontBodyBold(9f),
@@ -577,8 +613,8 @@ namespace CafeManagementSystem.Forms.Admin
             btnDeleteShift = new RoundedButton
             {
                 Text = "Hủy ca nhầm",
-                Location = new Point(214, by),
-                Size = new Size(186, 38),
+                Location = new Point(201, by),
+                Size = new Size(177, 36),
                 NormalColor = CafeTheme.DangerRed,
                 HoverColor = Color.FromArgb(175, 48, 48),
                 Font = CafeTheme.FontBodyBold(9f),
@@ -587,6 +623,27 @@ namespace CafeManagementSystem.Forms.Admin
             btnDeleteShift.Click += async (s, e) => await DeleteSelectedShiftAsync();
 
             rightCard.Controls.AddRange(new Control[] { lblAttTitle, lblAttMeta, photoGrid, txtBonus, txtBonusNote, btnSaveBonus, btnForceCheckOut, btnDeleteShift });
+
+            void LayoutAttendanceRightCard()
+            {
+                int padX = CafeTheme.Scale(rightCard, 14);
+                int gap = CafeTheme.Scale(rightCard, 10);
+                int availW = rightCard.ClientSize.Width - (padX * 2);
+                int targetW = Math.Max(CafeTheme.Scale(rightCard, 260), availW);
+                lblAttTitle.Width = targetW;
+                lblAttMeta.Width = targetW;
+                photoGrid.Width = targetW;
+                txtBonus.Width = targetW;
+                txtBonusNote.Width = targetW;
+                btnSaveBonus.Width = targetW;
+                int halfW = Math.Max(CafeTheme.Scale(rightCard, 100), (targetW - gap) / 2);
+                btnForceCheckOut.Location = new Point(padX, btnForceCheckOut.Top);
+                btnForceCheckOut.Width = halfW;
+                btnDeleteShift.Location = new Point(padX + halfW + gap, btnDeleteShift.Top);
+                btnDeleteShift.Width = targetW - halfW - gap;
+            }
+            rightCard.SizeChanged += (s, e) => LayoutAttendanceRightCard();
+            rightCard.Layout += (s, e) => LayoutAttendanceRightCard();
 
             mainGrid.Controls.Add(leftCard, 0, 0);
             mainGrid.Controls.Add(rightCard, 1, 0);
@@ -987,6 +1044,8 @@ namespace CafeManagementSystem.Forms.Admin
             lblCheckOutCaption.Text = item.ThoiGianCheckOut.HasValue
                 ? $"Tan ca {item.ThoiGianCheckOut.Value:HH:mm} ({item.TrangThaiCheckOut})"
                 : "Chưa check-out";
+            _attToolTip.SetToolTip(lblCheckInCaption, lblCheckInCaption.Text);
+            _attToolTip.SetToolTip(lblCheckOutCaption, lblCheckOutCaption.Text);
 
             txtBonus.Value = item.TienThuong.ToString("0");
             txtBonusNote.Value = item.GhiChuQuanLy ?? string.Empty;

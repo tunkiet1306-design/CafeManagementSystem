@@ -80,12 +80,13 @@ namespace CafeManagementSystem.Forms.Manager
             var pnlBrand = new Panel
             {
                 Dock = DockStyle.Top,
-                Height = 232,
+                Height = 196,
                 BackColor = Color.Transparent
             };
             pnlBrand.Paint += (s, e) =>
             {
-                CafeTheme.DrawCoffeeLogo(e.Graphics, 18, 14, 46);
+                if (pnlBrand.ClientRectangle.Width <= 36 || pnlBrand.ClientRectangle.Height <= 2) return;
+                CafeTheme.DrawCoffeeLogo(e.Graphics, 18, 12, 44);
                 using var pen = new Pen(Color.FromArgb(65, 255, 255, 255), 1f);
                 e.Graphics.DrawLine(pen, 18, pnlBrand.Height - 1, pnlBrand.Width - 18, pnlBrand.Height - 1);
             };
@@ -96,7 +97,7 @@ namespace CafeManagementSystem.Forms.Manager
                 Font = new Font("Segoe UI", 12.5f, FontStyle.Bold),
                 ForeColor = Color.White,
                 BackColor = Color.Transparent,
-                Location = new Point(72, 16),
+                Location = new Point(70, 13),
                 AutoSize = true
             });
             pnlBrand.Controls.Add(new Label
@@ -105,15 +106,15 @@ namespace CafeManagementSystem.Forms.Manager
                 Font = CafeTheme.FontSmall(8.5f),
                 ForeColor = CafeTheme.CaramelAccent,
                 BackColor = Color.Transparent,
-                Location = new Point(73, 40),
+                Location = new Point(71, 36),
                 AutoSize = true
             });
 
             // User profile mini-card
             var pnlUser = new RoundedPanel
             {
-                Location = new Point(16, 72),
-                Size = new Size(216, 54),
+                Location = new Point(16, 64),
+                Size = new Size(216, 48),
                 BorderRadius = 10,
                 FillColor = Color.FromArgb(58, 39, 30),
                 BorderColor = Color.FromArgb(95, 68, 55)
@@ -122,21 +123,23 @@ namespace CafeManagementSystem.Forms.Manager
             {
                 Text = user.FullName,
                 UseMnemonic = false,
-                Font = CafeTheme.FontBodyBold(9.5f),
+                Font = CafeTheme.FontBodyBold(9.3f),
                 ForeColor = Color.White,
                 BackColor = Color.Transparent,
-                Location = new Point(12, 7),
-                Size = new Size(192, 20)
+                Location = new Point(12, 5),
+                Size = new Size(192, 19),
+                AutoEllipsis = true
             });
             pnlUser.Controls.Add(new Label
             {
                 Text = isAdmin ? "Quản lý cửa hàng" : "Thu ngân ca trực",
                 UseMnemonic = false,
-                Font = CafeTheme.FontSmall(8.2f),
+                Font = CafeTheme.FontSmall(8.1f),
                 ForeColor = CafeTheme.CaramelAccent,
                 BackColor = Color.Transparent,
-                Location = new Point(12, 28),
-                Size = new Size(192, 18)
+                Location = new Point(12, 24),
+                Size = new Size(192, 17),
+                AutoEllipsis = true
             });
             pnlBrand.Controls.Add(pnlUser);
 
@@ -144,8 +147,8 @@ namespace CafeManagementSystem.Forms.Manager
             btnShiftAction = new RoundedButton
             {
                 Text = "✓ Xác nhận vô ca",
-                Location = new Point(16, 134),
-                Size = new Size(216, 38),
+                Location = new Point(16, 116),
+                Size = new Size(216, 33),
                 BorderRadius = 9,
                 NormalColor = CafeTheme.SuccessGreen,
                 HoverColor = CafeTheme.SuccessHover,
@@ -157,8 +160,8 @@ namespace CafeManagementSystem.Forms.Manager
             // Nút mở Danh sách thông báo (thay cho popup/toast)
             btnNotif = new NotificationBellButton("🔔 Danh sách thông báo")
             {
-                Location = new Point(16, 180),
-                Size = new Size(216, 38),
+                Location = new Point(16, 154),
+                Size = new Size(216, 33),
                 UnreadCount = NotificationService.UnreadCount
             };
             btnNotif.Click += (s, e) => ToggleNotificationDrawer();
@@ -168,12 +171,13 @@ namespace CafeManagementSystem.Forms.Manager
             var pnlBottom = new Panel
             {
                 Dock = DockStyle.Bottom,
-                Height = 122,
+                Height = 104,
                 BackColor = Color.Transparent,
-                Padding = new Padding(16, 8, 16, 14)
+                Padding = new Padding(16, 6, 16, 10)
             };
             pnlBottom.Paint += (s, e) =>
             {
+                if (pnlBottom.Width <= 36 || pnlBottom.Height <= 2) return;
                 using var pen = new Pen(Color.FromArgb(55, 255, 255, 255), 1f);
                 e.Graphics.DrawLine(pen, 18, 1, pnlBottom.Width - 18, 1);
             };
@@ -182,31 +186,31 @@ namespace CafeManagementSystem.Forms.Manager
             {
                 Text = SignalRService.IsConnected ? "● Đang trực tuyến" : "● Mất kết nối",
                 FillColor = SignalRService.IsConnected ? CafeTheme.SuccessGreen : CafeTheme.DangerRed,
-                Location = new Point(16, 12),
-                Size = new Size(216, 26),
-                Font = CafeTheme.FontSmall(8.4f)
+                Location = new Point(16, 10),
+                Size = new Size(216, 24),
+                Font = CafeTheme.FontSmall(8.2f)
             };
 
             lblClock = new Label
             {
                 Text = DateTime.Now.ToString("HH:mm:ss  •  dd/MM/yyyy"),
-                Font = CafeTheme.FontSmall(8.5f),
+                Font = CafeTheme.FontSmall(8.3f),
                 ForeColor = Color.FromArgb(205, 190, 178),
                 BackColor = Color.Transparent,
                 TextAlign = ContentAlignment.MiddleCenter,
-                Location = new Point(16, 44),
-                Size = new Size(216, 20)
+                Location = new Point(16, 38),
+                Size = new Size(216, 18)
             };
 
             var btnLogout = new RoundedButton
             {
                 Text = "Đăng xuất ca làm",
-                Location = new Point(16, 70),
-                Size = new Size(216, 38),
+                Location = new Point(16, 60),
+                Size = new Size(216, 35),
                 BorderRadius = 9,
                 NormalColor = CafeTheme.DangerRed,
                 HoverColor = Color.FromArgb(175, 48, 48),
-                Font = CafeTheme.FontBodyBold(9.3f)
+                Font = CafeTheme.FontBodyBold(9.2f)
             };
             btnLogout.Click += (s, e) => Close();
 
@@ -219,7 +223,7 @@ namespace CafeManagementSystem.Forms.Manager
                 AutoScroll = true,
                 FlowDirection = FlowDirection.TopDown,
                 WrapContents = false,
-                Padding = new Padding(14, 12, 14, 10),
+                Padding = new Padding(14, 8, 14, 6),
                 BackColor = Color.Transparent
             };
 
@@ -241,8 +245,8 @@ namespace CafeManagementSystem.Forms.Manager
                 var btnOpenKds = new RoundedButton
                 {
                     Text = "Mở màn hình Quầy pha chế",
-                    Size = new Size(220, 38),
-                    Margin = new Padding(0, 4, 0, 4),
+                    Size = new Size(216, 34),
+                    Margin = new Padding(0, 3, 0, 4),
                     BorderRadius = 9,
                     NormalColor = Color.FromArgb(74, 49, 36),
                     HoverColor = CafeTheme.CoffeePrimary,
@@ -337,6 +341,9 @@ namespace CafeManagementSystem.Forms.Manager
 
         private void PnlSidebar_Paint(object? sender, PaintEventArgs e)
         {
+            if (pnlSidebar.ClientRectangle.Width <= 0 || pnlSidebar.ClientRectangle.Height <= 0)
+                return;
+
             using var grad = new LinearGradientBrush(
                 pnlSidebar.ClientRectangle,
                 CafeTheme.EspressoDark,
@@ -348,19 +355,19 @@ namespace CafeManagementSystem.Forms.Manager
         private static Label CreateNavSectionLabel(string text) => new()
         {
             Text = text,
-            Font = new Font("Segoe UI", 8f, FontStyle.Bold),
+            Font = new Font("Segoe UI", 7.8f, FontStyle.Bold),
             ForeColor = CafeTheme.CaramelAccent,
             BackColor = Color.Transparent,
-            Size = new Size(216, 22),
-            Margin = new Padding(4, 12, 0, 4)
+            Size = new Size(216, 18),
+            Margin = new Padding(4, 5, 0, 1)
         };
 
         private NavButton CreateNavItem(string key, string label)
         {
             var btn = new NavButton(label)
             {
-                Size = new Size(216, 42),
-                Margin = new Padding(0, 0, 0, 6)
+                Size = new Size(216, 31),
+                Margin = new Padding(0, 0, 0, 2)
             };
             btn.Click += (s, e) => SelectNav(key);
             _navButtons[key] = btn;

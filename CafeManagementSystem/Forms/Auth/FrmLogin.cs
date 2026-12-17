@@ -370,6 +370,9 @@ namespace CafeManagementSystem.Forms.Auth
 
         private void PnlLeft_Paint(object? sender, PaintEventArgs e)
         {
+            if (pnlLeft.ClientRectangle.Width <= 0 || pnlLeft.ClientRectangle.Height <= 0)
+                return;
+
             var g = e.Graphics;
             g.SmoothingMode = SmoothingMode.AntiAlias;
 

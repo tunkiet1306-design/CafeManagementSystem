@@ -20,6 +20,7 @@ namespace CafeManagementSystem.UI
 
         protected override void OnPaint(PaintEventArgs e)
         {
+            if (Width < 4 || Height < 4) return;
             e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
             var rect = new Rectangle(1, 1, Math.Max(2, Width - 3), Math.Max(2, Height - 3));
             using var path = CafeTheme.CreateRoundedPath(rect, BorderRadius);
@@ -70,6 +71,7 @@ namespace CafeManagementSystem.UI
 
         protected override void OnPaint(PaintEventArgs e)
         {
+            if (Width < 4 || Height < 4) return;
             e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
             var rect = new Rectangle(1, 1, Math.Max(2, Width - 3), Math.Max(2, Height - 3));
             using var path = CafeTheme.CreateRoundedPath(rect, Math.Min(BorderRadius, rect.Height / 2));
@@ -115,12 +117,13 @@ namespace CafeManagementSystem.UI
 
         protected override void OnPaint(PaintEventArgs e)
         {
+            if (Width < 4 || Height < 4) return;
             e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
             Color parentBg = Parent is RoundedPanel rp ? rp.FillColor : (Parent?.BackColor ?? Color.White);
             if (parentBg == Color.Transparent) parentBg = Color.White;
             e.Graphics.Clear(parentBg);
 
-            var rect = new Rectangle(1, 1, Width - 3, Height - 3);
+            var rect = new Rectangle(1, 1, Math.Max(2, Width - 3), Math.Max(2, Height - 3));
             using var path = CafeTheme.CreateRoundedPath(rect, BorderRadius);
 
             Color bg = !Enabled
@@ -259,8 +262,9 @@ namespace CafeManagementSystem.UI
 
         protected override void OnPaint(PaintEventArgs e)
         {
+            if (Width < 4 || Height < 4) return;
             e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
-            var rect = new Rectangle(1, 1, Width - 3, Height - 3);
+            var rect = new Rectangle(1, 1, Math.Max(2, Width - 3), Math.Max(2, Height - 3));
             using var path = CafeTheme.CreateRoundedPath(rect, BorderRadius);
 
             Color effectiveFill = !Enabled ? Color.FromArgb(240, 236, 232) : (_isFocused ? Color.White : FillColor);
@@ -404,6 +408,7 @@ namespace CafeManagementSystem.UI
 
         protected override void OnPaint(PaintEventArgs e)
         {
+            if (Width < 40 || Height < 12) return;
             e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
             for (int i = 0; i < 6; i++)
             {
