@@ -291,9 +291,9 @@ namespace CafeManagementSystem.Forms.Customer
             {
                 Text = "● Đang khởi tạo mã VietQR...",
                 Dock = DockStyle.Fill,
-                FillColor = CafeTheme.InfoBlue,
                 Font = CafeTheme.FontBodyBold(8.8f)
             };
+            badgeAutoStatus.ApplyTone(CafeTheme.SemanticTone.Info);
             statusWrap.Controls.Add(badgeAutoStatus);
 
             qrBottomInfo.Controls.Add(statusWrap);
@@ -510,8 +510,7 @@ namespace CafeManagementSystem.Forms.Customer
 
             btnRefreshQr.Enabled = false;
             badgeAutoStatus.Text = "● Đang tạo mã VietQR...";
-            badgeAutoStatus.FillColor = CafeTheme.InfoBlue;
-            badgeAutoStatus.Invalidate();
+            badgeAutoStatus.ApplyTone(CafeTheme.SemanticTone.Info);
 
             try
             {
@@ -529,8 +528,7 @@ namespace CafeManagementSystem.Forms.Customer
                 if (!res.Success || res.Data == null)
                 {
                     badgeAutoStatus.Text = $"✕ {res.Message}";
-                    badgeAutoStatus.FillColor = CafeTheme.DangerRed;
-                    badgeAutoStatus.Invalidate();
+                    badgeAutoStatus.ApplyTone(CafeTheme.SemanticTone.Danger);
                     ShowModalError("Không thể tạo mã QR", res.Message);
                     return;
                 }
@@ -562,8 +560,7 @@ namespace CafeManagementSystem.Forms.Customer
                 badgeAutoStatus.Text = _autoCheckEnabled
                     ? "● Đang tự động kiểm tra giao dịch... (00:00)"
                     : "● Đang chờ xác nhận từ cổng VNPAY... (00:00)";
-                badgeAutoStatus.FillColor = CafeTheme.InfoBlue;
-                badgeAutoStatus.Invalidate();
+                badgeAutoStatus.ApplyTone(CafeTheme.SemanticTone.Info);
 
                 _pollTimer.Start();
                 _elapsedTimer.Start();

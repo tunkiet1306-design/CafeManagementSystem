@@ -175,11 +175,11 @@ namespace CafeManagementSystem.Forms.Manager
         {
             int S(int px) => CafeTheme.Scale(this, px);
 
-            Color accent = order.TrangThaiDon switch
+            var (accent, statusTone) = order.TrangThaiDon switch
             {
-                OrderStatus.ChoXacNhan => CafeTheme.WarningAmber,
-                OrderStatus.DangPhaChe => CafeTheme.InfoBlue,
-                _ => CafeTheme.SuccessGreen
+                OrderStatus.ChoXacNhan => (CafeTheme.WarningAmber, CafeTheme.SemanticTone.Warning),
+                OrderStatus.DangPhaChe => (CafeTheme.InfoBlue, CafeTheme.SemanticTone.Info),
+                _ => (CafeTheme.SuccessGreen, CafeTheme.SemanticTone.Success)
             };
 
             int cardW = S(420);
@@ -216,7 +216,7 @@ namespace CafeManagementSystem.Forms.Manager
             };
 
             bool isTakeaway = order.LoaiDon == OrderTypes.MangVe || !order.MaBan.HasValue;
-            string placeLabel = isTakeaway ? "🛍 MANG VỀ" : order.TenBan;
+            string placeLabel = isTakeaway ? "MANG VỀ" : order.TenBan;
 
             card.Controls.Add(new Label
             {
@@ -232,13 +232,13 @@ namespace CafeManagementSystem.Forms.Manager
             {
                 Text = $"{order.NgayLap:HH:mm:ss}",
                 Location = new Point(cardW - pad - S(104), S(18)),
-                Size = new Size(S(104), S(28)),
-                FillColor = accent
+                Size = new Size(S(104), S(28))
             };
+            badge.ApplyTone(statusTone);
             card.Controls.Add(badge);
 
             string etaPart = (order.TrangThaiDon == OrderStatus.ChoXacNhan || order.TrangThaiDon == OrderStatus.DangPhaChe) && order.ThoiGianDuKienPhut > 0
-                ? $"  •  ⏱ ~{order.ThoiGianDuKienPhut}p (xong {(order.ThoiGianDuKienXong ?? order.NgayLap.AddMinutes(order.ThoiGianDuKienPhut)):HH:mm})"
+                ? $"  •  ~{order.ThoiGianDuKienPhut}p (xong {(order.ThoiGianDuKienXong ?? order.NgayLap.AddMinutes(order.ThoiGianDuKienPhut)):HH:mm})"
                 : "";
 
             card.Controls.Add(new Label

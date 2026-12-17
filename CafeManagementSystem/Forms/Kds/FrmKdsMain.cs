@@ -133,22 +133,18 @@ namespace CafeManagementSystem.Forms.Kds
             {
                 Text = _openedFromManager ? "Đóng KDS" : "Đăng xuất",
                 Size = new Size(98, 40),
-                Margin = new Padding(8, 0, 0, 0),
-                NormalColor = CafeTheme.DangerRed,
-                HoverColor = Color.FromArgb(175, 48, 48)
+                Margin = new Padding(8, 0, 0, 0)
             };
+            btnLogout.ApplyHeaderGhostStyle(isDanger: true);
             btnLogout.Click += (s, e) => Close();
 
             var btnRefresh = new RoundedButton
             {
                 Text = "Làm mới",
                 Size = new Size(92, 40),
-                Margin = new Padding(8, 0, 0, 0),
-                NormalColor = CafeTheme.EspressoMid,
-                HoverColor = CafeTheme.CoffeePrimary,
-                BorderColor = CafeTheme.CaramelAccent,
-                BorderThickness = 1f
+                Margin = new Padding(8, 0, 0, 0)
             };
+            btnRefresh.ApplyHeaderGhostStyle();
             btnRefresh.Click += async (s, e) => await LoadAllKdsDataAsync();
 
             btnSound = new RoundedButton
@@ -156,19 +152,22 @@ namespace CafeManagementSystem.Forms.Kds
                 Text = "Âm báo: BẬT",
                 Size = new Size(106, 40),
                 Margin = new Padding(8, 0, 0, 0),
-                NormalColor = CafeTheme.CoffeePrimary,
-                HoverColor = CafeTheme.CoffeeHover,
+                NormalColor = CafeTheme.HeaderGhostBg,
+                HoverColor = CafeTheme.HeaderGhostHover,
+                BorderColor = CafeTheme.CaramelAccent,
+                BorderThickness = 1f,
                 Font = CafeTheme.FontSmall(8.5f)
             };
             btnSound.Click += (s, e) =>
             {
                 _soundEnabled = !_soundEnabled;
                 btnSound.Text = _soundEnabled ? "Âm báo: BẬT" : "Âm báo: TẮT";
-                btnSound.NormalColor = _soundEnabled ? CafeTheme.CoffeePrimary : CafeTheme.TextSecondary;
+                btnSound.NormalColor = _soundEnabled ? CafeTheme.HeaderGhostBg : Color.FromArgb(62, 52, 48);
+                btnSound.BorderColor = _soundEnabled ? CafeTheme.CaramelAccent : CafeTheme.HeaderGhostBorder;
                 btnSound.Invalidate();
             };
 
-            btnNotif = new NotificationBellButton("🔔 Thông báo")
+            btnNotif = new NotificationBellButton("Thông báo")
             {
                 Size = new Size(134, 40),
                 Margin = new Padding(8, 0, 0, 0),
@@ -201,10 +200,10 @@ namespace CafeManagementSystem.Forms.Kds
             badgeConn = new PillBadge
             {
                 Text = SignalRService.IsConnected ? "● Đang trực tuyến" : "● Mất kết nối",
-                FillColor = SignalRService.IsConnected ? CafeTheme.SuccessGreen : CafeTheme.WarningAmber,
                 Size = new Size(128, 28),
                 Margin = new Padding(0, 6, 4, 0)
             };
+            badgeConn.ApplyTone(SignalRService.IsConnected ? CafeTheme.SemanticTone.Success : CafeTheme.SemanticTone.Warning);
 
             var rightControls = new List<Control> { btnLogout, btnRefresh, btnSound, btnNotif };
             if (!skipShiftCheck)
@@ -642,7 +641,8 @@ namespace CafeManagementSystem.Forms.Kds
 
             int etaMins = order.ThoiGianDuKienPhut > 0 ? order.ThoiGianDuKienPhut : 5;
             DateTime readyAt = order.ThoiGianDuKienXong ?? order.NgayLap.AddMinutes(etaMins);
-            Color waitColor = isPendingCard ? CafeTheme.WarningAmber : GetWaitColor(order.NgayLap, etaMins);
+            var waitTone = isPendingCard ? CafeTheme.SemanticTone.Warning : GetWaitTone(order.NgayLap, etaMins);
+            Color waitColor = GetToneAccentColor(waitTone);
 
             int cardW = S(424);
             int pad = S(16);
@@ -683,7 +683,7 @@ namespace CafeManagementSystem.Forms.Kds
             _timerCards[order.MaHD] = card;
 
             bool isTakeaway = order.LoaiDon == OrderTypes.MangVe || !order.MaBan.HasValue;
-            string placeLabel = isTakeaway ? "🛍 MANG VỀ" : order.TenBan;
+            string placeLabel = isTakeaway ? "MANG VỀ" : order.TenBan;
 
             var lblHeader = new Label
             {
@@ -699,10 +699,10 @@ namespace CafeManagementSystem.Forms.Kds
             {
                 Text = FormatElapsed(order.NgayLap),
                 Font = CafeTheme.FontBodyBold(9.5f),
-                FillColor = waitColor,
                 Location = new Point(cardW - pad - S(98), S(18)),
                 Size = new Size(S(98), S(28))
             };
+            lblTimer.ApplyTone(waitTone);
             _timerLabels[order.MaHD] = lblTimer;
 
             var lblMeta = new Label
@@ -717,7 +717,7 @@ namespace CafeManagementSystem.Forms.Kds
             // Hàng thời gian dự kiến (ETA) + nút +5p
             var lblEta = new Label
             {
-                Text = $"⏱ Dự kiến: ~{etaMins} phút (xong ~{readyAt:HH:mm})",
+                Text = $"Dự kiến: ~{etaMins} phút (xong ~{readyAt:HH:mm})",
                 Font = CafeTheme.FontBodyBold(8.9f),
                 ForeColor = CafeTheme.InfoBlue,
                 Location = new Point(pad, S(72)),
@@ -746,12 +746,12 @@ namespace CafeManagementSystem.Forms.Kds
             {
                 var badgePaid = new PillBadge
                 {
-                    Text = "✓ KHÁCH ĐÃ THANH TOÁN — CẦN HOÀN TẤT PHA CHẾ",
+                    Text = "KHÁCH ĐÃ THANH TOÁN — CẦN HOÀN TẤT PHA CHẾ",
                     Font = CafeTheme.FontSmall(8.2f),
-                    FillColor = CafeTheme.SuccessGreen,
                     Location = new Point(pad, curY),
                     Size = new Size(innerW, S(24))
                 };
+                badgePaid.ApplyTone(CafeTheme.SemanticTone.Success);
                 card.Controls.Add(badgePaid);
                 curY += paidBannerH;
             }
@@ -1047,8 +1047,7 @@ namespace CafeManagementSystem.Forms.Kds
             BeginInvoke(() =>
             {
                 badgeConn.Text = $"● {msg}";
-                badgeConn.FillColor = connected ? CafeTheme.SuccessGreen : CafeTheme.WarningAmber;
-                badgeConn.Invalidate();
+                badgeConn.ApplyTone(connected ? CafeTheme.SemanticTone.Success : CafeTheme.SemanticTone.Warning);
             });
         }
 
@@ -1061,12 +1060,12 @@ namespace CafeManagementSystem.Forms.Kds
             foreach (var order in activeList)
             {
                 int etaMins = order.ThoiGianDuKienPhut > 0 ? order.ThoiGianDuKienPhut : 5;
-                Color c = _showingPendingTab ? CafeTheme.WarningAmber : GetWaitColor(order.NgayLap, etaMins);
+                var tone = _showingPendingTab ? CafeTheme.SemanticTone.Warning : GetWaitTone(order.NgayLap, etaMins);
+                Color c = GetToneAccentColor(tone);
                 if (_timerLabels.TryGetValue(order.MaHD, out var lbl))
                 {
                     lbl.Text = FormatElapsed(order.NgayLap);
-                    lbl.FillColor = c;
-                    lbl.Invalidate();
+                    lbl.ApplyTone(tone);
                 }
                 if (_timerCards.TryGetValue(order.MaHD, out var card))
                 {
@@ -1079,13 +1078,20 @@ namespace CafeManagementSystem.Forms.Kds
             }
         }
 
-        private static Color GetWaitColor(DateTime createdAt, int etaMinutes)
+        private static CafeTheme.SemanticTone GetWaitTone(DateTime createdAt, int etaMinutes)
         {
             double mins = (DateTime.Now - createdAt).TotalMinutes;
-            if (mins >= etaMinutes) return CafeTheme.DangerRed;
-            if (mins >= etaMinutes * 0.75) return CafeTheme.WarningAmber;
-            return CafeTheme.SuccessGreen;
+            if (mins >= etaMinutes) return CafeTheme.SemanticTone.Danger;
+            if (mins >= etaMinutes * 0.75) return CafeTheme.SemanticTone.Warning;
+            return CafeTheme.SemanticTone.Success;
         }
+
+        private static Color GetToneAccentColor(CafeTheme.SemanticTone tone) => tone switch
+        {
+            CafeTheme.SemanticTone.Danger => CafeTheme.DangerRed,
+            CafeTheme.SemanticTone.Warning => CafeTheme.WarningAmber,
+            _ => CafeTheme.SuccessGreen
+        };
 
         private static string FormatElapsed(DateTime createdAt)
         {

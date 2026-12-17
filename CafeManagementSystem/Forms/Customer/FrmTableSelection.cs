@@ -113,25 +113,21 @@ namespace CafeManagementSystem.Forms.Customer
             {
                 Text = "Đăng xuất",
                 Size = new Size(102, 38),
-                Margin = new Padding(10, 0, 0, 0),
-                NormalColor = CafeTheme.DangerRed,
-                HoverColor = Color.FromArgb(175, 48, 48)
+                Margin = new Padding(10, 0, 0, 0)
             };
+            btnLogout.ApplyHeaderGhostStyle(isDanger: true);
             btnLogout.Click += (s, e) => Close();
 
             var btnRefresh = new RoundedButton
             {
                 Text = "Làm mới",
                 Size = new Size(96, 38),
-                Margin = new Padding(10, 0, 0, 0),
-                NormalColor = CafeTheme.EspressoMid,
-                HoverColor = CafeTheme.CoffeePrimary,
-                BorderColor = CafeTheme.CaramelAccent,
-                BorderThickness = 1f
+                Margin = new Padding(10, 0, 0, 0)
             };
+            btnRefresh.ApplyHeaderGhostStyle();
             btnRefresh.Click += async (s, e) => await LoadTablesAsync();
 
-            btnNotif = new NotificationBellButton("🔔 Thông báo")
+            btnNotif = new NotificationBellButton("Thông báo")
             {
                 Size = new Size(136, 38),
                 Margin = new Padding(10, 0, 0, 0),
@@ -141,7 +137,8 @@ namespace CafeManagementSystem.Forms.Customer
 
             btnTakeaway = new RoundedButton
             {
-                Text = "🛍 Mua mang về",
+                Text = "Mua mang về",
+                IconKind = CafeTheme.CafeIconKind.Bag,
                 Size = new Size(162, 38),
                 Margin = new Padding(0),
                 NormalColor = CafeTheme.CaramelAccent,
@@ -277,8 +274,8 @@ namespace CafeManagementSystem.Forms.Customer
                     o.TrangThaiDon != OrderStatus.DaHuy &&
                     (o.TrangThaiDon != OrderStatus.DaThanhToan || !o.DaPhaCheXong));
                 btnTakeaway.Text = activeTakeaway > 0
-                    ? $"🛍 Mang về ({activeTakeaway} đơn)"
-                    : "🛍 Mua mang về";
+                    ? $"Mang về ({activeTakeaway} đơn)"
+                    : "Mua mang về";
             }
 
             _tables = res.Data;
@@ -369,15 +366,24 @@ namespace CafeManagementSystem.Forms.Customer
                 Cursor = card.Cursor
             };
 
+            var statusTone = isOwnTable
+                ? CafeTheme.SemanticTone.Info
+                : tb.TrangThai switch
+                {
+                    TableStatus.Trong => CafeTheme.SemanticTone.Success,
+                    TableStatus.ChoThanhToan => CafeTheme.SemanticTone.Warning,
+                    _ => CafeTheme.SemanticTone.Danger
+                };
+
             var lblBadge = new PillBadge
             {
                 Text = statusText,
                 Font = TableBadgeFont,
-                FillColor = accent,
                 Location = new Point(S(16), S(72)),
                 Size = new Size(cw - S(32), S(30)),
                 Cursor = card.Cursor
             };
+            lblBadge.ApplyTone(statusTone);
 
             var lblHint = new Label
             {

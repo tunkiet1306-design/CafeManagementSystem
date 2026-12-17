@@ -166,7 +166,7 @@ namespace CafeManagementSystem.Forms.Manager
             pnlBrand.Controls.Add(btnShiftAction);
 
             // Nút mở Danh sách thông báo (thay cho popup/toast)
-            btnNotif = new NotificationBellButton("🔔 Danh sách thông báo")
+            btnNotif = new NotificationBellButton("Danh sách thông báo")
             {
                 Location = new Point(16, 154),
                 Size = new Size(216, 33),
@@ -193,17 +193,17 @@ namespace CafeManagementSystem.Forms.Manager
             badgeSignalR = new PillBadge
             {
                 Text = SignalRService.IsConnected ? "● Đang trực tuyến" : "● Mất kết nối",
-                FillColor = SignalRService.IsConnected ? CafeTheme.SuccessGreen : CafeTheme.DangerRed,
                 Location = new Point(16, 10),
                 Size = new Size(216, 24),
-                Font = CafeTheme.FontSmall(8.2f)
+                Font = CafeTheme.FontSmall(8.4f)
             };
+            badgeSignalR.ApplyTone(SignalRService.IsConnected ? CafeTheme.SemanticTone.Success : CafeTheme.SemanticTone.Danger);
 
             lblClock = new Label
             {
                 Text = DateTime.Now.ToString("HH:mm:ss  •  dd/MM/yyyy"),
-                Font = CafeTheme.FontSmall(8.3f),
-                ForeColor = Color.FromArgb(205, 190, 178),
+                Font = CafeTheme.FontSmall(8.6f),
+                ForeColor = Color.FromArgb(215, 200, 188),
                 BackColor = Color.Transparent,
                 TextAlign = ContentAlignment.MiddleCenter,
                 Location = new Point(16, 38),
@@ -216,10 +216,9 @@ namespace CafeManagementSystem.Forms.Manager
                 Location = new Point(16, 60),
                 Size = new Size(216, 35),
                 BorderRadius = 9,
-                NormalColor = CafeTheme.DangerRed,
-                HoverColor = Color.FromArgb(175, 48, 48),
                 Font = CafeTheme.FontBodyBold(9.2f)
             };
+            btnLogout.ApplyHeaderGhostStyle(isDanger: true);
             btnLogout.Click += (s, e) => Close();
 
             pnlBottom.Controls.AddRange(new Control[] { badgeSignalR, lblClock, btnLogout });
@@ -236,18 +235,18 @@ namespace CafeManagementSystem.Forms.Manager
             };
 
             flpNav.Controls.Add(CreateNavSectionLabel("VẬN HÀNH QUẦY"));
-            flpNav.Controls.Add(CreateNavItem("tables", "Sơ đồ bàn & Điều phối"));
-            flpNav.Controls.Add(CreateNavItem("orders", "Duyệt đơn hàng"));
-            flpNav.Controls.Add(CreateNavItem("support", "Yêu cầu hỗ trợ"));
+            flpNav.Controls.Add(CreateNavItem("tables", "Sơ đồ bàn & Điều phối", CafeTheme.CafeIconKind.Table));
+            flpNav.Controls.Add(CreateNavItem("orders", "Duyệt đơn hàng", CafeTheme.CafeIconKind.Receipt));
+            flpNav.Controls.Add(CreateNavItem("support", "Yêu cầu hỗ trợ", CafeTheme.CafeIconKind.Support));
 
             if (isAdmin)
             {
                 flpNav.Controls.Add(CreateNavSectionLabel("QUẢN TRỊ CỬA HÀNG"));
-                flpNav.Controls.Add(CreateNavItem("menu", "Thực đơn & Công thức"));
-                flpNav.Controls.Add(CreateNavItem("inventory", "Kho nguyên liệu"));
-                flpNav.Controls.Add(CreateNavItem("promo", "Khuyến mãi & Voucher"));
-                flpNav.Controls.Add(CreateNavItem("staff", "Nhân sự & Phân quyền"));
-                flpNav.Controls.Add(CreateNavItem("reports", "Doanh thu & Báo cáo"));
+                flpNav.Controls.Add(CreateNavItem("menu", "Thực đơn & Công thức", CafeTheme.CafeIconKind.Menu));
+                flpNav.Controls.Add(CreateNavItem("inventory", "Kho nguyên liệu", CafeTheme.CafeIconKind.Box));
+                flpNav.Controls.Add(CreateNavItem("promo", "Khuyến mãi & Voucher", CafeTheme.CafeIconKind.Tag));
+                flpNav.Controls.Add(CreateNavItem("staff", "Nhân sự & Phân quyền", CafeTheme.CafeIconKind.Users));
+                flpNav.Controls.Add(CreateNavItem("reports", "Doanh thu & Báo cáo", CafeTheme.CafeIconKind.Chart));
 
                 flpNav.Controls.Add(CreateNavSectionLabel("KHU VỰC BAR"));
                 var btnOpenKds = new RoundedButton
@@ -370,11 +369,11 @@ namespace CafeManagementSystem.Forms.Manager
             Margin = new Padding(4, 5, 0, 1)
         };
 
-        private NavButton CreateNavItem(string key, string label)
+        private NavButton CreateNavItem(string key, string label, CafeTheme.CafeIconKind iconKind)
         {
-            var btn = new NavButton(label)
+            var btn = new NavButton(label, iconKind)
             {
-                Size = new Size(216, 31),
+                Size = new Size(216, 33),
                 Margin = new Padding(0, 0, 0, 2)
             };
             btn.Click += (s, e) => SelectNav(key);
@@ -552,8 +551,7 @@ namespace CafeManagementSystem.Forms.Manager
             BeginInvoke(() =>
             {
                 badgeSignalR.Text = $"● {text}";
-                badgeSignalR.FillColor = connected ? CafeTheme.SuccessGreen : CafeTheme.WarningAmber;
-                badgeSignalR.Invalidate();
+                badgeSignalR.ApplyTone(connected ? CafeTheme.SemanticTone.Success : CafeTheme.SemanticTone.Warning);
             });
         }
 
@@ -672,10 +670,11 @@ namespace CafeManagementSystem.Forms.Manager
             });
         }
 
-        // Sidebar navigation item with crisp active pill, left caramel accent bar, and red badge counter
+        // Sidebar navigation item with vector icon, crisp active pill, left caramel accent bar, focus ring, and red badge counter
         private sealed class NavButton : Control
         {
             private static readonly Font BadgeFont = new("Segoe UI", 8f, FontStyle.Bold);
+            private readonly CafeTheme.CafeIconKind? _iconKind;
             private bool _isActive;
             private bool _isHovered;
             private int _badgeCount;
@@ -692,15 +691,18 @@ namespace CafeManagementSystem.Forms.Manager
                 set { _badgeCount = value; Invalidate(); }
             }
 
-            public NavButton(string text)
+            public NavButton(string text, CafeTheme.CafeIconKind? iconKind = null)
             {
                 SetStyle(
                     ControlStyles.SupportsTransparentBackColor |
                     ControlStyles.AllPaintingInWmPaint |
                     ControlStyles.UserPaint |
                     ControlStyles.OptimizedDoubleBuffer |
+                    ControlStyles.Selectable |
                     ControlStyles.ResizeRedraw, true);
+                TabStop = true;
                 Text = text;
+                _iconKind = iconKind;
                 Cursor = Cursors.Hand;
                 BackColor = Color.Transparent;
                 Font = CafeTheme.FontBodyBold(9.5f);
@@ -708,6 +710,17 @@ namespace CafeManagementSystem.Forms.Manager
 
             protected override void OnMouseEnter(EventArgs e) { _isHovered = true; Invalidate(); base.OnMouseEnter(e); }
             protected override void OnMouseLeave(EventArgs e) { _isHovered = false; Invalidate(); base.OnMouseLeave(e); }
+            protected override void OnGotFocus(EventArgs e) { Invalidate(); base.OnGotFocus(e); }
+            protected override void OnLostFocus(EventArgs e) { Invalidate(); base.OnLostFocus(e); }
+            protected override void OnKeyDown(KeyEventArgs e)
+            {
+                if (e.KeyCode == Keys.Enter || e.KeyCode == Keys.Space)
+                {
+                    OnClick(EventArgs.Empty);
+                    e.Handled = true;
+                }
+                base.OnKeyDown(e);
+            }
 
             protected override void OnPaint(PaintEventArgs e)
             {
@@ -724,25 +737,48 @@ namespace CafeManagementSystem.Forms.Manager
                     if (_isActive)
                     {
                         using var accent = new SolidBrush(CafeTheme.CaramelAccent);
-                        g.FillRectangle(accent, 4, 10, 4, Height - 20);
+                        g.FillRectangle(accent, 4, 9, 4, Height - 18);
                     }
                 }
 
-                int textRightPad = _badgeCount > 0 ? 44 : 12;
-                var textRect = new Rectangle(16, 0, Width - 16 - textRightPad, Height);
+                if (Focused && ShowFocusCues)
+                {
+                    var focusRect = new Rectangle(1, 1, Math.Max(2, Width - 3), Math.Max(2, Height - 3));
+                    using var fPath = CafeTheme.CreateRoundedPath(focusRect, 9);
+                    using var fPen = new Pen(CafeTheme.CaramelAccent, 1.6f);
+                    g.DrawPath(fPen, fPath);
+                }
+
+                Color contentColor = _isActive ? Color.White : Color.FromArgb(228, 216, 206);
+                int textLeft = CafeTheme.Scale(this, 14);
+                if (_iconKind.HasValue)
+                {
+                    int iconSize = CafeTheme.Scale(this, 15);
+                    var iconRect = new Rectangle(textLeft, (Height - iconSize) / 2, iconSize, iconSize);
+                    CafeTheme.DrawVectorIcon(g, _iconKind.Value, iconRect, _isActive ? CafeTheme.CaramelAccent : contentColor, 1.7f);
+                    textLeft = iconRect.Right + CafeTheme.Scale(this, 8);
+                }
+
+                int badgeW = _badgeCount > 0
+                    ? Math.Max(CafeTheme.Scale(this, 28), TextRenderer.MeasureText(_badgeCount > 99 ? "99+" : _badgeCount.ToString(), BadgeFont, Size, TextFormatFlags.NoPrefix).Width + CafeTheme.Scale(this, 10))
+                    : 0;
+                int badgeH = CafeTheme.Scale(this, 22);
+                int rightMargin = CafeTheme.Scale(this, 8);
+                int textRightPad = _badgeCount > 0 ? badgeW + rightMargin + CafeTheme.Scale(this, 6) : CafeTheme.Scale(this, 12);
+                var textRect = new Rectangle(textLeft, 0, Math.Max(20, Width - textLeft - textRightPad), Height);
                 TextRenderer.DrawText(
                     g,
                     Text,
                     Font,
                     textRect,
-                    _isActive ? Color.White : Color.FromArgb(228, 216, 206),
+                    contentColor,
                     TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
 
                 if (_badgeCount > 0)
                 {
                     string badgeText = _badgeCount > 99 ? "99+" : _badgeCount.ToString();
-                    var badgeRect = new Rectangle(Width - 36, (Height - 22) / 2, 28, 22);
-                    using var bPath = CafeTheme.CreateRoundedPath(badgeRect, 11);
+                    var badgeRect = new Rectangle(Width - badgeW - rightMargin, (Height - badgeH) / 2, badgeW, badgeH);
+                    using var bPath = CafeTheme.CreateRoundedPath(badgeRect, badgeH / 2);
                     using var bBrush = new SolidBrush(CafeTheme.DangerRed);
                     g.FillPath(bBrush, bPath);
 

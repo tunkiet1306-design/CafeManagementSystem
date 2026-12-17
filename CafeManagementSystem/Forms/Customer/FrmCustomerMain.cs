@@ -117,7 +117,7 @@ namespace CafeManagementSystem.Forms.Customer
             lblUserSub = new Label
             {
                 Text = _isTakeaway
-                    ? $"🛍 MUA MANG VỀ  •  {user.FullName} ({user.DiemTichLuy} điểm • {user.HangThanhVien ?? "Thành viên"})"
+                    ? $"MUA MANG VỀ  •  {user.FullName} ({user.DiemTichLuy} điểm • {user.HangThanhVien ?? "Thành viên"})"
                     : $"{AppSession.CurrentTableName}  •  {user.FullName} ({user.DiemTichLuy} điểm • {user.HangThanhVien ?? "Thành viên"})",
                 Font = CafeTheme.FontSmall(9.2f),
                 ForeColor = CafeTheme.CaramelAccent,
@@ -139,22 +139,18 @@ namespace CafeManagementSystem.Forms.Customer
             {
                 Text = "Đăng xuất",
                 Size = new Size(100, 38),
-                Margin = new Padding(8, 0, 0, 0),
-                NormalColor = CafeTheme.DangerRed,
-                HoverColor = Color.FromArgb(175, 48, 48)
+                Margin = new Padding(8, 0, 0, 0)
             };
+            btnLogout.ApplyHeaderGhostStyle(isDanger: true);
             btnLogout.Click += BtnLogout_Click;
 
             var btnLeaveTable = new RoundedButton
             {
                 Text = _isTakeaway ? "Chọn bàn" : "Đổi bàn",
                 Size = new Size(92, 38),
-                Margin = new Padding(8, 0, 0, 0),
-                NormalColor = CafeTheme.EspressoMid,
-                HoverColor = CafeTheme.CoffeePrimary,
-                BorderColor = CafeTheme.CaramelAccent,
-                BorderThickness = 1f
+                Margin = new Padding(8, 0, 0, 0)
             };
+            btnLeaveTable.ApplyHeaderGhostStyle();
             btnLeaveTable.Click += BtnLeaveTable_Click;
 
             var btnPay = new RoundedButton
@@ -162,8 +158,10 @@ namespace CafeManagementSystem.Forms.Customer
                 Text = "Thanh toán",
                 Size = new Size(118, 38),
                 Margin = new Padding(8, 0, 0, 0),
-                NormalColor = CafeTheme.InfoBlue,
-                HoverColor = Color.FromArgb(32, 86, 145),
+                NormalColor = CafeTheme.CaramelAccent,
+                HoverColor = Color.FromArgb(222, 155, 102),
+                ForeColor = CafeTheme.EspressoDark,
+                Font = CafeTheme.FontBodyBold(9.5f),
                 Visible = !_isTakeaway
             };
             btnPay.Click += BtnRequestPayment_Click;
@@ -173,17 +171,16 @@ namespace CafeManagementSystem.Forms.Customer
                 Text = "Gọi phục vụ",
                 Size = new Size(118, 38),
                 Margin = new Padding(8, 0, 0, 0),
-                NormalColor = CafeTheme.WarningAmber,
-                HoverColor = Color.FromArgb(185, 108, 32),
                 Visible = !_isTakeaway
             };
+            btnSupport.ApplyHeaderGhostStyle();
             btnSupport.Click += (s, e) =>
             {
                 using var dlg = new FrmSupportDialog();
                 dlg.ShowDialog(this);
             };
 
-            btnNotif = new NotificationBellButton("🔔 Thông báo")
+            btnNotif = new NotificationBellButton("Thông báo")
             {
                 Size = new Size(140, 38),
                 Margin = new Padding(0),
@@ -234,11 +231,11 @@ namespace CafeManagementSystem.Forms.Customer
             badgeConn = new PillBadge
             {
                 Text = SignalRService.IsConnected ? "● Đang trực tuyến" : "● Mất kết nối",
-                FillColor = SignalRService.IsConnected ? CafeTheme.SuccessGreen : CafeTheme.WarningAmber,
                 Size = new Size(138, 28),
                 Dock = DockStyle.Right,
                 Margin = new Padding(0, 13, 22, 13)
             };
+            badgeConn.ApplyTone(SignalRService.IsConnected ? CafeTheme.SemanticTone.Success : CafeTheme.SemanticTone.Warning);
             var connHost = new Panel { Dock = DockStyle.Right, Width = 164, Padding = new Padding(0, 13, 22, 13), BackColor = Color.Transparent };
             connHost.Controls.Add(badgeConn);
 
@@ -327,7 +324,7 @@ namespace CafeManagementSystem.Forms.Customer
             };
             lblCartEta = new Label
             {
-                Text = "⏱ Thời gian dự kiến: —",
+                Text = "Thời gian dự kiến: —",
                 Font = CafeTheme.FontSmall(8.8f),
                 ForeColor = CafeTheme.InfoBlue,
                 Dock = DockStyle.Top,
@@ -615,18 +612,18 @@ namespace CafeManagementSystem.Forms.Customer
         {
             int S(int px) => CafeTheme.Scale(this, px);
 
-            Color catColor = item.TenDM switch
+            CafeTheme.SemanticTone catTone = item.TenDM switch
             {
-                var d when d.Contains("Cà phê", StringComparison.OrdinalIgnoreCase) => CafeTheme.EspressoMid,
-                var d when d.Contains("Trà sữa", StringComparison.OrdinalIgnoreCase) => CafeTheme.CaramelAccent,
-                var d when d.Contains("Trà trái cây", StringComparison.OrdinalIgnoreCase) => CafeTheme.SuccessGreen,
-                var d when d.Contains("Đá xay", StringComparison.OrdinalIgnoreCase) => CafeTheme.InfoBlue,
-                _ => CafeTheme.WarningAmber
+                var d when d.Contains("Cà phê", StringComparison.OrdinalIgnoreCase) => CafeTheme.SemanticTone.Coffee,
+                var d when d.Contains("Trà sữa", StringComparison.OrdinalIgnoreCase) => CafeTheme.SemanticTone.Warning,
+                var d when d.Contains("Trà trái cây", StringComparison.OrdinalIgnoreCase) => CafeTheme.SemanticTone.Success,
+                var d when d.Contains("Đá xay", StringComparison.OrdinalIgnoreCase) => CafeTheme.SemanticTone.Info,
+                _ => CafeTheme.SemanticTone.Warning
             };
 
-            int cardW = S(204);
-            int cardH = S(214);
-            int accentH = S(70);
+            int cardW = S(214);
+            int cardH = S(190);
+            int pad = S(14);
 
             var card = new RoundedPanel
             {
@@ -635,47 +632,56 @@ namespace CafeManagementSystem.Forms.Customer
                 BorderRadius = S(14),
                 FillColor = Color.White,
                 BorderColor = CafeTheme.BorderNormal,
-                TopAccentColor = catColor,
-                TopAccentHeight = accentH
+                BorderThickness = 1.1f
             };
 
-            card.Controls.Add(new Label
+            int pillW = Math.Min(cardW - pad * 2, Math.Max(S(84), TextRenderer.MeasureText(item.TenDM, CatBadgeFont).Width + S(20)));
+            var badgeCat = new PillBadge
             {
-                Text = item.TenDM.ToUpper(),
+                Text = item.TenDM,
                 Font = CatBadgeFont,
-                ForeColor = Color.FromArgb(245, 240, 235),
-                BackColor = catColor,
-                Location = new Point(S(14), S(11)),
-                Size = new Size(cardW - S(28), S(20))
-            });
-            card.Controls.Add(new Label
-            {
-                Text = $"{item.DonGia:N0} đ",
-                Font = CafeTheme.FontHeading(13f),
-                ForeColor = Color.White,
-                BackColor = catColor,
-                Location = new Point(S(14), S(34)),
-                Size = new Size(cardW - S(28), S(28))
-            });
+                Location = new Point(pad, S(14)),
+                Size = new Size(pillW, S(24)),
+                BorderRadius = S(12)
+            };
+            badgeCat.ApplyTone(catTone);
 
             var lblName = new Label
             {
                 Text = item.TenMon,
-                Font = CafeTheme.FontBodyBold(10f),
-                ForeColor = CafeTheme.TextPrimary,
-                Location = new Point(S(14), S(82)),
-                Size = new Size(cardW - S(28), S(60))
+                Font = CafeTheme.FontSubHeading(10.8f),
+                ForeColor = CafeTheme.EspressoDark,
+                Location = new Point(pad, S(46)),
+                Size = new Size(cardW - pad * 2, S(64)),
+                AutoEllipsis = true
+            };
+
+            var divider = new Panel
+            {
+                Location = new Point(pad, cardH - S(64)),
+                Size = new Size(cardW - pad * 2, 1),
+                BackColor = Color.FromArgb(242, 236, 230)
+            };
+
+            var lblPrice = new Label
+            {
+                Text = $"{item.DonGia:N0} đ",
+                Font = CafeTheme.FontHeading(12f),
+                ForeColor = CafeTheme.CoffeePrimary,
+                Location = new Point(pad, cardH - S(50)),
+                Size = new Size(S(96), S(36)),
+                TextAlign = ContentAlignment.MiddleLeft
             };
 
             var btnChoose = new RoundedButton
             {
-                Text = item.TenDM.Contains("Bánh", StringComparison.OrdinalIgnoreCase) ? "+ Chọn món" : "+ Chọn & Topping",
-                Location = new Point(S(14), cardH - S(52)),
-                Size = new Size(cardW - S(28), S(38)),
+                Text = item.TenDM.Contains("Bánh", StringComparison.OrdinalIgnoreCase) ? "+ Chọn" : "+ Chọn món",
+                Location = new Point(cardW - pad - S(88), cardH - S(50)),
+                Size = new Size(S(88), S(36)),
                 BorderRadius = S(9),
                 NormalColor = CafeTheme.CoffeePrimary,
                 HoverColor = CafeTheme.CoffeeHover,
-                Font = CafeTheme.FontBodyBold(9.2f)
+                Font = CafeTheme.FontBodyBold(9f)
             };
             btnChoose.Click += (s, e) =>
             {
@@ -687,7 +693,7 @@ namespace CafeManagementSystem.Forms.Customer
                 }
             };
 
-            card.Controls.AddRange(new Control[] { lblName, btnChoose });
+            card.Controls.AddRange(new Control[] { badgeCat, lblName, divider, lblPrice, btnChoose });
             return card;
         }
 
@@ -834,8 +840,8 @@ namespace CafeManagementSystem.Forms.Customer
             lblCartTotal.Text = $"Tổng cộng: {totalMoney:N0} đ";
             int estMins = EstimateCartMinutes();
             lblCartEta.Text = totalQty > 0
-                ? $"⏱ Dự kiến pha chế: ~{estMins} phút"
-                : "⏱ Thời gian dự kiến: —";
+                ? $"Dự kiến pha chế: ~{estMins} phút"
+                : "Thời gian dự kiến: —";
             btnPlaceOrder.Enabled = _cart.Count > 0;
 
             flpCart.ResumeLayout();
@@ -953,16 +959,16 @@ namespace CafeManagementSystem.Forms.Customer
         {
             int S(int px) => CafeTheme.Scale(this, px);
 
-            var (statusLabel, badgeColor, stepIndex) = order.TrangThaiDon switch
+            var (statusLabel, badgeColor, statusTone, stepIndex) = order.TrangThaiDon switch
             {
-                OrderStatus.ChoXacNhan => ("CHỜ QUẦY XÁC NHẬN", CafeTheme.WarningAmber, 1),
-                OrderStatus.DangPhaChe => ("ĐANG PHA CHẾ", CafeTheme.InfoBlue, 2),
-                OrderStatus.DaHoanThanh => (_isTakeaway ? "ĐÃ XONG - MỜI NHẬN ĐỒ" : "ĐÃ HOÀN THÀNH - ĐANG MANG RA BÀN", CafeTheme.SuccessGreen, 3),
+                OrderStatus.ChoXacNhan => ("CHỜ QUẦY XÁC NHẬN", CafeTheme.WarningAmber, CafeTheme.SemanticTone.Warning, 1),
+                OrderStatus.DangPhaChe => ("ĐANG PHA CHẾ", CafeTheme.InfoBlue, CafeTheme.SemanticTone.Info, 2),
+                OrderStatus.DaHoanThanh => (_isTakeaway ? "ĐÃ XONG - MỜI NHẬN ĐỒ" : "ĐÃ HOÀN THÀNH - ĐANG MANG RA BÀN", CafeTheme.SuccessGreen, CafeTheme.SemanticTone.Success, 3),
                 OrderStatus.DaThanhToan => (!order.DaPhaCheXong
-                    ? ("ĐÃ THANH TOÁN - ĐANG PHA CHẾ", CafeTheme.InfoBlue, 2)
-                    : ("ĐÃ THANH TOÁN - HOÀN TẤT", CafeTheme.SuccessGreen, 3)),
-                OrderStatus.DaHuy => ("ĐÃ HỦY", CafeTheme.DangerRed, 0),
-                _ => (order.TrangThaiDon, CafeTheme.TextSecondary, 0)
+                    ? ("ĐÃ THANH TOÁN - ĐANG PHA CHẾ", CafeTheme.InfoBlue, CafeTheme.SemanticTone.Info, 2)
+                    : ("ĐÃ THANH TOÁN - HOÀN TẤT", CafeTheme.SuccessGreen, CafeTheme.SemanticTone.Success, 3)),
+                OrderStatus.DaHuy => ("ĐÃ HỦY", CafeTheme.DangerRed, CafeTheme.SemanticTone.Danger, 0),
+                _ => (order.TrangThaiDon, CafeTheme.TextSecondary, CafeTheme.SemanticTone.Neutral, 0)
             };
 
             int cardW = Math.Max(S(760), flpOrders.ClientSize.Width - SystemInformation.VerticalScrollBarWidth - S(24));
@@ -994,10 +1000,10 @@ namespace CafeManagementSystem.Forms.Customer
             {
                 Text = statusLabel,
                 Font = OrderStatusFont,
-                FillColor = badgeColor,
                 Location = new Point(cardW - S(320), S(15)),
                 Size = new Size(S(300), S(30))
             };
+            badge.ApplyTone(statusTone);
             card.Controls.Add(badge);
 
             // Thanh tiến độ 3 bước
@@ -1009,11 +1015,10 @@ namespace CafeManagementSystem.Forms.Customer
                 {
                     Text = steps[i],
                     Font = CafeTheme.FontBodyBold(8.8f),
-                    ForeColor = reached ? Color.White : CafeTheme.TextSecondary,
-                    FillColor = reached ? CafeTheme.SuccessGreen : CafeTheme.CreamBg,
                     Location = new Point(S(20) + i * S(215), S(54)),
                     Size = new Size(S(200), S(30))
                 };
+                lblStep.ApplyTone(reached ? CafeTheme.SemanticTone.Success : CafeTheme.SemanticTone.Neutral);
                 card.Controls.Add(lblStep);
             }
 
@@ -1023,8 +1028,8 @@ namespace CafeManagementSystem.Forms.Customer
                 DateTime readyAt = order.ThoiGianDuKienXong ?? order.NgayLap.AddMinutes(order.ThoiGianDuKienPhut);
                 int remainMin = Math.Max(0, (int)Math.Ceiling((readyAt - DateTime.Now).TotalMinutes));
                 string etaText = remainMin > 0
-                    ? $"⏱ Thời gian dự kiến làm món: ~{order.ThoiGianDuKienPhut} phút  •  Xong khoảng {readyAt:HH:mm} (còn ~{remainMin} phút)"
-                    : $"⏱ Thời gian dự kiến làm món: ~{order.ThoiGianDuKienPhut} phút  •  Sắp hoàn tất (dự kiến {readyAt:HH:mm})";
+                    ? $"Dự kiến làm món: ~{order.ThoiGianDuKienPhut} phút  •  Xong khoảng {readyAt:HH:mm} (còn ~{remainMin} phút)"
+                    : $"Dự kiến làm món: ~{order.ThoiGianDuKienPhut} phút  •  Sắp hoàn tất (dự kiến {readyAt:HH:mm})";
                 card.Controls.Add(new Label
                 {
                     Text = etaText,
@@ -1197,8 +1202,7 @@ namespace CafeManagementSystem.Forms.Customer
             BeginInvoke(() =>
             {
                 badgeConn.Text = $"● {msg}";
-                badgeConn.FillColor = connected ? CafeTheme.SuccessGreen : CafeTheme.WarningAmber;
-                badgeConn.Invalidate();
+                badgeConn.ApplyTone(connected ? CafeTheme.SemanticTone.Success : CafeTheme.SemanticTone.Warning);
             });
         }
 
@@ -1297,7 +1301,7 @@ namespace CafeManagementSystem.Forms.Customer
                     AppSession.CurrentUser.DiemTichLuy = evt.Receipt.TongDiemMoi;
                     AppSession.CurrentUser.HangThanhVien = evt.Receipt.HangThanhVienMoi ?? AppSession.CurrentUser.HangThanhVien;
                     lblUserSub.Text = _isTakeaway
-                        ? $"🛍 MUA MANG VỀ  •  {AppSession.CurrentUser.FullName} ({AppSession.CurrentUser.DiemTichLuy} điểm • {AppSession.CurrentUser.HangThanhVien})"
+                        ? $"MUA MANG VỀ  •  {AppSession.CurrentUser.FullName} ({AppSession.CurrentUser.DiemTichLuy} điểm • {AppSession.CurrentUser.HangThanhVien})"
                         : $"{AppSession.CurrentTableName}  •  {AppSession.CurrentUser.FullName} ({AppSession.CurrentUser.DiemTichLuy} điểm • {AppSession.CurrentUser.HangThanhVien})";
                 }
 

@@ -71,12 +71,12 @@ namespace CafeManagementSystem.Forms.Auth
 
             pnlLeft.Controls.AddRange(new Control[] { lblBrand, lblTagline });
 
-            // 3 điểm nổi bật của hệ thống quán cà phê (tự nhiên, không mang tính kỹ thuật)
-            var highlights = new (string Icon, string Title, string Desc)[]
+            // 3 điểm nổi bật của hệ thống quán cà phê (vector GDI+ đồng bộ, không dùng emoji)
+            var highlights = new (CafeTheme.CafeIconKind Icon, string Title, string Desc)[]
             {
-                ("☕", "Gọi món nhanh tại bàn", "Tùy chọn cỡ ly, mức đá, đường và topping theo đúng gu riêng."),
-                ("⚡", "Đồng bộ quầy bar tức thì", "Cập nhật tiến độ pha chế & thời gian dự kiến hoàn thành."),
-                ("✦", "Thanh toán VietQR & Tích điểm", "Quét mã tự động xác nhận và tích lũy hạng thành viên.")
+                (CafeTheme.CafeIconKind.Coffee, "Gọi món nhanh tại bàn", "Tùy chọn cỡ ly, mức đá, đường và topping theo đúng gu riêng."),
+                (CafeTheme.CafeIconKind.Bolt, "Đồng bộ quầy bar tức thì", "Cập nhật tiến độ pha chế & thời gian dự kiến hoàn thành."),
+                (CafeTheme.CafeIconKind.QrCode, "Thanh toán VietQR & Tích điểm", "Quét mã tự động xác nhận và tích lũy hạng thành viên.")
             };
 
             int hy = 224;
@@ -108,28 +108,43 @@ namespace CafeManagementSystem.Forms.Auth
             {
                 Text = "Đang kết nối máy chủ...",
                 UseMnemonic = false,
-                Font = CafeTheme.FontSmall(8.4f),
-                ForeColor = Color.FromArgb(205, 190, 178),
+                Font = CafeTheme.FontSmall(8.8f),
+                ForeColor = Color.FromArgb(215, 200, 188),
                 BackColor = Color.Transparent,
-                Location = new Point(18, 8),
-                Size = new Size(205, 20)
+                Location = new Point(18, 7),
+                Size = new Size(192, 20)
             };
+
+            var pnlSettingsIcon = new Panel
+            {
+                Location = new Point(214, 9),
+                Size = new Size(16, 16),
+                BackColor = Color.Transparent,
+                Cursor = Cursors.Hand
+            };
+            pnlSettingsIcon.Paint += (s, e) =>
+            {
+                var r = pnlSettingsIcon.ClientRectangle;
+                r.Inflate(-1, -1);
+                CafeTheme.DrawVectorIcon(e.Graphics, CafeTheme.CafeIconKind.Settings, r, Color.FromArgb(225, 198, 170), 1.6f);
+            };
+            pnlSettingsIcon.Click += async (s, e) => await OpenServerSettingsAsync();
 
             var lnkSettings = new LinkLabel
             {
-                Text = "⚙ Cài đặt máy chủ",
-                Font = CafeTheme.FontSmall(8.4f),
-                LinkColor = Color.FromArgb(215, 185, 155),
+                Text = "Cài đặt máy chủ",
+                Font = CafeTheme.FontSmall(8.8f),
+                LinkColor = Color.FromArgb(225, 198, 170),
                 ActiveLinkColor = Color.White,
                 BackColor = Color.Transparent,
                 LinkBehavior = LinkBehavior.HoverUnderline,
-                TextAlign = ContentAlignment.MiddleRight,
-                Location = new Point(216, 7),
-                Size = new Size(126, 20)
+                TextAlign = ContentAlignment.MiddleLeft,
+                Location = new Point(232, 7),
+                Size = new Size(110, 20)
             };
             lnkSettings.Click += async (s, e) => await OpenServerSettingsAsync();
 
-            pnlLeftFooter.Controls.AddRange(new Control[] { lblConnDot, lblConnText, lnkSettings });
+            pnlLeftFooter.Controls.AddRange(new Control[] { lblConnDot, lblConnText, pnlSettingsIcon, lnkSettings });
             pnlLeft.Controls.Add(pnlLeftFooter);
 
             // ================= CỘT PHẢI: FORM ĐĂNG NHẬP THỐNG NHẤT =================
@@ -148,10 +163,9 @@ namespace CafeManagementSystem.Forms.Auth
                 Text = "ĐĂNG NHẬP HỆ THỐNG",
                 Location = new Point(rx, 58),
                 Size = new Size(176, 28),
-                FillColor = Color.FromArgb(248, 238, 228),
-                ForeColor = CafeTheme.CoffeePrimary,
                 Font = new Font("Segoe UI Semibold", 8.2f, FontStyle.Bold)
             };
+            lblPill.ApplyTone(CafeTheme.SemanticTone.Warning);
 
             var lblWelcome = new Label
             {
@@ -311,7 +325,7 @@ namespace CafeManagementSystem.Forms.Auth
             PerformLayout();
         }
 
-        private Panel CreateHighlightCard(string icon, string title, string desc, Point location)
+        private Panel CreateHighlightCard(CafeTheme.CafeIconKind icon, string title, string desc, Point location)
         {
             var card = new Panel
             {
@@ -322,24 +336,24 @@ namespace CafeManagementSystem.Forms.Auth
 
             card.Paint += (s, e) =>
             {
+                int S(int px) => CafeTheme.Scale(card, px);
                 e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
                 var rect = new Rectangle(0, 0, card.Width - 1, card.Height - 1);
-                using var path = CafeTheme.CreateRoundedPath(rect, 12);
+                using var path = CafeTheme.CreateRoundedPath(rect, S(12));
                 using var fill = new SolidBrush(Color.FromArgb(56, 38, 29));
                 e.Graphics.FillPath(fill, path);
                 using var border = new Pen(Color.FromArgb(88, 63, 49), 1f);
                 e.Graphics.DrawPath(border, path);
-            };
 
-            var lblIcon = new Label
-            {
-                Text = icon,
-                Font = new Font("Segoe UI Symbol", 15f, FontStyle.Regular),
-                ForeColor = CafeTheme.CaramelAccent,
-                BackColor = Color.Transparent,
-                TextAlign = ContentAlignment.MiddleCenter,
-                Location = new Point(12, 16),
-                Size = new Size(38, 40)
+                int badgeSz = S(34);
+                var iconBadge = new Rectangle(S(12), (card.Height - badgeSz) / 2, badgeSz, badgeSz);
+                using var badgePath = CafeTheme.CreateRoundedPath(iconBadge, S(9));
+                using var badgeFill = new SolidBrush(Color.FromArgb(42, CafeTheme.CaramelAccent));
+                e.Graphics.FillPath(badgeFill, badgePath);
+
+                int iconInset = S(7);
+                var iconRect = new Rectangle(iconBadge.X + iconInset, iconBadge.Y + iconInset, Math.Max(8, badgeSz - iconInset * 2), Math.Max(8, badgeSz - iconInset * 2));
+                CafeTheme.DrawVectorIcon(e.Graphics, icon, iconRect, Color.FromArgb(230, 174, 126), 1.8f);
             };
 
             var lblT = new Label
@@ -357,14 +371,14 @@ namespace CafeManagementSystem.Forms.Auth
             {
                 Text = desc,
                 UseMnemonic = false,
-                Font = CafeTheme.FontSmall(8.4f),
-                ForeColor = Color.FromArgb(208, 192, 180),
+                Font = CafeTheme.FontSmall(8.8f),
+                ForeColor = Color.FromArgb(215, 200, 188),
                 BackColor = Color.Transparent,
                 Location = new Point(56, 35),
                 Size = new Size(274, 32)
             };
 
-            card.Controls.AddRange(new Control[] { lblIcon, lblT, lblD });
+            card.Controls.AddRange(new Control[] { lblT, lblD });
             return card;
         }
 
