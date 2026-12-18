@@ -139,7 +139,24 @@ BEGIN
         [LuongCa] DECIMAL(18,2) NOT NULL DEFAULT 0,
         [TienThuong] DECIMAL(18,2) NOT NULL DEFAULT 0,
         [GhiChuQuanLy] NVARCHAR(300) NULL,
+        [DoTuongDongCheckIn] FLOAT NULL,
+        [DoTuongDongCheckOut] FLOAT NULL,
+        [TrangThaiXacThucCheckIn] NVARCHAR(100) NULL,
+        [TrangThaiXacThucCheckOut] NVARCHAR(100) NULL,
         CONSTRAINT [FK_CHAMCONG_NHANVIEN] FOREIGN KEY ([MaNV]) REFERENCES [dbo].[NHANVIEN]([MaNV])
+    );
+END;
+
+IF OBJECT_ID(N'[dbo].[NHANVIEN_KHUONMAT]', N'U') IS NULL
+BEGIN
+    CREATE TABLE [dbo].[NHANVIEN_KHUONMAT](
+        [MaNV] INT NOT NULL PRIMARY KEY,
+        [FaceEmbedding] VARBINARY(4096) NOT NULL,
+        [AnhKhuonMatMau] NVARCHAR(MAX) NOT NULL,
+        [ModelVersion] NVARCHAR(60) NOT NULL DEFAULT N'ArcFace-LResNet100E-IR-int8',
+        [NgayDangKy] DATETIME NOT NULL DEFAULT GETDATE(),
+        [NguoiDangKyMaNV] INT NULL,
+        CONSTRAINT [FK_NVKM_NHANVIEN] FOREIGN KEY ([MaNV]) REFERENCES [dbo].[NHANVIEN]([MaNV]) ON DELETE CASCADE
     );
 END;
 
@@ -325,6 +342,26 @@ IF COL_LENGTH(N'dbo.CHAMCONG_CA', N'DonGiaGio') IS NULL
 BEGIN
     ALTER TABLE [dbo].[CHAMCONG_CA] ADD [DonGiaGio] DECIMAL(18,2) NOT NULL CONSTRAINT [DF_CHAMCONG_CA_DonGiaGio] DEFAULT(0);
     EXEC(N'UPDATE c SET c.[DonGiaGio] = nv.[LuongTheoGio] FROM [dbo].[CHAMCONG_CA] c JOIN [dbo].[NHANVIEN] nv ON c.[MaNV] = nv.[MaNV]');
+END;
+
+IF COL_LENGTH(N'dbo.CHAMCONG_CA', N'DoTuongDongCheckIn') IS NULL
+BEGIN
+    ALTER TABLE [dbo].[CHAMCONG_CA] ADD [DoTuongDongCheckIn] FLOAT NULL;
+END;
+
+IF COL_LENGTH(N'dbo.CHAMCONG_CA', N'DoTuongDongCheckOut') IS NULL
+BEGIN
+    ALTER TABLE [dbo].[CHAMCONG_CA] ADD [DoTuongDongCheckOut] FLOAT NULL;
+END;
+
+IF COL_LENGTH(N'dbo.CHAMCONG_CA', N'TrangThaiXacThucCheckIn') IS NULL
+BEGIN
+    ALTER TABLE [dbo].[CHAMCONG_CA] ADD [TrangThaiXacThucCheckIn] NVARCHAR(100) NULL;
+END;
+
+IF COL_LENGTH(N'dbo.CHAMCONG_CA', N'TrangThaiXacThucCheckOut') IS NULL
+BEGIN
+    ALTER TABLE [dbo].[CHAMCONG_CA] ADD [TrangThaiXacThucCheckOut] NVARCHAR(100) NULL;
 END;
 
 IF OBJECT_ID(N'[dbo].[THONGBAO]', N'U') IS NULL

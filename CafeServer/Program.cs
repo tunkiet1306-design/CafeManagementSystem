@@ -96,6 +96,7 @@ builder.Services.AddScoped<EmailService>();
 builder.Services.AddScoped<NotificationStoreService>();
 builder.Services.AddSingleton<TableSessionRegistry>();
 builder.Services.AddSingleton<StaffPresenceRegistry>();
+builder.Services.AddSingleton<FaceRecognitionService>();
 builder.Services.AddSingleton<VnPayService>();
 builder.Services.AddSingleton<SePayService>();
 builder.Services.AddScoped<PaymentSettlementService>();

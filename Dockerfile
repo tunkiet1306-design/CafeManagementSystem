@@ -9,10 +9,11 @@ COPY CafeShared/CafeShared.csproj CafeShared/
 COPY CafeServer/CafeServer.csproj CafeServer/
 RUN dotnet restore CafeServer/CafeServer.csproj
 
-# Copy source code and publish Release build
+# Copy source code and publish Release build (xóa các native runtime không dùng trên Linux để giảm >150MB image)
 COPY CafeShared/ CafeShared/
 COPY CafeServer/ CafeServer/
-RUN dotnet publish CafeServer/CafeServer.csproj -c Release -o /app/publish /p:UseAppHost=false
+RUN dotnet publish CafeServer/CafeServer.csproj -c Release -o /app/publish /p:UseAppHost=false \
+    && rm -rf /app/publish/runtimes/android /app/publish/runtimes/ios /app/publish/runtimes/osx* /app/publish/runtimes/win*
 
 # ==============================================================================
 # Stage 2: Minimal Linux ASP.NET Core Runtime
@@ -20,10 +21,10 @@ RUN dotnet publish CafeServer/CafeServer.csproj -c Release -o /app/publish /p:Us
 FROM mcr.microsoft.com/dotnet/aspnet:10.0 AS final
 WORKDIR /app
 
-# Cài tzdata & curl (đảm bảo DateTime.Now đúng giờ Việt Nam GMT+7 và hỗ trợ Docker HEALTHCHECK)
+# Cài tzdata, curl & libgomp1 (giờ Việt Nam GMT+7, Docker HEALTHCHECK và ONNX Runtime nhận diện khuôn mặt AI)
 USER root
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends tzdata curl \
+    && apt-get install -y --no-install-recommends tzdata curl libgomp1 \
     && rm -rf /var/lib/apt/lists/*
 
 ENV TZ=Asia/Ho_Chi_Minh

@@ -1,3 +1,4 @@
+using CafeManagementSystem.Forms.Staff;
 using CafeManagementSystem.Services;
 using CafeManagementSystem.UI;
 using CafeShared.Constants;
@@ -18,12 +19,17 @@ namespace CafeManagementSystem.Forms.Admin
         private ModernTextBox txtHoTen = null!, txtSdt = null!, txtUsername = null!, txtPassword = null!, txtChucVu = null!, txtLuongTheoCa = null!;
         private ComboBox cboRole = null!, cboCaLamViec = null!;
         private RoundedButton btnToggleLock = null!;
+        private PictureBox picStaffFace = null!;
+        private PillBadge badgeStaffFace = null!;
+        private Label lblStaffFaceInfo = null!;
+        private RoundedButton btnEnrollFace = null!, btnResetFace = null!;
 
         // Tab 2: Chấm công & Khuôn mặt
         private DateTimePicker dtpAttFrom = null!, dtpAttTo = null!;
         private ComboBox cboAttStaff = null!;
         private DataGridView dgvAttendance = null!;
         private Label lblAttTitle = null!, lblAttMeta = null!, lblCheckInCaption = null!, lblCheckOutCaption = null!;
+        private PillBadge badgeAttFaceVerify = null!;
         private PictureBox picCheckIn = null!, picCheckOut = null!;
         private ModernTextBox txtBonus = null!, txtBonusNote = null!;
         private RoundedButton btnSaveBonus = null!, btnForceCheckOut = null!, btnDeleteShift = null!;
@@ -31,6 +37,7 @@ namespace CafeManagementSystem.Forms.Admin
         private List<StaffDto> _staffList = new();
         private StaffDto? _selectedStaff;
         private bool _suppressSelection;
+        private Bitmap? _staffFaceBmp;
 
         private List<ShiftAttendanceDto> _attendanceList = new();
         private ShiftAttendanceDto? _selectedAttendance;
@@ -64,8 +71,11 @@ namespace CafeManagementSystem.Forms.Admin
             Load += async (s, e) => await RefreshAllAsync();
             Disposed += (s, e) =>
             {
+                if (picStaffFace != null && !picStaffFace.IsDisposed) picStaffFace.Image = null;
                 if (picCheckIn != null && !picCheckIn.IsDisposed) picCheckIn.Image = null;
                 if (picCheckOut != null && !picCheckOut.IsDisposed) picCheckOut.Image = null;
+                _staffFaceBmp?.Dispose();
+                _staffFaceBmp = null;
                 _checkInPhotoBmp?.Dispose();
                 _checkInPhotoBmp = null;
                 _checkOutPhotoBmp?.Dispose();
@@ -96,7 +106,11 @@ namespace CafeManagementSystem.Forms.Admin
                 match.IsOnline = evt.IsOnline;
                 match.IsInShift = evt.IsInShift;
                 match.ActivityStatusText = evt.ActivityStatusText;
+                if (evt.HasRegisteredFace.HasValue)
+                    match.HasRegisteredFace = evt.HasRegisteredFace.Value;
                 BindStaffGrid(preserveSelectionId: _selectedStaff?.MaNV);
+                if (_selectedStaff?.MaNV == evt.MaNV && evt.HasRegisteredFace.HasValue)
+                    _ = LoadSelectedStaffFaceAsync(match);
             }
             else
             {
@@ -231,14 +245,15 @@ namespace CafeManagementSystem.Forms.Admin
             dgvStaff.DefaultCellStyle.Padding = new Padding(4, 3, 4, 3);
             dgvStaff.DefaultCellStyle.Font = CafeTheme.FontBody(8.8f);
             dgvStaff.AlternatingRowsDefaultCellStyle.Padding = new Padding(4, 3, 4, 3);
-            dgvStaff.Columns.Add(new DataGridViewTextBoxColumn { Name = "MaNV", HeaderText = "Mã", FillWeight = 8 });
-            dgvStaff.Columns.Add(new DataGridViewTextBoxColumn { Name = "HoTen", HeaderText = "Họ tên", FillWeight = 20 });
-            dgvStaff.Columns.Add(new DataGridViewTextBoxColumn { Name = "Username", HeaderText = "Tài khoản", FillWeight = 15 });
-            dgvStaff.Columns.Add(new DataGridViewTextBoxColumn { Name = "SDT", HeaderText = "SĐT", FillWeight = 13 });
-            dgvStaff.Columns.Add(new DataGridViewTextBoxColumn { Name = "ChucVu", HeaderText = "Chức vụ", FillWeight = 13 });
-            dgvStaff.Columns.Add(new DataGridViewTextBoxColumn { Name = "CaLamViec", HeaderText = "Ca làm", FillWeight = 12 });
-            dgvStaff.Columns.Add(new DataGridViewTextBoxColumn { Name = "LuongTheoCa", HeaderText = "Lương/giờ", FillWeight = 13 });
-            dgvStaff.Columns.Add(new DataGridViewTextBoxColumn { Name = "TrangThai", HeaderText = "Trạng thái", FillWeight = 18 });
+            dgvStaff.Columns.Add(new DataGridViewTextBoxColumn { Name = "MaNV", HeaderText = "Mã", FillWeight = 7 });
+            dgvStaff.Columns.Add(new DataGridViewTextBoxColumn { Name = "HoTen", HeaderText = "Họ tên", FillWeight = 19 });
+            dgvStaff.Columns.Add(new DataGridViewTextBoxColumn { Name = "Username", HeaderText = "Tài khoản", FillWeight = 13 });
+            dgvStaff.Columns.Add(new DataGridViewTextBoxColumn { Name = "SDT", HeaderText = "SĐT", FillWeight = 12 });
+            dgvStaff.Columns.Add(new DataGridViewTextBoxColumn { Name = "ChucVu", HeaderText = "Chức vụ", FillWeight = 12 });
+            dgvStaff.Columns.Add(new DataGridViewTextBoxColumn { Name = "CaLamViec", HeaderText = "Ca làm", FillWeight = 11 });
+            dgvStaff.Columns.Add(new DataGridViewTextBoxColumn { Name = "LuongTheoCa", HeaderText = "Lương/giờ", FillWeight = 12 });
+            dgvStaff.Columns.Add(new DataGridViewTextBoxColumn { Name = "KhuonMat", HeaderText = "Định danh", FillWeight = 12 });
+            dgvStaff.Columns.Add(new DataGridViewTextBoxColumn { Name = "TrangThai", HeaderText = "Trạng thái", FillWeight = 16 });
             dgvStaff.SelectionChanged += DgvStaff_SelectionChanged;
             dgvStaff.CellFormatting += DgvStaff_CellFormatting;
 
@@ -359,17 +374,94 @@ namespace CafeManagementSystem.Forms.Admin
             };
             btnDelete.Click += async (s, e) => await DeleteStaffAsync();
 
-            fy += 40;
+            fy += 46;
+            // Thẻ quản lý định danh khuôn mặt duy nhất (1 tài khoản = 1 khuôn mặt)
+            var pnlFaceCard = new RoundedPanel
+            {
+                Location = new Point(fx, fy),
+                Size = new Size(fw, 140),
+                BorderRadius = 10,
+                FillColor = CafeTheme.CreamBg,
+                BorderColor = CafeTheme.BorderNormal
+            };
+
+            pnlFaceCard.Controls.Add(new Label
+            {
+                Text = "ĐỊNH DANH KHUÔN MẶT (1 TK = 1 MẶT)",
+                Font = CafeTheme.FontBodyBold(8.3f),
+                ForeColor = CafeTheme.EspressoDark,
+                Location = new Point(10, 9),
+                AutoSize = true
+            });
+
+            badgeStaffFace = new PillBadge
+            {
+                Text = "Chưa chọn NV",
+                Location = new Point(fw - 110, 6),
+                Size = new Size(100, 22),
+                Font = CafeTheme.FontSmall(7.6f)
+            };
+            badgeStaffFace.ApplyTone(CafeTheme.SemanticTone.Neutral);
+            pnlFaceCard.Controls.Add(badgeStaffFace);
+
+            picStaffFace = new PictureBox
+            {
+                Location = new Point(10, 36),
+                Size = new Size(84, 92),
+                BackColor = CafeTheme.SoftInputBg,
+                BorderStyle = BorderStyle.FixedSingle,
+                SizeMode = PictureBoxSizeMode.Zoom
+            };
+            pnlFaceCard.Controls.Add(picStaffFace);
+
+            lblStaffFaceInfo = new Label
+            {
+                Text = "Chọn một nhân viên trong bảng để xem, đăng ký hoặc đặt lại khuôn mặt danh tính duy nhất.",
+                Font = CafeTheme.FontSmall(8.0f),
+                ForeColor = CafeTheme.TextSecondary,
+                Location = new Point(102, 36),
+                Size = new Size(fw - 112, 50),
+                UseMnemonic = false
+            };
+            pnlFaceCard.Controls.Add(lblStaffFaceInfo);
+
+            btnEnrollFace = new RoundedButton
+            {
+                Text = "Đăng ký khuôn mặt",
+                Location = new Point(102, 92),
+                Size = new Size(138, 34),
+                NormalColor = CafeTheme.CoffeePrimary,
+                HoverColor = CafeTheme.CoffeeHover,
+                Font = CafeTheme.FontBodyBold(8.4f),
+                Enabled = false
+            };
+            btnEnrollFace.Click += async (s, e) => await EnrollSelectedStaffFaceAsync();
+            pnlFaceCard.Controls.Add(btnEnrollFace);
+
+            btnResetFace = new RoundedButton
+            {
+                Text = "Xóa mặt",
+                Location = new Point(246, 92),
+                Size = new Size(84, 34),
+                NormalColor = CafeTheme.DangerRed,
+                HoverColor = Color.FromArgb(175, 48, 48),
+                Font = CafeTheme.FontBodyBold(8.4f),
+                Enabled = false
+            };
+            btnResetFace.Click += async (s, e) => await ResetSelectedStaffFaceAsync();
+            pnlFaceCard.Controls.Add(btnResetFace);
+
+            fy += 148;
             var lblHint = new Label
             {
-                Text = "• Trạng thái 'Đang hoạt động' / 'Đang trong ca' tự động cập nhật theo phiên đăng nhập thực tế (khi nhân viên đăng xuất sẽ chuyển sang 'Không hoạt động').",
+                Text = "• Mỗi tài khoản nhân viên chỉ gắn duy nhất 1 khuôn mặt gốc. Nhân viên tự khóa ở lần vô ca đầu tiên hoặc Quản lý đăng ký/đặt lại tại đây.",
                 Font = CafeTheme.FontSmall(8f),
                 ForeColor = CafeTheme.TextSecondary,
                 Location = new Point(fx, fy),
-                Size = new Size(fw, 52)
+                Size = new Size(fw, 46)
             };
 
-            rightCard.Controls.AddRange(new Control[] { btnAdd, btnSave, btnClear, btnToggleLock, btnDelete, lblHint });
+            rightCard.Controls.AddRange(new Control[] { btnAdd, btnSave, btnClear, btnToggleLock, btnDelete, pnlFaceCard, lblHint });
 
             host.Controls.Add(leftCard, 0, 0);
             host.Controls.Add(rightCard, 1, 0);
@@ -523,7 +615,7 @@ namespace CafeManagementSystem.Forms.Admin
             };
             lblAttMeta = new Label
             {
-                Text = "Ảnh chụp khuôn mặt và giờ check-in/out giúp Quản lý tham khảo kiểm tra đi sớm/trễ để thưởng cuối tháng (không tính lương theo giờ).",
+                Text = "Ảnh khuôn mặt check-in/out đã được xác thực danh tính AI (1 tài khoản = 1 khuôn mặt duy nhất) kèm giờ thực làm và thưởng chuyên cần.",
                 Font = CafeTheme.FontSmall(8.2f),
                 ForeColor = CafeTheme.TextSecondary,
                 Location = new Point(14, 34),
@@ -532,11 +624,20 @@ namespace CafeManagementSystem.Forms.Admin
                 UseMnemonic = false
             };
 
+            badgeAttFaceVerify = new PillBadge
+            {
+                Text = "● Chưa chọn lượt chấm công",
+                Location = new Point(14, 72),
+                Size = new Size(364, 26),
+                Font = CafeTheme.FontBodyBold(8.2f)
+            };
+            badgeAttFaceVerify.ApplyTone(CafeTheme.SemanticTone.Neutral);
+
             // 2 khung ảnh khuôn mặt cạnh nhau
             var photoGrid = new TableLayoutPanel
             {
-                Location = new Point(14, 72),
-                Size = new Size(364, 174),
+                Location = new Point(14, 104),
+                Size = new Size(364, 172),
                 ColumnCount = 2,
                 RowCount = 2,
                 BackColor = Color.Transparent
@@ -575,7 +676,7 @@ namespace CafeManagementSystem.Forms.Admin
             photoGrid.Controls.Add(picCheckIn, 0, 1);
             photoGrid.Controls.Add(picCheckOut, 1, 1);
 
-            int by = 254;
+            int by = 284;
             var lblBonusTitle = AdminUiHelper.CreateFieldLabel("Xét thưởng chuyên cần cho ca này (VNĐ)", 14, by);
             rightCard.Controls.Add(lblBonusTitle);
             txtBonus = new ModernTextBox { Location = new Point(14, by + 20), Size = new Size(364, 34), Placeholder = "VD: 20000 (hoặc 0 nếu chưa thưởng)" };
@@ -623,7 +724,7 @@ namespace CafeManagementSystem.Forms.Admin
             };
             btnDeleteShift.Click += async (s, e) => await DeleteSelectedShiftAsync();
 
-            rightCard.Controls.AddRange(new Control[] { lblAttTitle, lblAttMeta, photoGrid, txtBonus, txtBonusNote, btnSaveBonus, btnForceCheckOut, btnDeleteShift });
+            rightCard.Controls.AddRange(new Control[] { lblAttTitle, lblAttMeta, badgeAttFaceVerify, photoGrid, txtBonus, txtBonusNote, btnSaveBonus, btnForceCheckOut, btnDeleteShift });
 
             void LayoutAttendanceRightCard()
             {
@@ -633,6 +734,7 @@ namespace CafeManagementSystem.Forms.Admin
                 int targetW = Math.Max(CafeTheme.Scale(rightCard, 260), availW);
                 lblAttTitle.Width = targetW;
                 lblAttMeta.Width = targetW;
+                badgeAttFaceVerify.Width = targetW;
                 photoGrid.Width = targetW;
                 txtBonus.Width = targetW;
                 txtBonusNote.Width = targetW;
@@ -718,6 +820,7 @@ namespace CafeManagementSystem.Forms.Admin
                         nv.ChucVu,
                         nv.CaLamViec ?? "-",
                         $"{nv.LuongTheoGio:N0} đ/h",
+                        nv.HasRegisteredFace ? "✓ Đã có" : "Chưa có",
                         nv.ActivityStatusText);
 
                     if (!nv.TrangThai)
@@ -782,11 +885,144 @@ namespace CafeManagementSystem.Forms.Admin
             btnToggleLock.Text = nv.TrangThai ? "Khóa tài khoản" : "Mở khóa tài khoản";
             btnToggleLock.NormalColor = nv.TrangThai ? CafeTheme.WarningAmber : CafeTheme.SuccessGreen;
             btnToggleLock.Invalidate();
+
+            _ = LoadSelectedStaffFaceAsync(nv);
+        }
+
+        private async Task LoadSelectedStaffFaceAsync(StaffDto nv)
+        {
+            int targetId = nv.MaNV;
+            picStaffFace.Image = null;
+            _staffFaceBmp?.Dispose();
+            _staffFaceBmp = null;
+
+            btnEnrollFace.Enabled = true;
+            btnEnrollFace.Text = nv.HasRegisteredFace ? "Đổi khuôn mặt" : "Đăng ký mặt";
+            btnResetFace.Enabled = nv.HasRegisteredFace;
+
+            if (nv.HasRegisteredFace)
+            {
+                badgeStaffFace.Text = "✓ Đã định danh";
+                badgeStaffFace.ApplyTone(CafeTheme.SemanticTone.Success);
+                lblStaffFaceInfo.Text = nv.FaceRegisteredAt.HasValue
+                    ? $"Đã khóa khuôn mặt gốc duy nhất\nNgày đăng ký: {nv.FaceRegisteredAt.Value:dd/MM/yyyy HH:mm}"
+                    : "Đã khóa khuôn mặt gốc duy nhất.";
+            }
+            else
+            {
+                badgeStaffFace.Text = "Chưa có mặt";
+                badgeStaffFace.ApplyTone(CafeTheme.SemanticTone.Warning);
+                lblStaffFaceInfo.Text = "Chưa đăng ký khuôn mặt gốc. Nhân viên sẽ tự khóa ở lần vô ca đầu tiên hoặc Quản lý đăng ký ngay.";
+                return;
+            }
+
+            var res = await ApiService.GetAsync<StaffFaceProfileDto>($"api/admin/staff/{targetId}/face");
+            if (IsDisposed || !IsHandleCreated || _selectedStaff?.MaNV != targetId) return;
+            if (!res.Success || res.Data == null) return;
+
+            var profile = res.Data;
+            nv.HasRegisteredFace = profile.HasRegisteredFace;
+            nv.FaceRegisteredAt = profile.NgayDangKy;
+
+            if (profile.HasRegisteredFace)
+            {
+                badgeStaffFace.Text = "✓ Đã định danh";
+                badgeStaffFace.ApplyTone(CafeTheme.SemanticTone.Success);
+                lblStaffFaceInfo.Text = profile.NgayDangKy.HasValue
+                    ? $"Đã khóa khuôn mặt gốc duy nhất\nĐăng ký: {profile.NgayDangKy.Value:dd/MM/yyyy HH:mm}"
+                    : "Đã khóa khuôn mặt gốc duy nhất.";
+                btnEnrollFace.Text = "Đổi khuôn mặt";
+                btnResetFace.Enabled = true;
+
+                _staffFaceBmp?.Dispose();
+                _staffFaceBmp = DecodeBase64Photo(profile.AnhKhuonMatMauBase64);
+                picStaffFace.Image = _staffFaceBmp;
+            }
+            else
+            {
+                badgeStaffFace.Text = "Chưa có mặt";
+                badgeStaffFace.ApplyTone(CafeTheme.SemanticTone.Warning);
+                lblStaffFaceInfo.Text = "Chưa đăng ký khuôn mặt gốc.";
+                btnEnrollFace.Text = "Đăng ký mặt";
+                btnResetFace.Enabled = false;
+            }
+        }
+
+        private async Task EnrollSelectedStaffFaceAsync()
+        {
+            if (_selectedStaff == null) return;
+            var target = _selectedStaff;
+            using var dlg = new FrmShiftCheckInDialog(target);
+            if (dlg.ShowDialog(FindForm()) == DialogResult.OK)
+            {
+                await LoadStaffAsync();
+                var updated = _staffList.FirstOrDefault(x => x.MaNV == target.MaNV);
+                if (updated != null)
+                {
+                    _selectedStaff = updated;
+                    await LoadSelectedStaffFaceAsync(updated);
+                }
+            }
+        }
+
+        private async Task ResetSelectedStaffFaceAsync()
+        {
+            if (_selectedStaff == null || !_selectedStaff.HasRegisteredFace) return;
+            var target = _selectedStaff;
+
+            if (MessageBox.Show(
+                FindForm(),
+                $"Xóa khuôn mặt danh tính gốc của nhân viên '{target.HoTen}' ({target.Username})?\n\n" +
+                "Sau khi xóa, nhân viên có thể đăng ký lại 1 khuôn mặt duy nhất mới ở lần vô ca tiếp theo hoặc Quản lý đăng ký trực tiếp.",
+                "Xác nhận đặt lại khuôn mặt",
+                MessageBoxButtons.YesNo,
+                MessageBoxIcon.Warning) != DialogResult.Yes)
+                return;
+
+            btnResetFace.Enabled = false;
+            try
+            {
+                var res = await ApiService.DeleteAsync<bool>($"api/admin/staff/{target.MaNV}/face");
+                if (IsDisposed || !IsHandleCreated) return;
+
+                NotificationService.Push(
+                    res.Success ? "Đã đặt lại khuôn mặt" : "Không thể xóa khuôn mặt",
+                    res.Message,
+                    res.Success ? NotificationKind.Success : NotificationKind.Warning,
+                    "staff");
+
+                if (res.Success)
+                {
+                    await LoadStaffAsync();
+                    var updated = _staffList.FirstOrDefault(x => x.MaNV == target.MaNV);
+                    if (updated != null)
+                    {
+                        _selectedStaff = updated;
+                        await LoadSelectedStaffFaceAsync(updated);
+                    }
+                }
+            }
+            finally
+            {
+                if (!IsDisposed && !btnResetFace.IsDisposed)
+                    btnResetFace.Enabled = _selectedStaff?.HasRegisteredFace ?? false;
+            }
         }
 
         private void DgvStaff_CellFormatting(object? sender, DataGridViewCellFormattingEventArgs e)
         {
-            if (dgvStaff.Columns[e.ColumnIndex].Name != "TrangThai" || e.Value == null) return;
+            string colName = dgvStaff.Columns[e.ColumnIndex].Name;
+            if (e.Value == null) return;
+
+            if (colName == "KhuonMat")
+            {
+                string val = e.Value.ToString() ?? string.Empty;
+                e.CellStyle!.ForeColor = val.StartsWith("✓") ? CafeTheme.SuccessGreen : CafeTheme.WarningAmber;
+                e.CellStyle.Font = CafeTheme.FontBodyBold(8.6f);
+                return;
+            }
+
+            if (colName != "TrangThai") return;
             string status = e.Value.ToString() ?? string.Empty;
             e.CellStyle!.ForeColor = status switch
             {
@@ -834,6 +1070,15 @@ namespace CafeManagementSystem.Forms.Admin
             btnToggleLock.Text = "Khóa / Mở tài khoản";
             btnToggleLock.NormalColor = CafeTheme.WarningAmber;
             btnToggleLock.Invalidate();
+            picStaffFace.Image = null;
+            _staffFaceBmp?.Dispose();
+            _staffFaceBmp = null;
+            badgeStaffFace.Text = "Chưa chọn NV";
+            badgeStaffFace.ApplyTone(CafeTheme.SemanticTone.Neutral);
+            lblStaffFaceInfo.Text = "Chọn một nhân viên trong bảng để xem, đăng ký hoặc đặt lại khuôn mặt danh tính duy nhất.";
+            btnEnrollFace.Text = "Đăng ký mặt";
+            btnEnrollFace.Enabled = false;
+            btnResetFace.Enabled = false;
             dgvStaff.ClearSelection();
         }
 
@@ -1018,7 +1263,9 @@ namespace CafeManagementSystem.Forms.Admin
         {
             _selectedAttendance = null;
             lblAttTitle.Text = "CHƯA CÓ LƯỢT CHẤM CÔNG TRONG KỲ";
-            lblAttMeta.Text = "Nhân viên bấm nút 'Xác nhận vô ca' để chụp ảnh khuôn mặt check-in và tính lương theo ca.";
+            lblAttMeta.Text = "Nhân viên bấm nút 'Xác nhận vô ca' để xác thực khuôn mặt AI (1 tài khoản = 1 khuôn mặt duy nhất) và tính lương theo giờ.";
+            badgeAttFaceVerify.Text = "● Chưa chọn lượt chấm công";
+            badgeAttFaceVerify.ApplyTone(CafeTheme.SemanticTone.Neutral);
             lblCheckInCaption.Text = "Ảnh Check-in (Vô ca)";
             lblCheckOutCaption.Text = "Ảnh Check-out (Tan ca)";
             picCheckIn.Image = null;
@@ -1052,8 +1299,33 @@ namespace CafeManagementSystem.Forms.Admin
             lblCheckOutCaption.Text = item.ThoiGianCheckOut.HasValue
                 ? $"Tan ca {item.ThoiGianCheckOut.Value:HH:mm} ({item.TrangThaiCheckOut})"
                 : "Chưa check-out";
-            _attToolTip.SetToolTip(lblCheckInCaption, lblCheckInCaption.Text);
-            _attToolTip.SetToolTip(lblCheckOutCaption, lblCheckOutCaption.Text);
+
+            string? inAuth = item.TrangThaiXacThucCheckIn;
+            string? outAuth = item.TrangThaiXacThucCheckOut;
+            if (!string.IsNullOrWhiteSpace(inAuth) && !string.IsNullOrWhiteSpace(outAuth))
+            {
+                badgeAttFaceVerify.Text = $"✓ AI xác thực: Vô ca {inAuth} • Tan ca {outAuth}";
+                badgeAttFaceVerify.ApplyTone(CafeTheme.SemanticTone.Success);
+            }
+            else if (!string.IsNullOrWhiteSpace(inAuth))
+            {
+                badgeAttFaceVerify.Text = $"✓ AI xác thực vô ca: {inAuth}";
+                badgeAttFaceVerify.ApplyTone(inAuth.Contains("Đăng ký") ? CafeTheme.SemanticTone.Info : CafeTheme.SemanticTone.Success);
+            }
+            else if (!string.IsNullOrWhiteSpace(outAuth))
+            {
+                badgeAttFaceVerify.Text = $"✓ AI xác thực tan ca: {outAuth}";
+                badgeAttFaceVerify.ApplyTone(CafeTheme.SemanticTone.Success);
+            }
+            else
+            {
+                badgeAttFaceVerify.Text = "● Bản ghi cũ trước khi bật xác thực khuôn mặt AI";
+                badgeAttFaceVerify.ApplyTone(CafeTheme.SemanticTone.Neutral);
+            }
+            _attToolTip.SetToolTip(badgeAttFaceVerify, badgeAttFaceVerify.Text);
+
+            _attToolTip.SetToolTip(lblCheckInCaption, string.IsNullOrWhiteSpace(inAuth) ? lblCheckInCaption.Text : $"{lblCheckInCaption.Text} • {inAuth}");
+            _attToolTip.SetToolTip(lblCheckOutCaption, string.IsNullOrWhiteSpace(outAuth) ? lblCheckOutCaption.Text : $"{lblCheckOutCaption.Text} • {outAuth}");
 
             txtBonus.Value = item.TienThuong.ToString("0");
             txtBonusNote.Value = item.GhiChuQuanLy ?? string.Empty;

@@ -386,9 +386,8 @@ namespace CafeManagementSystem.Forms.Kds
 
         private async Task OpenShiftDialogAsync()
         {
-            if (_shiftState == null)
-                await RefreshShiftStateAsync();
-            if (_shiftState == null) return;
+            await RefreshShiftStateAsync();
+            if (_shiftState == null || IsDisposed) return;
 
             using var dlg = new FrmShiftCheckInDialog(_shiftState, isCheckOut: _shiftState.IsInShift);
             if (dlg.ShowDialog(this) == DialogResult.OK)

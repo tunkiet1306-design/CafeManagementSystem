@@ -57,6 +57,25 @@ namespace CafeServer.Models
         [Column(TypeName = "decimal(18,2)")] public decimal LuongCa { get; set; }
         [Column(TypeName = "decimal(18,2)")] public decimal TienThuong { get; set; }
         public string? GhiChuQuanLy { get; set; }
+        public double? DoTuongDongCheckIn { get; set; }
+        public double? DoTuongDongCheckOut { get; set; }
+        public string? TrangThaiXacThucCheckIn { get; set; }
+        public string? TrangThaiXacThucCheckOut { get; set; }
+
+        [ForeignKey("MaNV")] public NhanVien? NhanVien { get; set; }
+    }
+
+    [Table("NHANVIEN_KHUONMAT")]
+    public class NhanVienKhuonMat
+    {
+        [Key]
+        [DatabaseGenerated(DatabaseGeneratedOption.None)]
+        public int MaNV { get; set; }
+        public byte[] FaceEmbedding { get; set; } = Array.Empty<byte>();
+        public string AnhKhuonMatMau { get; set; } = string.Empty;
+        public string ModelVersion { get; set; } = "ArcFace-LResNet100E-IR-int8";
+        public DateTime NgayDangKy { get; set; } = DateTime.Now;
+        public int? NguoiDangKyMaNV { get; set; }
 
         [ForeignKey("MaNV")] public NhanVien? NhanVien { get; set; }
     }

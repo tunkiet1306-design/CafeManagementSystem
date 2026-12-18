@@ -111,6 +111,8 @@ namespace CafeShared.DTOs
         public string? CurrentShiftName { get; set; }
         public DateTime? CurrentCheckInTime { get; set; }
         public string ActivityStatusText { get; set; } = "Không hoạt động";
+        public bool HasRegisteredFace { get; set; }
+        public DateTime? FaceRegisteredAt { get; set; }
     }
 
     public class UpsertStaffRequest
@@ -137,9 +139,26 @@ namespace CafeShared.DTOs
         public string ActivityStatusText { get; set; } = "Không hoạt động";
         public string? EventMessage { get; set; }
         public DateTime Timestamp { get; set; } = DateTime.Now;
+        public bool? HasRegisteredFace { get; set; }
     }
 
     // ==================== CHẤM CÔNG CA LÀM & NHẬN DIỆN KHUÔN MẶT ====================
+
+    public class RegisterFaceRequest
+    {
+        public string? AnhKhuonMatBase64 { get; set; }
+        public string PhotoSource { get; set; } = "Webcam"; // "Webcam" | "Upload"
+    }
+
+    public class StaffFaceProfileDto
+    {
+        public int MaNV { get; set; }
+        public string HoTen { get; set; } = string.Empty;
+        public bool HasRegisteredFace { get; set; }
+        public DateTime? NgayDangKy { get; set; }
+        public string? ModelVersion { get; set; }
+        public string? AnhKhuonMatMauBase64 { get; set; }
+    }
 
     public class ShiftCheckInRequest
     {
@@ -194,6 +213,10 @@ namespace CafeShared.DTOs
         public bool HasCheckOutPhoto { get; set; }
         public string? AnhCheckInBase64 { get; set; }
         public string? AnhCheckOutBase64 { get; set; }
+        public double? DoTuongDongCheckIn { get; set; }
+        public double? DoTuongDongCheckOut { get; set; }
+        public string? TrangThaiXacThucCheckIn { get; set; }
+        public string? TrangThaiXacThucCheckOut { get; set; }
     }
 
     public class StaffCurrentShiftDto
@@ -205,6 +228,8 @@ namespace CafeShared.DTOs
         public decimal LuongTheoGio { get; set; }
         public int ShiftsThisMonth { get; set; }
         public decimal EstimatedSalaryThisMonth { get; set; }
+        public bool HasRegisteredFace { get; set; }
+        public DateTime? FaceRegisteredAt { get; set; }
     }
 
     public class StaffPayrollSummaryDto

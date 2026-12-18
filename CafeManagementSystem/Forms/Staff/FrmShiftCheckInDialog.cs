@@ -14,16 +14,19 @@ namespace CafeManagementSystem.Forms.Staff
         private static readonly Font SubmitFont = new("Segoe UI", 10.2f, FontStyle.Bold);
 
         private readonly bool _isCheckOut;
-        private readonly StaffCurrentShiftDto _shiftState;
+        private readonly StaffCurrentShiftDto? _shiftState;
+        private readonly StaffDto? _enrollTargetStaff;
+        private readonly bool _isAdminEnrollMode;
         private readonly bool _canUploadPhoto;
+        private readonly ToolTip _toolTip = new();
 
         private ComboBox? cboShift;
         private ComboBox cboCamera = null!;
         private PictureBox picCamera = null!;
         private PillBadge badgeFaceState = null!;
-        private Label lblCameraInfo = null!;
+        private Label? lblCameraInfo;
         private Label lblInlineError = null!;
-        private ModernTextBox txtNote = null!;
+        private ModernTextBox? txtNote;
         private RoundedButton btnCapture = null!;
         private RoundedButton btnRetake = null!;
         private RoundedButton btnPickFile = null!;
@@ -45,11 +48,13 @@ namespace CafeManagementSystem.Forms.Staff
         private int _cameraInitGen;
 
         public ShiftAttendanceDto? CompletedRecord { get; private set; }
+        public StaffFaceProfileDto? EnrolledFaceProfile { get; private set; }
 
         public FrmShiftCheckInDialog(StaffCurrentShiftDto shiftState, bool isCheckOut)
         {
             _shiftState = shiftState;
             _isCheckOut = isCheckOut;
+            _isAdminEnrollMode = false;
             _canUploadPhoto = AppSession.CurrentUser?.RoleId == 1;
             DoubleBuffered = true;
             BuildUI();
@@ -58,15 +63,37 @@ namespace CafeManagementSystem.Forms.Staff
             FormClosing += FrmShiftCheckInDialog_FormClosing;
         }
 
+        /// <summary>
+        /// Chế độ Quản lý đăng ký / cập nhật khuôn mặt danh tính duy nhất cho một nhân viên cụ thể.
+        /// </summary>
+        public FrmShiftCheckInDialog(StaffDto enrollTargetStaff)
+        {
+            _enrollTargetStaff = enrollTargetStaff;
+            _isAdminEnrollMode = true;
+            _isCheckOut = false;
+            _canUploadPhoto = AppSession.CurrentUser?.RoleId == 1;
+            DoubleBuffered = true;
+            BuildUI();
+
+            Shown += async (s, e) => await InitializeCamerasAsync();
+            FormClosing += FrmShiftCheckInDialog_FormClosing;
+        }
+
+        private string DefaultSubmitButtonText => _isAdminEnrollMode
+            ? (_enrollTargetStaff!.HasRegisteredFace ? "CẬP NHẬT KHUÔN MẶT GỐC" : "ĐĂNG KÝ KHUÔN MẶT GỐC")
+            : (_isCheckOut ? "XÁC NHẬN TAN CA" : "XÁC NHẬN VÔ CA");
+
         private void BuildUI()
         {
             SuspendLayout();
 
             var user = AppSession.CurrentUser!;
-            Text = _isCheckOut
-                ? "Xác nhận tan ca (Check-out khuôn mặt) — The UIT Coffee"
-                : "Xác nhận vô ca (Check-in khuôn mặt) — The UIT Coffee";
-            ClientSize = new Size(760, 560);
+            Text = _isAdminEnrollMode
+                ? $"Đăng ký khuôn mặt danh tính ({_enrollTargetStaff!.HoTen}) — The UIT Coffee"
+                : (_isCheckOut
+                    ? "Xác nhận tan ca (Xác thực khuôn mặt AI) — The UIT Coffee"
+                    : "Xác nhận vô ca (Xác thực khuôn mặt AI) — The UIT Coffee");
+            ClientSize = new Size(786, 616);
             StartPosition = FormStartPosition.CenterParent;
             FormBorderStyle = FormBorderStyle.FixedDialog;
             MaximizeBox = false;
@@ -78,19 +105,24 @@ namespace CafeManagementSystem.Forms.Staff
             var header = new Panel { Dock = DockStyle.Top, Height = 72, BackColor = CafeTheme.EspressoDark };
             header.Controls.Add(new Label
             {
-                Text = _isCheckOut ? "XÁC NHẬN TAN CA — CHỤP KHUÔN MẶT CHECK-OUT" : "XÁC NHẬN VÔ CA — CHỤP KHUÔN MẶT CHECK-IN",
-                Font = CafeTheme.FontHeading(13.5f),
+                Text = _isAdminEnrollMode
+                    ? "ĐĂNG KÝ KHUÔN MẶT DANH TÍNH DUY NHẤT (AI)"
+                    : (_isCheckOut ? "XÁC NHẬN TAN CA — XÁC THỰC KHUÔN MẶT AI" : "XÁC NHẬN VÔ CA — XÁC THỰC KHUÔN MẶT AI"),
+                Font = CafeTheme.FontHeading(13.2f),
                 ForeColor = Color.White,
                 Location = new Point(22, 11),
                 AutoSize = true
             });
             header.Controls.Add(new Label
             {
-                Text = $"{user.FullName} ({user.RoleName})  •  Đơn giá: {_shiftState.LuongTheoGio:N0} đ/giờ  •  {DateTime.Now:HH:mm dd/MM/yyyy}",
+                Text = _isAdminEnrollMode
+                    ? $"Nhân viên: {_enrollTargetStaff!.HoTen} ({_enrollTargetStaff.Username})  •  {_enrollTargetStaff.ChucVu}  •  1 tài khoản = 1 khuôn mặt duy nhất"
+                    : $"{user.FullName} ({user.RoleName})  •  Đơn giá: {_shiftState!.LuongTheoGio:N0} đ/giờ  •  {DateTime.Now:HH:mm dd/MM/yyyy}",
                 Font = CafeTheme.FontSmall(8.8f),
                 ForeColor = CafeTheme.CaramelAccent,
                 Location = new Point(22, 41),
-                Size = new Size(710, 20)
+                Size = new Size(740, 20),
+                UseMnemonic = false
             });
 
             // Main 2-column layout
@@ -233,167 +265,283 @@ namespace CafeManagementSystem.Forms.Staff
             };
 
             int y = 14;
+            int cardW = 268;
             pnlInfoScroll.Controls.Add(new Label
             {
-                Text = _isCheckOut ? "THÔNG TIN TAN CA" : "THÔNG TIN CA LÀM VIỆC",
+                Text = _isAdminEnrollMode
+                    ? "HỒ SƠ ĐỊNH DANH KHUÔN MẶT"
+                    : (_isCheckOut ? "THÔNG TIN TAN CA" : "THÔNG TIN CA LÀM VIỆC"),
                 Font = CafeTheme.FontSubHeading(10.5f),
                 ForeColor = CafeTheme.EspressoDark,
                 Location = new Point(16, y),
                 AutoSize = true
             });
-            y += 32;
+            y += 30;
 
-            if (!_isCheckOut)
+            if (_isAdminEnrollMode)
             {
-                pnlInfoScroll.Controls.Add(new Label
-                {
-                    Text = "Chọn ca làm việc hôm nay:",
-                    Font = CafeTheme.FontBodyBold(9.2f),
-                    ForeColor = CafeTheme.TextPrimary,
-                    Location = new Point(16, y),
-                    AutoSize = true
-                });
-                y += 24;
-
-                cboShift = new ComboBox
+                var target = _enrollTargetStaff!;
+                var staffBox = new RoundedPanel
                 {
                     Location = new Point(16, y),
-                    Size = new Size(258, 32),
-                    DropDownStyle = ComboBoxStyle.DropDownList,
-                    Font = CafeTheme.FontBody(9.6f)
-                };
-                foreach (var def in ShiftSchedules.All)
-                    cboShift.Items.Add(def.DisplayLabel);
-
-                int defaultIdx = Array.FindIndex(ShiftSchedules.All, d => d.Name.Equals(_shiftState.DefaultShiftName, StringComparison.OrdinalIgnoreCase));
-                cboShift.SelectedIndex = defaultIdx >= 0 ? defaultIdx : 0;
-                pnlInfoScroll.Controls.Add(cboShift);
-                y += 42;
-            }
-            else if (_shiftState.ActiveShift != null)
-            {
-                var active = _shiftState.ActiveShift;
-                var activeBox = new RoundedPanel
-                {
-                    Location = new Point(16, y),
-                    Size = new Size(258, 92),
+                    Size = new Size(cardW, 96),
                     BorderRadius = 10,
                     FillColor = CafeTheme.CreamBg,
                     BorderColor = CafeTheme.BorderNormal
                 };
-                activeBox.Controls.Add(new Label
+                staffBox.Controls.Add(new Label
                 {
-                    Text = $"{active.TenCa} ({active.GioBatDauCa} - {active.GioKetThucCa})",
+                    Text = $"{target.HoTen} (#{target.MaNV})",
                     Font = CafeTheme.FontBodyBold(9.8f),
                     ForeColor = CafeTheme.EspressoDark,
                     Location = new Point(12, 10),
-                    Size = new Size(234, 22)
+                    Size = new Size(cardW - 24, 22),
+                    UseMnemonic = false
                 });
-                var shiftDef = ShiftSchedules.Resolve(active.TenCa);
-                var (estMins, estPay) = ShiftSchedules.CalculateWorkedPayroll(
-                    shiftDef, active.NgayLam, active.ThoiGianCheckIn, DateTime.Now, active.DonGiaGio > 0 ? active.DonGiaGio : _shiftState.LuongTheoGio);
-
-                activeBox.Controls.Add(new Label
+                staffBox.Controls.Add(new Label
                 {
-                    Text = $"Vào: {active.ThoiGianCheckIn:HH:mm:ss} ({active.TrangThaiCheckIn}) • {(active.DonGiaGio > 0 ? active.DonGiaGio : _shiftState.LuongTheoGio):N0} đ/h",
+                    Text = $"Tài khoản: {target.Username}  •  {target.ChucVu}",
                     Font = CafeTheme.FontSmall(8.6f),
                     ForeColor = CafeTheme.TextPrimary,
                     Location = new Point(12, 36),
-                    Size = new Size(234, 20)
+                    Size = new Size(cardW - 24, 20),
+                    UseMnemonic = false
                 });
-                activeBox.Controls.Add(new Label
+                staffBox.Controls.Add(new Label
                 {
-                    Text = $"Tạm tính: {estPay:N0} đ ({ShiftSchedules.FormatDuration(estMins)})",
+                    Text = target.HasRegisteredFace
+                        ? $"Trạng thái: Đã đăng ký ({target.FaceRegisteredAt:dd/MM/yyyy HH:mm})"
+                        : "Trạng thái: Chưa đăng ký khuôn mặt gốc",
                     Font = CafeTheme.FontSmall(8.4f),
-                    ForeColor = CafeTheme.SuccessGreen,
-                    Location = new Point(12, 60),
-                    Size = new Size(234, 20)
+                    ForeColor = target.HasRegisteredFace ? CafeTheme.SuccessGreen : CafeTheme.WarningAmber,
+                    Location = new Point(12, 62),
+                    Size = new Size(cardW - 24, 22),
+                    UseMnemonic = false
                 });
-                pnlInfoScroll.Controls.Add(activeBox);
-                y += 104;
+                pnlInfoScroll.Controls.Add(staffBox);
+                y += 108;
+
+                var ruleBox = new RoundedPanel
+                {
+                    Location = new Point(16, y),
+                    Size = new Size(cardW, 152),
+                    BorderRadius = 10,
+                    FillColor = CafeTheme.SoftInfoBg,
+                    BorderColor = CafeTheme.SoftInfoBorder
+                };
+                ruleBox.Controls.Add(new Label
+                {
+                    Text = "Quy tắc xác thực danh tính (1-1):",
+                    Font = CafeTheme.FontBodyBold(8.8f),
+                    ForeColor = CafeTheme.SoftInfoText,
+                    Location = new Point(10, 10),
+                    AutoSize = true
+                });
+                ruleBox.Controls.Add(new Label
+                {
+                    Text = "• Chỉ chấp nhận ảnh có DUY NHẤT 1 khuôn mặt rõ nét, nhìn thẳng và đủ sáng.\n" +
+                           "• Mỗi tài khoản chỉ được gắn cố định 1 khuôn mặt duy nhất.\n" +
+                           "• Hệ thống tự chặn nếu khuôn mặt này đã đăng ký cho tài khoản nhân viên khác.",
+                    Font = CafeTheme.FontSmall(8.3f),
+                    ForeColor = CafeTheme.TextPrimary,
+                    Location = new Point(10, 32),
+                    Size = new Size(cardW - 20, 112),
+                    UseMnemonic = false
+                });
+                pnlInfoScroll.Controls.Add(ruleBox);
+                y += 162;
             }
+            else
+            {
+                // Thẻ trạng thái xác thực danh tính khuôn mặt AI
+                bool hasFace = _shiftState!.HasRegisteredFace;
+                var identityBox = new RoundedPanel
+                {
+                    Location = new Point(16, y),
+                    Size = new Size(cardW, 74),
+                    BorderRadius = 10,
+                    FillColor = hasFace ? CafeTheme.SoftSuccessBg : CafeTheme.SoftWarningBg,
+                    BorderColor = hasFace ? CafeTheme.SoftSuccessBorder : CafeTheme.SoftWarningBorder
+                };
+                identityBox.Controls.Add(new Label
+                {
+                    Text = hasFace ? "✓ Đã định danh khuôn mặt duy nhất" : "⚠ Tài khoản chưa đăng ký khuôn mặt gốc",
+                    Font = CafeTheme.FontBodyBold(8.7f),
+                    ForeColor = hasFace ? CafeTheme.SoftSuccessText : CafeTheme.SoftWarningText,
+                    Location = new Point(10, 7),
+                    Size = new Size(cardW - 20, 18),
+                    UseMnemonic = false
+                });
+                identityBox.Controls.Add(new Label
+                {
+                    Text = hasFace
+                        ? $"Đăng ký: {_shiftState.FaceRegisteredAt:dd/MM/yyyy HH:mm}. AI sẽ đối chiếu khớp chính chủ (không thể dùng khuôn mặt khác)."
+                        : "Ảnh chụp hợp lệ lần này (duy nhất 1 khuôn mặt) sẽ được khóa cố định cho tài khoản.",
+                    Font = CafeTheme.FontSmall(8.0f),
+                    ForeColor = CafeTheme.TextPrimary,
+                    Location = new Point(10, 27),
+                    Size = new Size(cardW - 20, 42),
+                    UseMnemonic = false
+                });
+                pnlInfoScroll.Controls.Add(identityBox);
+                y += 82;
 
-            // Policy note card
-            var noteBox = new RoundedPanel
-            {
-                Location = new Point(16, y),
-                Size = new Size(258, 102),
-                BorderRadius = 10,
-                FillColor = Color.FromArgb(245, 249, 255),
-                BorderColor = Color.FromArgb(196, 218, 244)
-            };
-            noteBox.Controls.Add(new Label
-            {
-                Text = "Tính lương theo giờ thực tế:",
-                Font = CafeTheme.FontBodyBold(8.8f),
-                ForeColor = CafeTheme.InfoBlue,
-                Location = new Point(10, 8),
-                AutoSize = true
-            });
-            noteBox.Controls.Add(new Label
-            {
-                Text = "Lương = Thời gian làm thực tế trong khung giờ ca × Đơn giá/giờ (làm tròn 1.000 đ). Hãy bấm Tan ca khi hết giờ hoặc báo Quản lý đóng ca hộ nếu quên.",
-                Font = CafeTheme.FontSmall(8.2f),
-                ForeColor = CafeTheme.TextPrimary,
-                Location = new Point(10, 28),
-                Size = new Size(238, 68)
-            });
-            pnlInfoScroll.Controls.Add(noteBox);
-            y += 110;
+                if (!_isCheckOut)
+                {
+                    pnlInfoScroll.Controls.Add(new Label
+                    {
+                        Text = "Chọn ca làm việc hôm nay:",
+                        Font = CafeTheme.FontBodyBold(9.2f),
+                        ForeColor = CafeTheme.TextPrimary,
+                        Location = new Point(16, y),
+                        AutoSize = true
+                    });
+                    y += 22;
 
-            pnlInfoScroll.Controls.Add(new Label
-            {
-                Text = "Ghi chú thêm (tùy chọn):",
-                Font = CafeTheme.FontBodyBold(9f),
-                ForeColor = CafeTheme.TextPrimary,
-                Location = new Point(16, y),
-                AutoSize = true
-            });
-            txtNote = new ModernTextBox
-            {
-                Location = new Point(16, y + 22),
-                Size = new Size(258, 38),
-                Placeholder = "VD: Đổi ca hộ, kẹt xe 5 phút..."
-            };
-            pnlInfoScroll.Controls.Add(txtNote);
-            y += 68;
+                    cboShift = new ComboBox
+                    {
+                        Location = new Point(16, y),
+                        Size = new Size(cardW, 32),
+                        DropDownStyle = ComboBoxStyle.DropDownList,
+                        Font = CafeTheme.FontBody(9.6f)
+                    };
+                    foreach (var def in ShiftSchedules.All)
+                        cboShift.Items.Add(def.DisplayLabel);
 
-            lblCameraInfo = new Label
-            {
-                Text = $"Tháng này: {_shiftState.ShiftsThisMonth} ca • Dự tính {_shiftState.EstimatedSalaryThisMonth:N0} đ",
-                Font = CafeTheme.FontSmall(8.4f),
-                ForeColor = CafeTheme.TextSecondary,
-                Location = new Point(16, y),
-                Size = new Size(258, 24)
-            };
-            pnlInfoScroll.Controls.Add(lblCameraInfo);
+                    int defaultIdx = Array.FindIndex(ShiftSchedules.All, d => d.Name.Equals(_shiftState.DefaultShiftName, StringComparison.OrdinalIgnoreCase));
+                    cboShift.SelectedIndex = defaultIdx >= 0 ? defaultIdx : 0;
+                    pnlInfoScroll.Controls.Add(cboShift);
+                    y += 38;
+                }
+                else if (_shiftState.ActiveShift != null)
+                {
+                    var active = _shiftState.ActiveShift;
+                    var activeBox = new RoundedPanel
+                    {
+                        Location = new Point(16, y),
+                        Size = new Size(cardW, 86),
+                        BorderRadius = 10,
+                        FillColor = CafeTheme.CreamBg,
+                        BorderColor = CafeTheme.BorderNormal
+                    };
+                    activeBox.Controls.Add(new Label
+                    {
+                        Text = $"{active.TenCa} ({active.GioBatDauCa} - {active.GioKetThucCa})",
+                        Font = CafeTheme.FontBodyBold(9.6f),
+                        ForeColor = CafeTheme.EspressoDark,
+                        Location = new Point(12, 8),
+                        Size = new Size(cardW - 24, 21)
+                    });
+                    var shiftDef = ShiftSchedules.Resolve(active.TenCa);
+                    var (estMins, estPay) = ShiftSchedules.CalculateWorkedPayroll(
+                        shiftDef, active.NgayLam, active.ThoiGianCheckIn, DateTime.Now, active.DonGiaGio > 0 ? active.DonGiaGio : _shiftState.LuongTheoGio);
+
+                    activeBox.Controls.Add(new Label
+                    {
+                        Text = $"Vào: {active.ThoiGianCheckIn:HH:mm:ss} ({active.TrangThaiCheckIn}) • {(active.DonGiaGio > 0 ? active.DonGiaGio : _shiftState.LuongTheoGio):N0} đ/h",
+                        Font = CafeTheme.FontSmall(8.4f),
+                        ForeColor = CafeTheme.TextPrimary,
+                        Location = new Point(12, 33),
+                        Size = new Size(cardW - 24, 20)
+                    });
+                    activeBox.Controls.Add(new Label
+                    {
+                        Text = $"Tạm tính: {estPay:N0} đ ({ShiftSchedules.FormatDuration(estMins)})",
+                        Font = CafeTheme.FontSmall(8.4f),
+                        ForeColor = CafeTheme.SuccessGreen,
+                        Location = new Point(12, 56),
+                        Size = new Size(cardW - 24, 20)
+                    });
+                    pnlInfoScroll.Controls.Add(activeBox);
+                    y += 94;
+                }
+
+                // Policy note card
+                var noteBox = new RoundedPanel
+                {
+                    Location = new Point(16, y),
+                    Size = new Size(cardW, 84),
+                    BorderRadius = 10,
+                    FillColor = Color.FromArgb(245, 249, 255),
+                    BorderColor = Color.FromArgb(196, 218, 244)
+                };
+                noteBox.Controls.Add(new Label
+                {
+                    Text = "Tính lương theo giờ thực tế:",
+                    Font = CafeTheme.FontBodyBold(8.6f),
+                    ForeColor = CafeTheme.InfoBlue,
+                    Location = new Point(10, 7),
+                    AutoSize = true
+                });
+                noteBox.Controls.Add(new Label
+                {
+                    Text = "Lương = Thời gian làm trong khung giờ ca × Đơn giá/giờ (làm tròn 1.000 đ). Bấm Tan ca khi hết giờ hoặc báo Quản lý đóng ca hộ nếu quên.",
+                    Font = CafeTheme.FontSmall(8.0f),
+                    ForeColor = CafeTheme.TextPrimary,
+                    Location = new Point(10, 26),
+                    Size = new Size(cardW - 20, 52)
+                });
+                pnlInfoScroll.Controls.Add(noteBox);
+                y += 92;
+
+                pnlInfoScroll.Controls.Add(new Label
+                {
+                    Text = "Ghi chú thêm (tùy chọn):",
+                    Font = CafeTheme.FontBodyBold(8.8f),
+                    ForeColor = CafeTheme.TextPrimary,
+                    Location = new Point(16, y),
+                    AutoSize = true
+                });
+                txtNote = new ModernTextBox
+                {
+                    Location = new Point(16, y + 20),
+                    Size = new Size(cardW, 36),
+                    Placeholder = "VD: Đổi ca hộ, kẹt xe 5 phút..."
+                };
+                pnlInfoScroll.Controls.Add(txtNote);
+                y += 62;
+
+                lblCameraInfo = new Label
+                {
+                    Text = $"Tháng này: {_shiftState.ShiftsThisMonth} ca • Dự tính {_shiftState.EstimatedSalaryThisMonth:N0} đ",
+                    Font = CafeTheme.FontSmall(8.3f),
+                    ForeColor = CafeTheme.TextSecondary,
+                    Location = new Point(16, y),
+                    Size = new Size(cardW, 22)
+                };
+                pnlInfoScroll.Controls.Add(lblCameraInfo);
+            }
 
             var pnlBottom = new Panel
             {
                 Dock = DockStyle.Bottom,
-                Height = 108,
-                Padding = new Padding(16, 6, 16, 14),
+                Height = 126,
+                Padding = new Padding(16, 4, 16, 14),
                 BackColor = Color.Transparent
             };
 
             lblInlineError = new Label
             {
                 Text = string.Empty,
-                Font = CafeTheme.FontSmall(8.4f),
+                Font = CafeTheme.FontSmall(8.3f),
                 ForeColor = CafeTheme.DangerRed,
                 Dock = DockStyle.Top,
-                Height = 40,
+                Height = 58,
                 AutoEllipsis = true,
                 UseMnemonic = false
             };
 
             btnSubmit = new RoundedButton
             {
-                Text = _isCheckOut ? "XÁC NHẬN TAN CA" : "XÁC NHẬN VÔ CA",
+                Text = DefaultSubmitButtonText,
                 Dock = DockStyle.Bottom,
                 Height = 46,
-                NormalColor = _isCheckOut ? CafeTheme.WarningAmber : CafeTheme.SuccessGreen,
-                HoverColor = _isCheckOut ? Color.FromArgb(185, 108, 32) : CafeTheme.SuccessHover,
+                NormalColor = _isAdminEnrollMode
+                    ? CafeTheme.CoffeePrimary
+                    : (_isCheckOut ? CafeTheme.WarningAmber : CafeTheme.SuccessGreen),
+                HoverColor = _isAdminEnrollMode
+                    ? CafeTheme.CoffeeHover
+                    : (_isCheckOut ? Color.FromArgb(185, 108, 32) : CafeTheme.SuccessHover),
                 Font = SubmitFont
             };
             btnSubmit.Click += async (s, e) => await SubmitShiftAsync();
@@ -828,8 +976,8 @@ namespace CafeManagementSystem.Forms.Staff
 
         private static string CompressPhotoToBase64(Image source)
         {
-            const int maxW = 360;
-            const int maxH = 270;
+            const int maxW = 480;
+            const int maxH = 360;
             double ratio = Math.Min(1.0, Math.Min(maxW / (double)source.Width, maxH / (double)source.Height));
             int newW = Math.Max(1, (int)Math.Round(source.Width * ratio));
             int newH = Math.Max(1, (int)Math.Round(source.Height * ratio));
@@ -846,7 +994,7 @@ namespace CafeManagementSystem.Forms.Staff
             if (jpegEncoder != null)
             {
                 using var encParams = new EncoderParameters(1);
-                encParams.Param[0] = new EncoderParameter(Encoder.Quality, 75L);
+                encParams.Param[0] = new EncoderParameter(Encoder.Quality, 85L);
                 resized.Save(ms, jpegEncoder, encParams);
             }
             else
@@ -874,20 +1022,59 @@ namespace CafeManagementSystem.Forms.Staff
             }
 
             btnSubmit.Enabled = false;
-            btnSubmit.Text = "Đang gửi xác nhận...";
+            btnSubmit.Text = "Đang xác thực khuôn mặt AI...";
             lblInlineError.Text = string.Empty;
+            _toolTip.SetToolTip(lblInlineError, string.Empty);
+            badgeFaceState.Text = "● Đang phân tích & đối chiếu khuôn mặt AI...";
+            badgeFaceState.ApplyTone(CafeTheme.SemanticTone.Info);
 
             try
             {
+                if (_isAdminEnrollMode)
+                {
+                    var enrollRes = await ApiService.PostAsync<RegisterFaceRequest, StaffFaceProfileDto>(
+                        $"api/admin/staff/{_enrollTargetStaff!.MaNV}/face",
+                        new RegisterFaceRequest
+                        {
+                            AnhKhuonMatBase64 = _capturedBase64,
+                            PhotoSource = _photoSource
+                        });
+
+                    if (_isClosing || IsDisposed) return;
+
+                    if (!enrollRes.Success || enrollRes.Data == null)
+                    {
+                        lblInlineError.Text = enrollRes.Message;
+                        _toolTip.SetToolTip(lblInlineError, enrollRes.Message);
+                        badgeFaceState.Text = "✗ Không đạt kiểm tra khuôn mặt — Bấm 'Chụp lại'";
+                        badgeFaceState.ApplyTone(CafeTheme.SemanticTone.Danger);
+                        NotificationService.Push("Đăng ký khuôn mặt thất bại", enrollRes.Message, NotificationKind.Warning, "staff");
+                        return;
+                    }
+
+                    EnrolledFaceProfile = enrollRes.Data;
+                    NotificationService.Push("Đã đăng ký khuôn mặt danh tính", enrollRes.Message, NotificationKind.Success, "staff");
+
+                    _isClosing = true;
+                    await StopCameraAsync();
+                    _cameraStopped = true;
+                    if (IsDisposed) return;
+
+                    DialogResult = DialogResult.OK;
+                    Close();
+                    return;
+                }
+
                 ApiResponse<ShiftAttendanceDto> res;
+                string? noteText = txtNote != null && !string.IsNullOrWhiteSpace(txtNote.Value) ? txtNote.Value.Trim() : null;
                 if (_isCheckOut)
                 {
                     res = await ApiService.PostAsync<ShiftCheckOutRequest, ShiftAttendanceDto>("api/shifts/check-out", new ShiftCheckOutRequest
                     {
-                        MaChamCong = _shiftState.ActiveShift?.MaChamCong,
+                        MaChamCong = _shiftState!.ActiveShift?.MaChamCong,
                         AnhKhuonMatBase64 = _capturedBase64,
                         PhotoSource = _photoSource,
-                        GhiChu = string.IsNullOrWhiteSpace(txtNote.Value) ? null : txtNote.Value.Trim()
+                        GhiChu = noteText
                     });
                 }
                 else
@@ -899,7 +1086,7 @@ namespace CafeManagementSystem.Forms.Staff
                         TenCa = shiftName,
                         AnhKhuonMatBase64 = _capturedBase64,
                         PhotoSource = _photoSource,
-                        GhiChu = string.IsNullOrWhiteSpace(txtNote.Value) ? null : txtNote.Value.Trim()
+                        GhiChu = noteText
                     });
                 }
 
@@ -908,6 +1095,9 @@ namespace CafeManagementSystem.Forms.Staff
                 if (!res.Success || res.Data == null)
                 {
                     lblInlineError.Text = res.Message;
+                    _toolTip.SetToolTip(lblInlineError, res.Message);
+                    badgeFaceState.Text = "✗ Xác thực khuôn mặt không đạt — Bấm 'Chụp lại'";
+                    badgeFaceState.ApplyTone(CafeTheme.SemanticTone.Danger);
                     NotificationService.Push(_isCheckOut ? "Chưa thể tan ca" : "Chưa thể vô ca", res.Message, NotificationKind.Warning);
                     return;
                 }
@@ -931,7 +1121,7 @@ namespace CafeManagementSystem.Forms.Staff
                 if (!_isClosing && !IsDisposed && !btnSubmit.IsDisposed)
                 {
                     btnSubmit.Enabled = true;
-                    btnSubmit.Text = _isCheckOut ? "XÁC NHẬN TAN CA" : "XÁC NHẬN VÔ CA";
+                    btnSubmit.Text = DefaultSubmitButtonText;
                 }
             }
         }
@@ -991,6 +1181,7 @@ namespace CafeManagementSystem.Forms.Staff
             _liveFrame = null;
             _capturedFrame?.Dispose();
             _capturedFrame = null;
+            _toolTip.Dispose();
         }
     }
 }
