@@ -40,14 +40,46 @@ namespace CafeServer.Controllers
             _faceService = faceService;
         }
 
-        private async Task<List<NhanVienKhuonMat>> LockAndLoadAllFaceEmbeddingsAsync(CancellationToken ct)
+        private async Task<(List<NhanVienKhuonMat> Summaries, List<NhanVienKhuonMatMau> Samples)> LockAndLoadAllFaceEmbeddingsAsync(CancellationToken ct)
         {
-            return await _db.NhanVienKhuonMats
+            var summaries = await _db.NhanVienKhuonMats
                 .FromSqlRaw(@"
-                    SELECT [MaNV], [FaceEmbedding], CAST(N'' AS NVARCHAR(MAX)) AS [AnhKhuonMatMau], [ModelVersion], [NgayDangKy], [NguoiDangKyMaNV]
+                    SELECT [MaNV], [FaceEmbedding], CAST(N'' AS NVARCHAR(MAX)) AS [AnhKhuonMatMau], [ModelVersion], [SoAnhMau], [NgayDangKy], [NguoiDangKyMaNV]
                     FROM [dbo].[NHANVIEN_KHUONMAT] WITH (UPDLOCK, HOLDLOCK)")
                 .AsNoTracking()
                 .ToListAsync(ct);
+
+            var samples = await _db.NhanVienKhuonMatMaus
+                .FromSqlRaw(@"
+                    SELECT [MaMau], [MaNV], [FaceEmbedding], CAST(N'' AS NVARCHAR(MAX)) AS [AnhMau], [NguonAnh], [GhiChuGoc], [DoTinCay], [ModelVersion], [NgayTao], [NguoiTaoMaNV]
+                    FROM [dbo].[NHANVIEN_KHUONMAT_MAU] WITH (UPDLOCK, HOLDLOCK)")
+                .AsNoTracking()
+                .ToListAsync(ct);
+
+            return (summaries, samples);
+        }
+
+        private async Task<(List<float[]> Samples, float[]? Centroid)> LoadOwnFaceProfileAsync(int maNV, CancellationToken ct)
+        {
+            var rawSamples = await _db.NhanVienKhuonMatMaus
+                .AsNoTracking()
+                .Where(m => m.MaNV == maNV)
+                .Select(m => m.FaceEmbedding)
+                .ToListAsync(ct);
+
+            var summaryBytes = await _db.NhanVienKhuonMats
+                .AsNoTracking()
+                .Where(f => f.MaNV == maNV)
+                .Select(f => f.FaceEmbedding)
+                .FirstOrDefaultAsync(ct);
+
+            var sampleVecs = rawSamples
+                .Select(FaceRecognitionService.DeserializeEmbedding)
+                .Where(v => v != null)
+                .Cast<float[]>()
+                .ToList();
+
+            return (sampleVecs, FaceRecognitionService.DeserializeEmbedding(summaryBytes));
         }
 
         private async Task<string> ResolveStaffLabelAsync(int maNV, CancellationToken ct)
@@ -155,7 +187,7 @@ namespace CafeServer.Controllers
                 .Select(c => new { c.LuongCa, c.TienThuong })
                 .ToListAsync();
 
-            var defaultDef = ShiftSchedules.Resolve(nv.CaLamViec, DateTime.Now);
+            var defaultDef = ShiftSchedules.ResolveBestActiveShift(nv.CaLamViec, DateTime.Now);
 
             var dto = new StaffCurrentShiftDto
             {
@@ -187,7 +219,7 @@ namespace CafeServer.Controllers
             if (!FaceRecognitionService.ValidatePhotoSource(req.PhotoSource, out bool isUpload, out string? sourceError))
                 return BadRequest(ApiResponse<StaffFaceProfileDto>.Fail(sourceError!));
 
-            var extraction = await _faceService.ExtractSingleFaceAsync(photoBytes, ct);
+            var extraction = await _faceService.ExtractSingleFaceAsync(photoBytes, isUploadPhoto: isUpload, ct);
             if (!extraction.Success || extraction.Embedding == null || extraction.EmbeddingBytes == null)
                 return BadRequest(ApiResponse<StaffFaceProfileDto>.Fail(extraction.ErrorMessage!));
 
@@ -229,8 +261,8 @@ namespace CafeServer.Controllers
                             return;
                         }
 
-                        var allFaces = await LockAndLoadAllFaceEmbeddingsAsync(ct);
-                        if (allFaces.Any(f => f.MaNV == nv.MaNV))
+                        var (allSummaries, allSamples) = await LockAndLoadAllFaceEmbeddingsAsync(ct);
+                        if (allSummaries.Any(f => f.MaNV == nv.MaNV) || allSamples.Any(m => m.MaNV == nv.MaNV))
                         {
                             await tx.RollbackAsync(ct);
                             earlyFail = Conflict(ApiResponse<StaffFaceProfileDto>.Fail(
@@ -238,9 +270,10 @@ namespace CafeServer.Controllers
                             return;
                         }
 
-                        var duplicate = _faceService.FindDuplicateStaffFace(
-                            extraction.Embedding,
-                            allFaces.Where(f => f.MaNV != nv.MaNV).Select(f => (f.MaNV, f.FaceEmbedding)));
+                        var otherVectors = allSummaries.Where(f => f.MaNV != nv.MaNV).Select(f => (f.MaNV, f.FaceEmbedding))
+                            .Concat(allSamples.Where(m => m.MaNV != nv.MaNV).Select(m => (m.MaNV, m.FaceEmbedding)));
+
+                        var duplicate = _faceService.FindDuplicateStaffFace(extraction.Embedding, otherVectors);
 
                         if (duplicate.HasValue)
                         {
@@ -254,14 +287,28 @@ namespace CafeServer.Controllers
                         }
 
                         DateTime now = DateTime.Now;
+                        string portraitPhoto = extraction.CroppedPortraitBase64 ?? normalizedPhoto;
                         _db.NhanVienKhuonMats.Add(new NhanVienKhuonMat
                         {
                             MaNV = nv.MaNV,
                             FaceEmbedding = extraction.EmbeddingBytes,
-                            AnhKhuonMatMau = normalizedPhoto,
+                            AnhKhuonMatMau = portraitPhoto,
                             ModelVersion = FaceRecognitionService.CurrentModelVersion,
+                            SoAnhMau = 1,
                             NgayDangKy = now,
                             NguoiDangKyMaNV = nv.MaNV
+                        });
+                        _db.NhanVienKhuonMatMaus.Add(new NhanVienKhuonMatMau
+                        {
+                            MaNV = nv.MaNV,
+                            FaceEmbedding = extraction.EmbeddingBytes,
+                            AnhMau = portraitPhoto,
+                            NguonAnh = isUpload ? "Upload" : "Webcam",
+                            GhiChuGoc = "Đăng ký khuôn mặt gốc",
+                            DoTinCay = Math.Round(extraction.DetectionConfidence, 4),
+                            ModelVersion = FaceRecognitionService.CurrentModelVersion,
+                            NgayTao = now,
+                            NguoiTaoMaNV = nv.MaNV
                         });
 
                         await _db.SaveChangesAsync(ct);
@@ -328,7 +375,7 @@ namespace CafeServer.Controllers
                 return BadRequest(ApiResponse<ShiftAttendanceDto>.Fail(sourceError!));
 
             // Trích xuất đặc trưng khuôn mặt AI TRƯỚC khi mở transaction SQL để không giữ khóa DB
-            var extraction = await _faceService.ExtractSingleFaceAsync(photoBytes, ct);
+            var extraction = await _faceService.ExtractSingleFaceAsync(photoBytes, isUploadPhoto: isUpload, ct);
             if (!extraction.Success || extraction.Embedding == null || extraction.EmbeddingBytes == null)
                 return BadRequest(ApiResponse<ShiftAttendanceDto>.Fail(extraction.ErrorMessage!));
 
@@ -455,59 +502,51 @@ namespace CafeServer.Controllers
                             }
                         }
 
-                        // === XÁC THỰC DANH TÍNH KHUÔN MẶT (1 TÀI KHOẢN = 1 KHUÔN MẶT DUY NHẤT) ===
+                        // === XÁC THỰC DANH TÍNH KHUÔN MẶT ĐA MẪU (1 TÀI KHOẢN = 1 NGƯỜI DUY NHẤT) ===
                         double verifySimilarity;
                         string verifyStatus;
 
-                        var existingFace = await _db.NhanVienKhuonMats
-                            .AsNoTracking()
-                            .Where(f => f.MaNV == nv.MaNV)
-                            .Select(f => new { f.MaNV, f.FaceEmbedding })
-                            .FirstOrDefaultAsync(ct);
+                        var (ownSamples, ownCentroid) = await LoadOwnFaceProfileAsync(nv.MaNV, ct);
 
-                        if (existingFace != null)
+                        if (ownSamples.Count > 0 || ownCentroid != null)
                         {
-                            float[]? registeredVec = FaceRecognitionService.DeserializeEmbedding(existingFace.FaceEmbedding);
-                            if (registeredVec == null)
-                            {
-                                await tx.RollbackAsync(ct);
-                                earlyFail = StatusCode(500, ApiResponse<ShiftAttendanceDto>.Fail(
-                                    "Dữ liệu khuôn mặt mẫu của tài khoản bị lỗi. Vui lòng liên hệ Quản lý để đặt lại khuôn mặt."));
-                                return;
-                            }
-
-                            float sim = FaceRecognitionService.ComputeCosineSimilarity(extraction.Embedding, registeredVec);
-                            int pct = FaceRecognitionService.ToSimilarityPercent(sim);
+                            var match = FaceRecognitionService.EvaluateProfileMatch(extraction.Embedding, ownSamples, ownCentroid);
+                            int pct = FaceRecognitionService.ToSimilarityPercent(match.FinalScore);
                             int reqPct = FaceRecognitionService.ToSimilarityPercent(_faceService.MatchThreshold);
 
-                            if (sim < _faceService.MatchThreshold)
+                            if (match.FinalScore < _faceService.MatchThreshold)
                             {
                                 await tx.RollbackAsync(ct);
-                                Console.WriteLine($"[FACE-REJECT] CheckIn NV #{nv.MaNV} ({nv.HoTen}) sim={sim:F3} < {_faceService.MatchThreshold:F2}");
+                                Console.WriteLine($"[FACE-REJECT] CheckIn NV #{nv.MaNV} ({nv.HoTen}) final={match.FinalScore:F3} < {_faceService.MatchThreshold:F2}");
                                 earlyFail = StatusCode(403, ApiResponse<ShiftAttendanceDto>.Fail(
                                     $"Xác thực khuôn mặt thất bại! Khuôn mặt chụp không khớp với khuôn mặt đã đăng ký của '{nv.HoTen}' (độ tương đồng: {pct}%, yêu cầu tối thiểu: {reqPct}%). Mỗi tài khoản chỉ được xác thực bằng 1 khuôn mặt duy nhất."));
                                 return;
                             }
 
-                            verifySimilarity = Math.Round(sim, 4);
+                            verifySimilarity = Math.Round(match.FinalScore, 4);
                             verifyStatus = $"Đã xác thực ({pct}%)";
                             verifiedPercent = pct;
                         }
                         else
                         {
-                            // Đăng ký khuôn mặt gốc lần đầu — khóa bảng NHANVIEN_KHUONMAT để chặn trùng mặt giữa 2 tài khoản
-                            var allFaces = await LockAndLoadAllFaceEmbeddingsAsync(ct);
-                            var ownAfterLock = allFaces.FirstOrDefault(f => f.MaNV == nv.MaNV);
-                            if (ownAfterLock != null)
+                            // Đăng ký khuôn mặt gốc lần đầu — khóa đồng thời bảng tổng hợp & bảng mẫu
+                            var (allSummaries, allSamples) = await LockAndLoadAllFaceEmbeddingsAsync(ct);
+                            var ownAfterSamples = allSamples
+                                .Where(m => m.MaNV == nv.MaNV)
+                                .Select(m => FaceRecognitionService.DeserializeEmbedding(m.FaceEmbedding))
+                                .Where(v => v != null)
+                                .Cast<float[]>()
+                                .ToList();
+                            var ownAfterCentroid = FaceRecognitionService.DeserializeEmbedding(
+                                allSummaries.FirstOrDefault(f => f.MaNV == nv.MaNV)?.FaceEmbedding);
+
+                            if (ownAfterSamples.Count > 0 || ownAfterCentroid != null)
                             {
-                                float[]? registeredVec = FaceRecognitionService.DeserializeEmbedding(ownAfterLock.FaceEmbedding);
-                                float sim = registeredVec != null
-                                    ? FaceRecognitionService.ComputeCosineSimilarity(extraction.Embedding, registeredVec)
-                                    : -1f;
-                                int pct = FaceRecognitionService.ToSimilarityPercent(sim);
+                                var match = FaceRecognitionService.EvaluateProfileMatch(extraction.Embedding, ownAfterSamples, ownAfterCentroid);
+                                int pct = FaceRecognitionService.ToSimilarityPercent(match.FinalScore);
                                 int reqPct = FaceRecognitionService.ToSimilarityPercent(_faceService.MatchThreshold);
 
-                                if (sim < _faceService.MatchThreshold)
+                                if (match.FinalScore < _faceService.MatchThreshold)
                                 {
                                     await tx.RollbackAsync(ct);
                                     earlyFail = StatusCode(403, ApiResponse<ShiftAttendanceDto>.Fail(
@@ -515,15 +554,16 @@ namespace CafeServer.Controllers
                                     return;
                                 }
 
-                                verifySimilarity = Math.Round(sim, 4);
+                                verifySimilarity = Math.Round(match.FinalScore, 4);
                                 verifyStatus = $"Đã xác thực ({pct}%)";
                                 verifiedPercent = pct;
                             }
                             else
                             {
-                                var duplicate = _faceService.FindDuplicateStaffFace(
-                                    extraction.Embedding,
-                                    allFaces.Where(f => f.MaNV != nv.MaNV).Select(f => (f.MaNV, f.FaceEmbedding)));
+                                var otherVectors = allSummaries.Where(f => f.MaNV != nv.MaNV).Select(f => (f.MaNV, f.FaceEmbedding))
+                                    .Concat(allSamples.Where(m => m.MaNV != nv.MaNV).Select(m => (m.MaNV, m.FaceEmbedding)));
+
+                                var duplicate = _faceService.FindDuplicateStaffFace(extraction.Embedding, otherVectors);
 
                                 if (duplicate.HasValue)
                                 {
@@ -536,14 +576,28 @@ namespace CafeServer.Controllers
                                     return;
                                 }
 
+                                string portraitPhoto = extraction.CroppedPortraitBase64 ?? normalizedPhoto;
                                 _db.NhanVienKhuonMats.Add(new NhanVienKhuonMat
                                 {
                                     MaNV = nv.MaNV,
                                     FaceEmbedding = extraction.EmbeddingBytes,
-                                    AnhKhuonMatMau = normalizedPhoto,
+                                    AnhKhuonMatMau = portraitPhoto,
                                     ModelVersion = FaceRecognitionService.CurrentModelVersion,
+                                    SoAnhMau = 1,
                                     NgayDangKy = now,
                                     NguoiDangKyMaNV = nv.MaNV
+                                });
+                                _db.NhanVienKhuonMatMaus.Add(new NhanVienKhuonMatMau
+                                {
+                                    MaNV = nv.MaNV,
+                                    FaceEmbedding = extraction.EmbeddingBytes,
+                                    AnhMau = portraitPhoto,
+                                    NguonAnh = isUpload ? "Upload" : "Webcam",
+                                    GhiChuGoc = "Đăng ký gốc khi vô ca",
+                                    DoTinCay = Math.Round(extraction.DetectionConfidence, 4),
+                                    ModelVersion = FaceRecognitionService.CurrentModelVersion,
+                                    NgayTao = now,
+                                    NguoiTaoMaNV = nv.MaNV
                                 });
 
                                 verifySimilarity = 1.0;
@@ -657,16 +711,15 @@ namespace CafeServer.Controllers
                 return BadRequest(ApiResponse<ShiftAttendanceDto>.Fail(sourceError!));
 
             // Trích xuất đặc trưng khuôn mặt AI TRƯỚC khi mở transaction SQL
-            var extraction = await _faceService.ExtractSingleFaceAsync(photoBytes, ct);
+            var extraction = await _faceService.ExtractSingleFaceAsync(photoBytes, isUploadPhoto: isUpload, ct);
             if (!extraction.Success || extraction.Embedding == null || extraction.EmbeddingBytes == null)
                 return BadRequest(ApiResponse<ShiftAttendanceDto>.Fail(extraction.ErrorMessage!));
 
             // Hỗ trợ chuyển tiếp cho các ca mở trước khi triển khai tính năng định danh khuôn mặt:
             // nếu tài khoản chưa có khuôn mặt gốc trong NHANVIEN_KHUONMAT, trích xuất sẵn khuôn mặt từ ảnh check-in cũ (nếu có) ngoài transaction.
             float[]? legacyCheckInEmbedding = null;
-            bool hasRegisteredFaceHint = await _db.NhanVienKhuonMats
-                .AsNoTracking()
-                .AnyAsync(f => f.MaNV == maNV.Value, ct);
+            bool hasRegisteredFaceHint = await _db.NhanVienKhuonMatMaus.AsNoTracking().AnyAsync(m => m.MaNV == maNV.Value, ct)
+                                      || await _db.NhanVienKhuonMats.AsNoTracking().AnyAsync(f => f.MaNV == maNV.Value, ct);
 
             if (!hasRegisteredFaceHint)
             {
@@ -677,7 +730,7 @@ namespace CafeServer.Controllers
 
                 if (FaceRecognitionService.ValidatePhotoBase64(legacyCheckInBase64, out _, out byte[] legacyBytes, out _))
                 {
-                    var legacyExtract = await _faceService.ExtractSingleFaceAsync(legacyBytes, ct);
+                    var legacyExtract = await _faceService.ExtractSingleFaceAsync(legacyBytes, isUploadPhoto: true, ct);
                     if (legacyExtract.Success && legacyExtract.Embedding != null)
                         legacyCheckInEmbedding = legacyExtract.Embedding;
                 }
@@ -746,41 +799,28 @@ namespace CafeServer.Controllers
                         return;
                     }
 
-                    // === XÁC THỰC DANH TÍNH KHUÔN MẶT TAN CA ===
+                    // === XÁC THỰC DANH TÍNH KHUÔN MẶT TAN CA ĐA MẪU ===
                     double verifySimilarity;
                     string verifyStatus;
 
-                    var existingFace = await _db.NhanVienKhuonMats
-                        .AsNoTracking()
-                        .Where(f => f.MaNV == nv.MaNV)
-                        .Select(f => new { f.MaNV, f.FaceEmbedding })
-                        .FirstOrDefaultAsync(ct);
+                    var (ownSamples, ownCentroid) = await LoadOwnFaceProfileAsync(nv.MaNV, ct);
 
-                    if (existingFace != null)
+                    if (ownSamples.Count > 0 || ownCentroid != null)
                     {
-                        float[]? registeredVec = FaceRecognitionService.DeserializeEmbedding(existingFace.FaceEmbedding);
-                        if (registeredVec == null)
-                        {
-                            await tx.RollbackAsync(ct);
-                            earlyFail = StatusCode(500, ApiResponse<ShiftAttendanceDto>.Fail(
-                                "Dữ liệu khuôn mặt mẫu của tài khoản bị lỗi. Vui lòng liên hệ Quản lý để đặt lại khuôn mặt."));
-                            return;
-                        }
-
-                        float sim = FaceRecognitionService.ComputeCosineSimilarity(extraction.Embedding, registeredVec);
-                        int pct = FaceRecognitionService.ToSimilarityPercent(sim);
+                        var match = FaceRecognitionService.EvaluateProfileMatch(extraction.Embedding, ownSamples, ownCentroid);
+                        int pct = FaceRecognitionService.ToSimilarityPercent(match.FinalScore);
                         int reqPct = FaceRecognitionService.ToSimilarityPercent(_faceService.MatchThreshold);
 
-                        if (sim < _faceService.MatchThreshold)
+                        if (match.FinalScore < _faceService.MatchThreshold)
                         {
                             await tx.RollbackAsync(ct);
-                            Console.WriteLine($"[FACE-REJECT] CheckOut NV #{nv.MaNV} ({nv.HoTen}) sim={sim:F3} < {_faceService.MatchThreshold:F2}");
+                            Console.WriteLine($"[FACE-REJECT] CheckOut NV #{nv.MaNV} ({nv.HoTen}) final={match.FinalScore:F3} < {_faceService.MatchThreshold:F2}");
                             earlyFail = StatusCode(403, ApiResponse<ShiftAttendanceDto>.Fail(
                                 $"Xác thực khuôn mặt tan ca thất bại! Khuôn mặt chụp không khớp với khuôn mặt đã đăng ký của '{nv.HoTen}' (độ tương đồng: {pct}%, yêu cầu tối thiểu: {reqPct}%). Không thể tan ca hộ bằng khuôn mặt khác!"));
                             return;
                         }
 
-                        verifySimilarity = Math.Round(sim, 4);
+                        verifySimilarity = Math.Round(match.FinalScore, 4);
                         verifyStatus = $"Đã xác thực ({pct}%)";
                         verifiedPercent = pct;
                     }
@@ -811,17 +851,22 @@ namespace CafeServer.Controllers
                             verifiedPercent = 100;
                         }
 
-                        var allFaces = await LockAndLoadAllFaceEmbeddingsAsync(ct);
-                        var ownAfterLock = allFaces.FirstOrDefault(f => f.MaNV == nv.MaNV);
-                        if (ownAfterLock != null)
+                        var (allSummaries, allSamples) = await LockAndLoadAllFaceEmbeddingsAsync(ct);
+                        var ownAfterSamples = allSamples
+                            .Where(m => m.MaNV == nv.MaNV)
+                            .Select(m => FaceRecognitionService.DeserializeEmbedding(m.FaceEmbedding))
+                            .Where(v => v != null)
+                            .Cast<float[]>()
+                            .ToList();
+                        var ownAfterCentroid = FaceRecognitionService.DeserializeEmbedding(
+                            allSummaries.FirstOrDefault(f => f.MaNV == nv.MaNV)?.FaceEmbedding);
+
+                        if (ownAfterSamples.Count > 0 || ownAfterCentroid != null)
                         {
-                            float[]? registeredVec = FaceRecognitionService.DeserializeEmbedding(ownAfterLock.FaceEmbedding);
-                            float sim = registeredVec != null
-                                ? FaceRecognitionService.ComputeCosineSimilarity(extraction.Embedding, registeredVec)
-                                : -1f;
-                            int pct = FaceRecognitionService.ToSimilarityPercent(sim);
+                            var match = FaceRecognitionService.EvaluateProfileMatch(extraction.Embedding, ownAfterSamples, ownAfterCentroid);
+                            int pct = FaceRecognitionService.ToSimilarityPercent(match.FinalScore);
                             int reqPct = FaceRecognitionService.ToSimilarityPercent(_faceService.MatchThreshold);
-                            if (sim < _faceService.MatchThreshold)
+                            if (match.FinalScore < _faceService.MatchThreshold)
                             {
                                 await tx.RollbackAsync(ct);
                                 earlyFail = StatusCode(403, ApiResponse<ShiftAttendanceDto>.Fail(
@@ -829,15 +874,16 @@ namespace CafeServer.Controllers
                                 return;
                             }
 
-                            verifySimilarity = Math.Round(sim, 4);
+                            verifySimilarity = Math.Round(match.FinalScore, 4);
                             verifyStatus = $"Đã xác thực ({pct}%)";
                             verifiedPercent = pct;
                         }
                         else
                         {
-                            var duplicate = _faceService.FindDuplicateStaffFace(
-                                extraction.Embedding,
-                                allFaces.Where(f => f.MaNV != nv.MaNV).Select(f => (f.MaNV, f.FaceEmbedding)));
+                            var otherVectors = allSummaries.Where(f => f.MaNV != nv.MaNV).Select(f => (f.MaNV, f.FaceEmbedding))
+                                .Concat(allSamples.Where(m => m.MaNV != nv.MaNV).Select(m => (m.MaNV, m.FaceEmbedding)));
+
+                            var duplicate = _faceService.FindDuplicateStaffFace(extraction.Embedding, otherVectors);
 
                             if (duplicate.HasValue)
                             {
@@ -849,14 +895,28 @@ namespace CafeServer.Controllers
                                 return;
                             }
 
+                            string portraitPhoto = extraction.CroppedPortraitBase64 ?? normalizedPhoto;
                             _db.NhanVienKhuonMats.Add(new NhanVienKhuonMat
                             {
                                 MaNV = nv.MaNV,
                                 FaceEmbedding = extraction.EmbeddingBytes,
-                                AnhKhuonMatMau = normalizedPhoto,
+                                AnhKhuonMatMau = portraitPhoto,
                                 ModelVersion = FaceRecognitionService.CurrentModelVersion,
+                                SoAnhMau = 1,
                                 NgayDangKy = now,
                                 NguoiDangKyMaNV = nv.MaNV
+                            });
+                            _db.NhanVienKhuonMatMaus.Add(new NhanVienKhuonMatMau
+                            {
+                                MaNV = nv.MaNV,
+                                FaceEmbedding = extraction.EmbeddingBytes,
+                                AnhMau = portraitPhoto,
+                                NguonAnh = isUpload ? "Upload" : "Webcam",
+                                GhiChuGoc = "Đăng ký gốc khi tan ca",
+                                DoTinCay = Math.Round(extraction.DetectionConfidence, 4),
+                                ModelVersion = FaceRecognitionService.CurrentModelVersion,
+                                NgayTao = now,
+                                NguoiTaoMaNV = nv.MaNV
                             });
                         }
                     }

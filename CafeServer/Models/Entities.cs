@@ -73,9 +73,27 @@ namespace CafeServer.Models
         public int MaNV { get; set; }
         public byte[] FaceEmbedding { get; set; } = Array.Empty<byte>();
         public string AnhKhuonMatMau { get; set; } = string.Empty;
-        public string ModelVersion { get; set; } = "ArcFace-LResNet100E-IR-int8";
+        public string ModelVersion { get; set; } = "ArcFace-LResNet100E-IR-int8-v2-DualWB";
+        public int SoAnhMau { get; set; } = 1;
         public DateTime NgayDangKy { get; set; } = DateTime.Now;
         public int? NguoiDangKyMaNV { get; set; }
+
+        [ForeignKey("MaNV")] public NhanVien? NhanVien { get; set; }
+    }
+
+    [Table("NHANVIEN_KHUONMAT_MAU")]
+    public class NhanVienKhuonMatMau
+    {
+        [Key] public int MaMau { get; set; }
+        public int MaNV { get; set; }
+        public byte[] FaceEmbedding { get; set; } = Array.Empty<byte>();
+        public string AnhMau { get; set; } = string.Empty;
+        public string NguonAnh { get; set; } = "Webcam";
+        public string? GhiChuGoc { get; set; }
+        public double DoTinCay { get; set; } = 1.0;
+        public string ModelVersion { get; set; } = "ArcFace-LResNet100E-IR-int8-v2-DualWB";
+        public DateTime NgayTao { get; set; } = DateTime.Now;
+        public int? NguoiTaoMaNV { get; set; }
 
         [ForeignKey("MaNV")] public NhanVien? NhanVien { get; set; }
     }

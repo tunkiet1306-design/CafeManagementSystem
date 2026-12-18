@@ -10,6 +10,7 @@ namespace CafeServer.Data
         public DbSet<KhachHang> KhachHangs => Set<KhachHang>();
         public DbSet<NhanVien> NhanViens => Set<NhanVien>();
         public DbSet<NhanVienKhuonMat> NhanVienKhuonMats => Set<NhanVienKhuonMat>();
+        public DbSet<NhanVienKhuonMatMau> NhanVienKhuonMatMaus => Set<NhanVienKhuonMatMau>();
         public DbSet<ChamCongCa> ChamCongCas => Set<ChamCongCa>();
         public DbSet<Ban> Bans => Set<Ban>();
         public DbSet<DatBan> DatBans => Set<DatBan>();

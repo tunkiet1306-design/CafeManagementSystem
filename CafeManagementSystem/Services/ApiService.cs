@@ -8,8 +8,8 @@ namespace CafeManagementSystem.Services
 {
     public static class ApiService
     {
-        // Timeout 40 giây để chịu được độ trễ cold-start khi chạy Cloud PaaS (Render/Railway)
-        private static readonly HttpClient _http = new() { Timeout = TimeSpan.FromSeconds(40) };
+        // Timeout 75 giây để chịu được độ trễ cold-start trên Cloud PaaS (Render/Railway) và xác thực đa ảnh AI
+        private static readonly HttpClient _http = new() { Timeout = TimeSpan.FromSeconds(75) };
         private static readonly JsonSerializerOptions _jsonOpts = new() { PropertyNameCaseInsensitive = true };
 
         private static string BuildUrl(string endpoint)

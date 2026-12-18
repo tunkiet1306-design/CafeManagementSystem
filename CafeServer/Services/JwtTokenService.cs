@@ -10,9 +10,18 @@ using System.Text.Json;
 
 namespace CafeServer.Services
 {
+    public sealed record FaceChallengePayload(
+        int UserId,
+        string FullName,
+        int RoleId,
+        string DeviceMode,
+        string ChallengeId);
+
     public class JwtTokenService
     {
         public const string SchemeName = "CafeJwtBearer";
+        private const string PurposeAccess = "access";
+        private const string PurposeFaceLogin = "face_login";
 
         private readonly byte[] _secretBytes;
         private readonly string _issuer;
@@ -50,6 +59,7 @@ namespace CafeServer.Services
                 name = fullName,
                 role = roleId.ToString(),
                 device = deviceMode,
+                purpose = PurposeAccess,
                 iss = _issuer,
                 aud = _audience,
                 iat = new DateTimeOffset(now).ToUnixTimeSeconds(),
@@ -62,6 +72,89 @@ namespace CafeServer.Services
             string signatureB64 = ComputeSignature(signingInput);
 
             return ($"{signingInput}.{signatureB64}", exp);
+        }
+
+        /// <summary>
+        /// Tạo token thử thách ngắn hạn (5 phút) chỉ dùng cho bước 2 xác thực khuôn mặt đăng nhập.
+        /// Token này bị chặn hoàn toàn trên mọi API thông thường và SignalR Hub.
+        /// </summary>
+        public (string Token, DateTime ExpiresAtUtc) GenerateFaceChallengeToken(int userId, string fullName, int roleId, string deviceMode)
+        {
+            DateTime now = DateTime.UtcNow;
+            DateTime exp = now.AddMinutes(5);
+            string jti = Guid.NewGuid().ToString("N");
+
+            var headerJson = JsonSerializer.Serialize(new { alg = "HS256", typ = "JWT" });
+            var payloadJson = JsonSerializer.Serialize(new
+            {
+                sub = userId.ToString(),
+                name = fullName,
+                role = roleId.ToString(),
+                device = deviceMode,
+                purpose = PurposeFaceLogin,
+                jti,
+                iss = _issuer,
+                aud = _audience,
+                iat = new DateTimeOffset(now).ToUnixTimeSeconds(),
+                exp = new DateTimeOffset(exp).ToUnixTimeSeconds()
+            });
+
+            string headerB64 = Base64UrlEncode(Encoding.UTF8.GetBytes(headerJson));
+            string payloadB64 = Base64UrlEncode(Encoding.UTF8.GetBytes(payloadJson));
+            string signingInput = $"{headerB64}.{payloadB64}";
+            string signatureB64 = ComputeSignature(signingInput);
+
+            return ($"{signingInput}.{signatureB64}", exp);
+        }
+
+        public FaceChallengePayload? ValidateFaceChallengeToken(string? token)
+        {
+            if (string.IsNullOrWhiteSpace(token)) return null;
+
+            string[] parts = token.Split('.');
+            if (parts.Length != 3) return null;
+
+            string signingInput = $"{parts[0]}.{parts[1]}";
+            string expectedSig = ComputeSignature(signingInput);
+
+            byte[] a = Encoding.ASCII.GetBytes(expectedSig);
+            byte[] b = Encoding.ASCII.GetBytes(parts[2]);
+            if (a.Length != b.Length || !CryptographicOperations.FixedTimeEquals(a, b))
+                return null;
+
+            try
+            {
+                byte[] payloadBytes = Base64UrlDecode(parts[1]);
+                using var doc = JsonDocument.Parse(payloadBytes);
+                var root = doc.RootElement;
+
+                if (!root.TryGetProperty("exp", out var expEl) || !expEl.TryGetInt64(out long expUnix))
+                    return null;
+                if (DateTimeOffset.UtcNow.ToUnixTimeSeconds() > expUnix)
+                    return null;
+
+                if (root.TryGetProperty("iss", out var issEl) && issEl.GetString() != _issuer)
+                    return null;
+
+                string purpose = root.TryGetProperty("purpose", out var pEl) ? (pEl.GetString() ?? "") : "";
+                if (!string.Equals(purpose, PurposeFaceLogin, StringComparison.Ordinal))
+                    return null;
+
+                string sub = root.TryGetProperty("sub", out var subEl) ? (subEl.GetString() ?? "") : "";
+                string name = root.TryGetProperty("name", out var nameEl) ? (nameEl.GetString() ?? "") : "";
+                string role = root.TryGetProperty("role", out var roleEl) ? (roleEl.GetString() ?? "") : "";
+                string device = root.TryGetProperty("device", out var devEl) ? (devEl.GetString() ?? "") : "";
+                string jti = root.TryGetProperty("jti", out var jtiEl) ? (jtiEl.GetString() ?? "") : "";
+
+                if (!int.TryParse(sub, out int userId) || userId <= 0 || !int.TryParse(role, out int roleId))
+                    return null;
+
+                return new FaceChallengePayload(userId, name, roleId, device, string.IsNullOrEmpty(jti) ? sub : jti);
+            }
+            catch
+            {
+                return null;
+            }
         }
 
         public ClaimsPrincipal? ValidateToken(string token)
@@ -97,6 +190,14 @@ namespace CafeServer.Services
 
                 if (root.TryGetProperty("iss", out var issEl) && issEl.GetString() != _issuer)
                     return null;
+
+                // Chặn tuyệt đối việc dùng FaceChallengeToken để gọi các API đã xác thực
+                if (root.TryGetProperty("purpose", out var purposeEl))
+                {
+                    string purpose = purposeEl.GetString() ?? string.Empty;
+                    if (!string.Equals(purpose, PurposeAccess, StringComparison.Ordinal))
+                        return null;
+                }
 
                 string sub = root.TryGetProperty("sub", out var subEl) ? (subEl.GetString() ?? "") : "";
                 string name = root.TryGetProperty("name", out var nameEl) ? (nameEl.GetString() ?? "") : "";

@@ -113,6 +113,7 @@ namespace CafeShared.DTOs
         public string ActivityStatusText { get; set; } = "Không hoạt động";
         public bool HasRegisteredFace { get; set; }
         public DateTime? FaceRegisteredAt { get; set; }
+        public int RegisteredFaceCount { get; set; }
     }
 
     public class UpsertStaffRequest
@@ -140,6 +141,7 @@ namespace CafeShared.DTOs
         public string? EventMessage { get; set; }
         public DateTime Timestamp { get; set; } = DateTime.Now;
         public bool? HasRegisteredFace { get; set; }
+        public int? RegisteredFaceCount { get; set; }
     }
 
     // ==================== CHẤM CÔNG CA LÀM & NHẬN DIỆN KHUÔN MẶT ====================
@@ -148,6 +150,24 @@ namespace CafeShared.DTOs
     {
         public string? AnhKhuonMatBase64 { get; set; }
         public string PhotoSource { get; set; } = "Webcam"; // "Webcam" | "Upload"
+        public string? GhiChuGoc { get; set; }
+        public bool ReplaceExisting { get; set; }
+    }
+
+    public class BatchRegisterFaceRequest
+    {
+        public List<RegisterFaceRequest> Samples { get; set; } = new();
+        public bool ReplaceExisting { get; set; }
+    }
+
+    public class StaffFaceSampleDto
+    {
+        public int MaMau { get; set; }
+        public string NguonAnh { get; set; } = "Webcam";
+        public string? GhiChuGoc { get; set; }
+        public double DoTinCay { get; set; }
+        public DateTime NgayTao { get; set; }
+        public string? AnhMauBase64 { get; set; }
     }
 
     public class StaffFaceProfileDto
@@ -158,6 +178,9 @@ namespace CafeShared.DTOs
         public DateTime? NgayDangKy { get; set; }
         public string? ModelVersion { get; set; }
         public string? AnhKhuonMatMauBase64 { get; set; }
+        public int SampleCount { get; set; }
+        public int MaxSamples { get; set; } = 5;
+        public List<StaffFaceSampleDto> Samples { get; set; } = new();
     }
 
     public class ShiftCheckInRequest

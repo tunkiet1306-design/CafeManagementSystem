@@ -65,7 +65,7 @@ namespace CafeServer.Controllers
             return (fallbackRate, fallbackRate * stdHours);
         }
 
-        private StaffDto ToDto(NhanVien nv, ChamCongCa? openShift = null, DateTime? faceRegisteredAt = null)
+        private StaffDto ToDto(NhanVien nv, ChamCongCa? openShift = null, DateTime? faceRegisteredAt = null, int registeredFaceCount = 0)
         {
             bool isOnline = _presence.IsOnline(nv.MaNV);
             bool isInShift = openShift != null;
@@ -87,8 +87,9 @@ namespace CafeServer.Controllers
                 CurrentShiftName = openShift?.TenCa,
                 CurrentCheckInTime = openShift?.ThoiGianCheckIn,
                 ActivityStatusText = StaffPresenceRegistry.ComputeActivityStatus(nv.TrangThai, isOnline, isInShift),
-                HasRegisteredFace = faceRegisteredAt.HasValue,
-                FaceRegisteredAt = faceRegisteredAt
+                HasRegisteredFace = faceRegisteredAt.HasValue || registeredFaceCount > 0,
+                FaceRegisteredAt = faceRegisteredAt,
+                RegisteredFaceCount = registeredFaceCount > 0 ? registeredFaceCount : (faceRegisteredAt.HasValue ? 1 : 0)
             };
         }
 
@@ -157,11 +158,15 @@ namespace CafeServer.Controllers
 
             var faceMap = await _db.NhanVienKhuonMats
                 .AsNoTracking()
-                .Select(f => new { f.MaNV, f.NgayDangKy })
-                .ToDictionaryAsync(f => f.MaNV, f => (DateTime?)f.NgayDangKy);
+                .Select(f => new { f.MaNV, f.NgayDangKy, f.SoAnhMau })
+                .ToDictionaryAsync(f => f.MaNV, f => (NgayDangKy: (DateTime?)f.NgayDangKy, Count: Math.Max(1, f.SoAnhMau)));
 
             var list = entities
-                .Select(nv => ToDto(nv, openShiftMap.GetValueOrDefault(nv.MaNV), faceMap.GetValueOrDefault(nv.MaNV)))
+                .Select(nv =>
+                {
+                    var hasInfo = faceMap.TryGetValue(nv.MaNV, out var faceInfo);
+                    return ToDto(nv, openShiftMap.GetValueOrDefault(nv.MaNV), hasInfo ? faceInfo.NgayDangKy : null, hasInfo ? faceInfo.Count : 0);
+                })
                 .ToList();
 
             return Ok(ApiResponse<List<StaffDto>>.Ok(list));
@@ -263,12 +268,12 @@ namespace CafeServer.Controllers
                 .OrderByDescending(c => c.ThoiGianCheckIn)
                 .FirstOrDefaultAsync();
 
-            var faceRegAt = await _db.NhanVienKhuonMats.AsNoTracking()
+            var faceInfo = await _db.NhanVienKhuonMats.AsNoTracking()
                 .Where(f => f.MaNV == entity.MaNV)
-                .Select(f => (DateTime?)f.NgayDangKy)
+                .Select(f => new { f.NgayDangKy, f.SoAnhMau })
                 .FirstOrDefaultAsync();
 
-            var dto = ToDto(entity, openShift, faceRegAt);
+            var dto = ToDto(entity, openShift, faceInfo?.NgayDangKy, faceInfo != null ? Math.Max(1, faceInfo.SoAnhMau) : 0);
             if (statusChanged || !entity.TrangThai)
             {
                 await _hub.Clients.Group(SignalREvents.GroupQuanLy).SendAsync(SignalREvents.StaffStatusChanged, new StaffStatusChangedEvent
@@ -280,6 +285,7 @@ namespace CafeServer.Controllers
                     IsInShift = dto.IsInShift,
                     ActivityStatusText = dto.ActivityStatusText,
                     HasRegisteredFace = dto.HasRegisteredFace,
+                    RegisteredFaceCount = dto.RegisteredFaceCount,
                     EventMessage = null,
                     Timestamp = DateTime.Now
                 });
@@ -310,12 +316,12 @@ namespace CafeServer.Controllers
                 .OrderByDescending(c => c.ThoiGianCheckIn)
                 .FirstOrDefaultAsync();
 
-            var faceRegAt = await _db.NhanVienKhuonMats.AsNoTracking()
+            var faceInfo = await _db.NhanVienKhuonMats.AsNoTracking()
                 .Where(f => f.MaNV == entity.MaNV)
-                .Select(f => (DateTime?)f.NgayDangKy)
+                .Select(f => new { f.NgayDangKy, f.SoAnhMau })
                 .FirstOrDefaultAsync();
 
-            var dto = ToDto(entity, openShift, faceRegAt);
+            var dto = ToDto(entity, openShift, faceInfo?.NgayDangKy, faceInfo != null ? Math.Max(1, faceInfo.SoAnhMau) : 0);
             await _hub.Clients.Group(SignalREvents.GroupQuanLy).SendAsync(SignalREvents.StaffStatusChanged, new StaffStatusChangedEvent
             {
                 MaNV = dto.MaNV,
@@ -325,6 +331,7 @@ namespace CafeServer.Controllers
                 IsInShift = dto.IsInShift,
                 ActivityStatusText = dto.ActivityStatusText,
                 HasRegisteredFace = dto.HasRegisteredFace,
+                RegisteredFaceCount = dto.RegisteredFaceCount,
                 EventMessage = null,
                 Timestamp = DateTime.Now
             });
@@ -363,15 +370,50 @@ namespace CafeServer.Controllers
                 .OrderByDescending(c => c.ThoiGianCheckIn)
                 .FirstOrDefaultAsync();
 
-            var faceRegAt = await _db.NhanVienKhuonMats.AsNoTracking()
+            var faceInfo = await _db.NhanVienKhuonMats.AsNoTracking()
                 .Where(f => f.MaNV == entity.MaNV)
-                .Select(f => (DateTime?)f.NgayDangKy)
+                .Select(f => new { f.NgayDangKy, f.SoAnhMau })
                 .FirstOrDefaultAsync();
 
-            return Ok(ApiResponse<StaffDto>.Ok(ToDto(entity, openShift, faceRegAt), $"Đã cập nhật phân quyền cho '{entity.HoTen}'."));
+            return Ok(ApiResponse<StaffDto>.Ok(
+                ToDto(entity, openShift, faceInfo?.NgayDangKy, faceInfo != null ? Math.Max(1, faceInfo.SoAnhMau) : 0),
+                $"Đã cập nhật phân quyền cho '{entity.HoTen}'."));
         }
 
-        // Quản lý xem khuôn mặt danh tính duy nhất đã đăng ký của nhân viên
+        private async Task<StaffFaceProfileDto> BuildFaceProfileDtoAsync(NhanVien nv, CancellationToken ct)
+        {
+            var summary = await _db.NhanVienKhuonMats.AsNoTracking().FirstOrDefaultAsync(f => f.MaNV == nv.MaNV, ct);
+            var samples = await _db.NhanVienKhuonMatMaus.AsNoTracking()
+                .Where(m => m.MaNV == nv.MaNV)
+                .OrderBy(m => m.NgayTao)
+                .ThenBy(m => m.MaMau)
+                .ToListAsync(ct);
+
+            var sampleDtos = samples.Select(m => new StaffFaceSampleDto
+            {
+                MaMau = m.MaMau,
+                NguonAnh = m.NguonAnh,
+                GhiChuGoc = m.GhiChuGoc,
+                DoTinCay = m.DoTinCay,
+                NgayTao = m.NgayTao,
+                AnhMauBase64 = m.AnhMau
+            }).ToList();
+
+            return new StaffFaceProfileDto
+            {
+                MaNV = nv.MaNV,
+                HoTen = nv.HoTen,
+                HasRegisteredFace = summary != null || sampleDtos.Count > 0,
+                NgayDangKy = summary?.NgayDangKy ?? sampleDtos.FirstOrDefault()?.NgayTao,
+                ModelVersion = summary?.ModelVersion ?? sampleDtos.LastOrDefault()?.NguonAnh,
+                AnhKhuonMatMauBase64 = summary?.AnhKhuonMatMau ?? sampleDtos.FirstOrDefault()?.AnhMauBase64,
+                SampleCount = sampleDtos.Count > 0 ? sampleDtos.Count : (summary != null ? Math.Max(1, summary.SoAnhMau) : 0),
+                MaxSamples = FaceRecognitionService.MaxSamplesPerStaff,
+                Samples = sampleDtos
+            };
+        }
+
+        // Quản lý xem hồ sơ khuôn mặt danh tính (gồm tất cả ảnh mẫu đa góc) của nhân viên
         [HttpGet("{maNV}/face")]
         public async Task<IActionResult> GetStaffFace(int maNV, CancellationToken ct)
         {
@@ -379,37 +421,104 @@ namespace CafeServer.Controllers
             if (nv == null)
                 return NotFound(ApiResponse<StaffFaceProfileDto>.Fail("Không tìm thấy nhân viên."));
 
-            var face = await _db.NhanVienKhuonMats.AsNoTracking().FirstOrDefaultAsync(f => f.MaNV == maNV, ct);
-            return Ok(ApiResponse<StaffFaceProfileDto>.Ok(new StaffFaceProfileDto
-            {
-                MaNV = nv.MaNV,
-                HoTen = nv.HoTen,
-                HasRegisteredFace = face != null,
-                NgayDangKy = face?.NgayDangKy,
-                ModelVersion = face?.ModelVersion,
-                AnhKhuonMatMauBase64 = face?.AnhKhuonMatMau
-            }));
+            var dto = await BuildFaceProfileDtoAsync(nv, ct);
+            return Ok(ApiResponse<StaffFaceProfileDto>.Ok(dto));
         }
 
-        // Quản lý đăng ký hoặc cập nhật khuôn mặt danh tính duy nhất cho nhân viên (vẫn kiểm tra duy nhất 1 người & không trùng tài khoản khác)
+        // Quản lý đăng ký / bổ sung 1 mẫu khuôn mặt cho nhân viên
         [HttpPost("{maNV}/face")]
         public async Task<IActionResult> RegisterStaffFace(int maNV, [FromBody] RegisterFaceRequest req, CancellationToken ct)
         {
-            if (!FaceRecognitionService.ValidatePhotoBase64(req.AnhKhuonMatBase64, out string normalizedPhoto, out byte[] photoBytes, out string? photoError))
-                return BadRequest(ApiResponse<StaffFaceProfileDto>.Fail(photoError!));
+            return await EnrollStaffFacesInternalAsync(maNV, new List<RegisterFaceRequest> { req }, req.ReplaceExisting, ct);
+        }
 
-            if (!FaceRecognitionService.ValidatePhotoSource(req.PhotoSource, out _, out string? sourceError))
-                return BadRequest(ApiResponse<StaffFaceProfileDto>.Fail(sourceError!));
+        // Quản lý đăng ký / bổ sung hàng loạt 1-5 góc khuôn mặt (quét webcam trực tiếp hoặc tải nhiều ảnh từ máy)
+        [HttpPost("{maNV}/face/batch")]
+        public async Task<IActionResult> RegisterStaffFaceBatch(int maNV, [FromBody] BatchRegisterFaceRequest req, CancellationToken ct)
+        {
+            if (req.Samples == null || req.Samples.Count == 0)
+                return BadRequest(ApiResponse<StaffFaceProfileDto>.Fail("Vui lòng chụp hoặc chọn ít nhất 1 ảnh khuôn mặt."));
 
-            var extraction = await _faceService.ExtractSingleFaceAsync(photoBytes, ct);
-            if (!extraction.Success || extraction.Embedding == null || extraction.EmbeddingBytes == null)
-                return BadRequest(ApiResponse<StaffFaceProfileDto>.Fail(extraction.ErrorMessage!));
+            return await EnrollStaffFacesInternalAsync(maNV, req.Samples, req.ReplaceExisting, ct);
+        }
+
+        private sealed record PreparedFaceSample(
+            float[] Embedding,
+            byte[] EmbeddingBytes,
+            string PortraitBase64,
+            string PhotoSource,
+            string GhiChuGoc,
+            float Confidence);
+
+        private async Task<IActionResult> EnrollStaffFacesInternalAsync(
+            int maNV,
+            List<RegisterFaceRequest> requests,
+            bool replaceExisting,
+            CancellationToken ct)
+        {
+            if (requests.Count == 0)
+                return BadRequest(ApiResponse<StaffFaceProfileDto>.Fail("Vui lòng chụp hoặc chọn ít nhất 1 ảnh khuôn mặt."));
+
+            if (requests.Count > FaceRecognitionService.MaxSamplesPerStaff)
+                return BadRequest(ApiResponse<StaffFaceProfileDto>.Fail(
+                    $"Mỗi nhân viên chỉ được đăng ký tối đa {FaceRecognitionService.MaxSamplesPerStaff} ảnh mẫu khuôn mặt."));
+
+            // Bước 1: Kiểm tra ảnh & trích xuất đặc trưng AI (Dual-View TTA) NGOÀI transaction SQL
+            var prepared = new List<PreparedFaceSample>(requests.Count);
+            for (int i = 0; i < requests.Count; i++)
+            {
+                var item = requests[i];
+                string prefix = requests.Count > 1 ? $"Ảnh thứ {i + 1}: " : string.Empty;
+
+                if (!FaceRecognitionService.ValidatePhotoBase64(item.AnhKhuonMatBase64, out string normalizedPhoto, out byte[] photoBytes, out string? photoError))
+                    return BadRequest(ApiResponse<StaffFaceProfileDto>.Fail($"{prefix}{photoError}"));
+
+                if (!FaceRecognitionService.ValidatePhotoSource(item.PhotoSource, out bool isUpload, out string? sourceError))
+                    return BadRequest(ApiResponse<StaffFaceProfileDto>.Fail($"{prefix}{sourceError}"));
+
+                var extraction = await _faceService.ExtractSingleFaceAsync(photoBytes, isUploadPhoto: isUpload, ct);
+                if (!extraction.Success || extraction.Embedding == null || extraction.EmbeddingBytes == null)
+                    return BadRequest(ApiResponse<StaffFaceProfileDto>.Fail($"{prefix}{extraction.ErrorMessage}"));
+
+                string note = string.IsNullOrWhiteSpace(item.GhiChuGoc)
+                    ? (isUpload ? $"Ảnh tải lên #{i + 1}" : $"Webcam góc #{i + 1}")
+                    : item.GhiChuGoc.Trim();
+                if (note.Length > 75) note = note[..75];
+
+                prepared.Add(new PreparedFaceSample(
+                    extraction.Embedding,
+                    extraction.EmbeddingBytes,
+                    extraction.CroppedPortraitBase64 ?? normalizedPhoto,
+                    isUpload ? "Upload" : "Webcam",
+                    note,
+                    extraction.DetectionConfidence));
+            }
+
+            // Bước 2: Kiểm tra nội bộ tất cả ảnh trong batch phải là CÙNG 1 NGƯỜI DUY NHẤT!
+            if (prepared.Count > 1)
+            {
+                int reqPct = FaceRecognitionService.ToSimilarityPercent(_faceService.SamePersonEnrollThreshold);
+                for (int i = 0; i < prepared.Count; i++)
+                {
+                    for (int j = i + 1; j < prepared.Count; j++)
+                    {
+                        float sim = FaceRecognitionService.ComputeCosineSimilarity(prepared[i].Embedding, prepared[j].Embedding);
+                        if (sim < _faceService.SamePersonEnrollThreshold)
+                        {
+                            int pct = FaceRecognitionService.ToSimilarityPercent(sim);
+                            return BadRequest(ApiResponse<StaffFaceProfileDto>.Fail(
+                                $"Ảnh thứ {j + 1} không khớp cùng một người với ảnh thứ {i + 1} (độ tương đồng {pct}% < yêu cầu {reqPct}%). " +
+                                "Một tài khoản chỉ được phép đăng ký các góc chụp của DUY NHẤT 1 nhân viên!"));
+                        }
+                    }
+                }
+            }
 
             int? callerAdminId = CallerClaimsHelper.GetUserId(User);
             NhanVien? lockedNv = null;
             DateTime registeredAt = default;
             bool isInShift = false;
-            bool wasUpdate = false;
+            int finalSampleCount = 0;
             IActionResult? earlyFail = null;
 
             var strategy = _db.Database.CreateExecutionStrategy();
@@ -419,7 +528,7 @@ namespace CafeServer.Controllers
                 lockedNv = null;
                 registeredAt = default;
                 isInShift = false;
-                wasUpdate = false;
+                finalSampleCount = 0;
                 earlyFail = null;
 
                 await using var tx = await _db.Database.BeginTransactionAsync(IsolationLevel.ReadCommitted, ct);
@@ -436,52 +545,143 @@ namespace CafeServer.Controllers
                         return;
                     }
 
-                    var allFaces = await _db.NhanVienKhuonMats
+                    // Khóa đồng thời bảng tổng hợp và bảng mẫu để chống trùng khuôn mặt giữa 2 tài khoản
+                    var allSummaries = await _db.NhanVienKhuonMats
                         .FromSqlRaw(@"
-                            SELECT [MaNV], [FaceEmbedding], CAST(N'' AS NVARCHAR(MAX)) AS [AnhKhuonMatMau], [ModelVersion], [NgayDangKy], [NguoiDangKyMaNV]
+                            SELECT [MaNV], [FaceEmbedding], CAST(N'' AS NVARCHAR(MAX)) AS [AnhKhuonMatMau], [ModelVersion], [SoAnhMau], [NgayDangKy], [NguoiDangKyMaNV]
                             FROM [dbo].[NHANVIEN_KHUONMAT] WITH (UPDLOCK, HOLDLOCK)")
                         .AsNoTracking()
                         .ToListAsync(ct);
 
-                    var duplicate = _faceService.FindDuplicateStaffFace(
-                        extraction.Embedding,
-                        allFaces.Where(f => f.MaNV != maNV).Select(f => (f.MaNV, f.FaceEmbedding)));
+                    var allSampleRows = await _db.NhanVienKhuonMatMaus
+                        .FromSqlRaw(@"
+                            SELECT [MaMau], [MaNV], [FaceEmbedding], CAST(N'' AS NVARCHAR(MAX)) AS [AnhMau], [NguonAnh], [GhiChuGoc], [DoTinCay], [ModelVersion], [NgayTao], [NguoiTaoMaNV]
+                            FROM [dbo].[NHANVIEN_KHUONMAT_MAU] WITH (UPDLOCK, HOLDLOCK)")
+                        .AsNoTracking()
+                        .ToListAsync(ct);
 
-                    if (duplicate.HasValue)
+                    var otherVectors = allSummaries.Where(f => f.MaNV != maNV).Select(f => (f.MaNV, f.FaceEmbedding))
+                        .Concat(allSampleRows.Where(m => m.MaNV != maNV).Select(m => (m.MaNV, m.FaceEmbedding)))
+                        .ToList();
+
+                    // Kiểm tra chống trùng khuôn mặt với mọi tài khoản nhân viên khác
+                    for (int i = 0; i < prepared.Count; i++)
                     {
-                        var otherStaff = await _db.NhanViens.AsNoTracking()
-                            .Where(x => x.MaNV == duplicate.Value.MaNV)
-                            .Select(x => new { x.HoTen, x.Username })
-                            .FirstOrDefaultAsync(ct);
-                        string otherLabel = otherStaff != null ? $"{otherStaff.HoTen} ({otherStaff.Username})" : $"NV #{duplicate.Value.MaNV}";
-                        int dupPct = FaceRecognitionService.ToSimilarityPercent(duplicate.Value.Similarity);
+                        var dup = _faceService.FindDuplicateStaffFace(prepared[i].Embedding, otherVectors);
+                        if (dup.HasValue)
+                        {
+                            var otherStaff = await _db.NhanViens.AsNoTracking()
+                                .Where(x => x.MaNV == dup.Value.MaNV)
+                                .Select(x => new { x.HoTen, x.Username })
+                                .FirstOrDefaultAsync(ct);
+                            string otherLabel = otherStaff != null ? $"{otherStaff.HoTen} ({otherStaff.Username})" : $"NV #{dup.Value.MaNV}";
+                            int dupPct = FaceRecognitionService.ToSimilarityPercent(dup.Value.Similarity);
+                            string prefix = prepared.Count > 1 ? $"Ảnh thứ {i + 1}: " : string.Empty;
 
-                        await tx.RollbackAsync(ct);
-                        Console.WriteLine($"[FACE-DUP] Admin enroll NV #{maNV} trùng mặt với NV #{duplicate.Value.MaNV} ({dupPct}%)");
-                        earlyFail = Conflict(ApiResponse<StaffFaceProfileDto>.Fail(
-                            $"Khuôn mặt này đã được đăng ký cho tài khoản nhân viên khác ({otherLabel}, độ tương đồng {dupPct}%). Mỗi khuôn mặt chỉ được gắn với duy nhất 1 tài khoản!"));
-                        return;
+                            await tx.RollbackAsync(ct);
+                            Console.WriteLine($"[FACE-DUP] Admin enroll NV #{maNV} trùng mặt với NV #{dup.Value.MaNV} ({dupPct}%)");
+                            earlyFail = Conflict(ApiResponse<StaffFaceProfileDto>.Fail(
+                                $"{prefix}Khuôn mặt này đã được đăng ký cho tài khoản nhân viên khác ({otherLabel}, độ tương đồng {dupPct}%). Mỗi khuôn mặt chỉ được gắn với duy nhất 1 tài khoản!"));
+                            return;
+                        }
+                    }
+
+                    var existingOwnSamples = await _db.NhanVienKhuonMatMaus
+                        .Where(m => m.MaNV == maNV)
+                        .OrderBy(m => m.NgayTao)
+                        .ToListAsync(ct);
+
+                    var existingSummary = await _db.NhanVienKhuonMats.FirstOrDefaultAsync(f => f.MaNV == maNV, ct);
+
+                    if (!replaceExisting && (existingOwnSamples.Count > 0 || existingSummary != null))
+                    {
+                        int currentCount = existingOwnSamples.Count;
+                        if (currentCount + prepared.Count > FaceRecognitionService.MaxSamplesPerStaff)
+                        {
+                            await tx.RollbackAsync(ct);
+                            earlyFail = BadRequest(ApiResponse<StaffFaceProfileDto>.Fail(
+                                $"Tài khoản '{nv.HoTen}' hiện đã có {currentCount}/{FaceRecognitionService.MaxSamplesPerStaff} ảnh mẫu. " +
+                                $"Hãy chọn 'Thay thế toàn bộ hồ sơ mặt' hoặc xóa bớt ảnh cũ trước khi thêm {prepared.Count} ảnh mới."));
+                            return;
+                        }
+
+                        var existingVecs = existingOwnSamples
+                            .Select(m => FaceRecognitionService.DeserializeEmbedding(m.FaceEmbedding))
+                            .Where(v => v != null)
+                            .Cast<float[]>()
+                            .ToList();
+                        float[]? existingCentroid = FaceRecognitionService.DeserializeEmbedding(existingSummary?.FaceEmbedding);
+
+                        int reqPct = FaceRecognitionService.ToSimilarityPercent(_faceService.SamePersonEnrollThreshold);
+                        for (int i = 0; i < prepared.Count; i++)
+                        {
+                            var match = FaceRecognitionService.EvaluateProfileMatch(prepared[i].Embedding, existingVecs, existingCentroid);
+                            if (match.FinalScore < _faceService.SamePersonEnrollThreshold)
+                            {
+                                int pct = FaceRecognitionService.ToSimilarityPercent(match.FinalScore);
+                                string prefix = prepared.Count > 1 ? $"Ảnh thứ {i + 1}: " : string.Empty;
+                                await tx.RollbackAsync(ct);
+                                earlyFail = BadRequest(ApiResponse<StaffFaceProfileDto>.Fail(
+                                    $"{prefix}Khuôn mặt bổ sung không khớp với khuôn mặt gốc đã đăng ký của '{nv.HoTen}' (độ tương đồng {pct}% < yêu cầu {reqPct}%). " +
+                                    "Một tài khoản chỉ được chứa ảnh của 1 người duy nhất — nếu cần đổi hẳn khuôn mặt gốc hãy tích chọn 'Thay thế toàn bộ'."));
+                                return;
+                            }
+                        }
+                    }
+                    else if (replaceExisting && existingOwnSamples.Count > 0)
+                    {
+                        _db.NhanVienKhuonMatMaus.RemoveRange(existingOwnSamples);
+                        existingOwnSamples.Clear();
                     }
 
                     DateTime now = DateTime.Now;
-                    var existing = await _db.NhanVienKhuonMats.FirstOrDefaultAsync(f => f.MaNV == maNV, ct);
-                    if (existing != null)
+                    foreach (var p in prepared)
                     {
-                        wasUpdate = true;
-                        existing.FaceEmbedding = extraction.EmbeddingBytes;
-                        existing.AnhKhuonMatMau = normalizedPhoto;
-                        existing.ModelVersion = FaceRecognitionService.CurrentModelVersion;
-                        existing.NgayDangKy = now;
-                        existing.NguoiDangKyMaNV = callerAdminId;
+                        var entitySample = new NhanVienKhuonMatMau
+                        {
+                            MaNV = maNV,
+                            FaceEmbedding = p.EmbeddingBytes,
+                            AnhMau = p.PortraitBase64,
+                            NguonAnh = p.PhotoSource,
+                            GhiChuGoc = p.GhiChuGoc,
+                            DoTinCay = Math.Round(p.Confidence, 4),
+                            ModelVersion = FaceRecognitionService.CurrentModelVersion,
+                            NgayTao = now,
+                            NguoiTaoMaNV = callerAdminId
+                        };
+                        _db.NhanVienKhuonMatMaus.Add(entitySample);
+                        existingOwnSamples.Add(entitySample);
+                    }
+
+                    var allFinalVecs = existingOwnSamples
+                        .Select(m => FaceRecognitionService.DeserializeEmbedding(m.FaceEmbedding))
+                        .Where(v => v != null)
+                        .Cast<float[]>()
+                        .ToList();
+
+                    float[] centroid = FaceRecognitionService.ComputePrototypeCentroid(allFinalVecs) ?? prepared[0].Embedding;
+                    byte[] centroidBytes = FaceRecognitionService.SerializeEmbedding(centroid);
+                    string primaryPortrait = existingOwnSamples.FirstOrDefault()?.AnhMau ?? prepared[0].PortraitBase64;
+                    finalSampleCount = existingOwnSamples.Count;
+
+                    if (existingSummary != null)
+                    {
+                        existingSummary.FaceEmbedding = centroidBytes;
+                        existingSummary.AnhKhuonMatMau = primaryPortrait;
+                        existingSummary.ModelVersion = FaceRecognitionService.CurrentModelVersion;
+                        existingSummary.SoAnhMau = finalSampleCount;
+                        existingSummary.NgayDangKy = now;
+                        existingSummary.NguoiDangKyMaNV = callerAdminId;
                     }
                     else
                     {
                         _db.NhanVienKhuonMats.Add(new NhanVienKhuonMat
                         {
                             MaNV = maNV,
-                            FaceEmbedding = extraction.EmbeddingBytes,
-                            AnhKhuonMatMau = normalizedPhoto,
+                            FaceEmbedding = centroidBytes,
+                            AnhKhuonMatMau = primaryPortrait,
                             ModelVersion = FaceRecognitionService.CurrentModelVersion,
+                            SoAnhMau = finalSampleCount,
                             NgayDangKy = now,
                             NguoiDangKyMaNV = callerAdminId
                         });
@@ -493,7 +693,6 @@ namespace CafeServer.Controllers
                         .AnyAsync(c => c.MaNV == maNV && c.ThoiGianCheckOut == null, ct);
 
                     await tx.CommitAsync(ct);
-
                     lockedNv = nv;
                     registeredAt = now;
                 }
@@ -517,26 +716,88 @@ namespace CafeServer.Controllers
                 IsInShift = isInShift,
                 ActivityStatusText = StaffPresenceRegistry.ComputeActivityStatus(lockedNv.TrangThai, isOnline, isInShift),
                 HasRegisteredFace = true,
+                RegisteredFaceCount = finalSampleCount,
                 EventMessage = null,
                 Timestamp = registeredAt
             }, ct);
 
-            string msg = wasUpdate
-                ? $"Đã cập nhật khuôn mặt danh tính duy nhất cho '{lockedNv.HoTen}'."
-                : $"Đã đăng ký khuôn mặt danh tính duy nhất cho '{lockedNv.HoTen}'.";
+            var profileDto = await BuildFaceProfileDtoAsync(lockedNv, ct);
+            string msg = replaceExisting
+                ? $"Đã cập nhật hồ sơ khuôn mặt cho '{lockedNv.HoTen}' ({finalSampleCount} ảnh mẫu đa góc)."
+                : $"Đã lưu thêm {prepared.Count} ảnh mẫu khuôn mặt cho '{lockedNv.HoTen}' (tổng {finalSampleCount}/{FaceRecognitionService.MaxSamplesPerStaff} ảnh).";
 
-            return Ok(ApiResponse<StaffFaceProfileDto>.Ok(new StaffFaceProfileDto
-            {
-                MaNV = lockedNv.MaNV,
-                HoTen = lockedNv.HoTen,
-                HasRegisteredFace = true,
-                NgayDangKy = registeredAt,
-                ModelVersion = FaceRecognitionService.CurrentModelVersion,
-                AnhKhuonMatMauBase64 = normalizedPhoto
-            }, msg));
+            return Ok(ApiResponse<StaffFaceProfileDto>.Ok(profileDto, msg));
         }
 
-        // Quản lý xóa/đặt lại khuôn mặt mẫu của nhân viên
+        // Quản lý xóa 1 ảnh mẫu cụ thể trong hồ sơ khuôn mặt của nhân viên
+        [HttpDelete("{maNV}/face/{maMau:int}")]
+        public async Task<IActionResult> DeleteSingleStaffFaceSample(int maNV, int maMau, CancellationToken ct)
+        {
+            var nv = await _db.NhanViens.AsNoTracking().FirstOrDefaultAsync(x => x.MaNV == maNV, ct);
+            if (nv == null)
+                return NotFound(ApiResponse<StaffFaceProfileDto>.Fail("Không tìm thấy nhân viên."));
+
+            var sample = await _db.NhanVienKhuonMatMaus.FirstOrDefaultAsync(m => m.MaNV == maNV && m.MaMau == maMau, ct);
+            if (sample == null)
+                return NotFound(ApiResponse<StaffFaceProfileDto>.Fail("Không tìm thấy ảnh mẫu khuôn mặt cần xóa."));
+
+            _db.NhanVienKhuonMatMaus.Remove(sample);
+            await _db.SaveChangesAsync(ct);
+
+            var remaining = await _db.NhanVienKhuonMatMaus
+                .Where(m => m.MaNV == maNV)
+                .OrderBy(m => m.NgayTao)
+                .ToListAsync(ct);
+
+            var summary = await _db.NhanVienKhuonMats.FirstOrDefaultAsync(f => f.MaNV == maNV, ct);
+            if (remaining.Count == 0)
+            {
+                if (summary != null) _db.NhanVienKhuonMats.Remove(summary);
+            }
+            else
+            {
+                var vecs = remaining
+                    .Select(m => FaceRecognitionService.DeserializeEmbedding(m.FaceEmbedding))
+                    .Where(v => v != null)
+                    .Cast<float[]>()
+                    .ToList();
+                float[]? centroid = FaceRecognitionService.ComputePrototypeCentroid(vecs);
+                if (summary != null && centroid != null)
+                {
+                    summary.FaceEmbedding = FaceRecognitionService.SerializeEmbedding(centroid);
+                    summary.AnhKhuonMatMau = remaining[0].AnhMau;
+                    summary.SoAnhMau = remaining.Count;
+                    summary.ModelVersion = FaceRecognitionService.CurrentModelVersion;
+                }
+            }
+            await _db.SaveChangesAsync(ct);
+
+            bool isOnline = _presence.IsOnline(nv.MaNV);
+            bool isInShift = await _db.ChamCongCas.AsNoTracking()
+                .AnyAsync(c => c.MaNV == nv.MaNV && c.ThoiGianCheckOut == null, ct);
+
+            await _hub.Clients.Group(SignalREvents.GroupQuanLy).SendAsync(SignalREvents.StaffStatusChanged, new StaffStatusChangedEvent
+            {
+                MaNV = nv.MaNV,
+                HoTen = nv.HoTen,
+                TrangThai = nv.TrangThai,
+                IsOnline = isOnline,
+                IsInShift = isInShift,
+                ActivityStatusText = StaffPresenceRegistry.ComputeActivityStatus(nv.TrangThai, isOnline, isInShift),
+                HasRegisteredFace = remaining.Count > 0,
+                RegisteredFaceCount = remaining.Count,
+                EventMessage = null,
+                Timestamp = DateTime.Now
+            }, ct);
+
+            var profileDto = await BuildFaceProfileDtoAsync(nv, ct);
+            return Ok(ApiResponse<StaffFaceProfileDto>.Ok(profileDto,
+                remaining.Count > 0
+                    ? $"Đã xóa ảnh mẫu. Hồ sơ '{nv.HoTen}' còn {remaining.Count} ảnh mẫu."
+                    : $"Đã xóa ảnh mẫu cuối cùng của '{nv.HoTen}'."));
+        }
+
+        // Quản lý xóa/đặt lại toàn bộ khuôn mặt mẫu của nhân viên
         [HttpDelete("{maNV}/face")]
         public async Task<IActionResult> DeleteStaffFace(int maNV, CancellationToken ct)
         {
@@ -544,11 +805,13 @@ namespace CafeServer.Controllers
             if (nv == null)
                 return NotFound(ApiResponse<bool>.Fail("Không tìm thấy nhân viên."));
 
+            var samples = await _db.NhanVienKhuonMatMaus.Where(m => m.MaNV == maNV).ToListAsync(ct);
             var face = await _db.NhanVienKhuonMats.FirstOrDefaultAsync(f => f.MaNV == maNV, ct);
-            if (face == null)
+            if (face == null && samples.Count == 0)
                 return BadRequest(ApiResponse<bool>.Fail($"Nhân viên '{nv.HoTen}' hiện chưa đăng ký khuôn mặt."));
 
-            _db.NhanVienKhuonMats.Remove(face);
+            if (samples.Count > 0) _db.NhanVienKhuonMatMaus.RemoveRange(samples);
+            if (face != null) _db.NhanVienKhuonMats.Remove(face);
             await _db.SaveChangesAsync(ct);
 
             bool isOnline = _presence.IsOnline(nv.MaNV);
@@ -564,12 +827,13 @@ namespace CafeServer.Controllers
                 IsInShift = isInShift,
                 ActivityStatusText = StaffPresenceRegistry.ComputeActivityStatus(nv.TrangThai, isOnline, isInShift),
                 HasRegisteredFace = false,
+                RegisteredFaceCount = 0,
                 EventMessage = null,
                 Timestamp = DateTime.Now
             }, ct);
 
             return Ok(ApiResponse<bool>.Ok(true,
-                $"Đã xóa khuôn mặt mẫu của '{nv.HoTen}'. Nhân viên có thể đăng ký lại khuôn mặt duy nhất ở lần vô ca tới hoặc Quản lý đăng ký trực tiếp."));
+                $"Đã xóa toàn bộ khuôn mặt mẫu của '{nv.HoTen}'. Quản lý cần đăng ký lại khuôn mặt mới trước khi nhân viên đăng nhập."));
         }
 
         [HttpDelete("{maNV}")]

@@ -153,10 +153,28 @@ BEGIN
         [MaNV] INT NOT NULL PRIMARY KEY,
         [FaceEmbedding] VARBINARY(4096) NOT NULL,
         [AnhKhuonMatMau] NVARCHAR(MAX) NOT NULL,
-        [ModelVersion] NVARCHAR(60) NOT NULL DEFAULT N'ArcFace-LResNet100E-IR-int8',
+        [ModelVersion] NVARCHAR(60) NOT NULL DEFAULT N'ArcFace-LResNet100E-IR-int8-v2-DualWB',
+        [SoAnhMau] INT NOT NULL DEFAULT 1,
         [NgayDangKy] DATETIME NOT NULL DEFAULT GETDATE(),
         [NguoiDangKyMaNV] INT NULL,
         CONSTRAINT [FK_NVKM_NHANVIEN] FOREIGN KEY ([MaNV]) REFERENCES [dbo].[NHANVIEN]([MaNV]) ON DELETE CASCADE
+    );
+END;
+
+IF OBJECT_ID(N'[dbo].[NHANVIEN_KHUONMAT_MAU]', N'U') IS NULL
+BEGIN
+    CREATE TABLE [dbo].[NHANVIEN_KHUONMAT_MAU](
+        [MaMau] INT IDENTITY(1,1) NOT NULL PRIMARY KEY,
+        [MaNV] INT NOT NULL,
+        [FaceEmbedding] VARBINARY(4096) NOT NULL,
+        [AnhMau] NVARCHAR(MAX) NOT NULL,
+        [NguonAnh] NVARCHAR(30) NOT NULL DEFAULT N'Webcam',
+        [GhiChuGoc] NVARCHAR(80) NULL,
+        [DoTinCay] FLOAT NOT NULL DEFAULT 1.0,
+        [ModelVersion] NVARCHAR(60) NOT NULL DEFAULT N'ArcFace-LResNet100E-IR-int8-v2-DualWB',
+        [NgayTao] DATETIME NOT NULL DEFAULT GETDATE(),
+        [NguoiTaoMaNV] INT NULL,
+        CONSTRAINT [FK_NVKMM_NHANVIEN] FOREIGN KEY ([MaNV]) REFERENCES [dbo].[NHANVIEN]([MaNV]) ON DELETE CASCADE
     );
 END;
 
@@ -364,6 +382,17 @@ BEGIN
     ALTER TABLE [dbo].[CHAMCONG_CA] ADD [TrangThaiXacThucCheckOut] NVARCHAR(100) NULL;
 END;
 
+IF COL_LENGTH(N'dbo.NHANVIEN_KHUONMAT', N'SoAnhMau') IS NULL
+BEGIN
+    ALTER TABLE [dbo].[NHANVIEN_KHUONMAT] ADD [SoAnhMau] INT NOT NULL CONSTRAINT [DF_NHANVIEN_KHUONMAT_SoAnhMau] DEFAULT(1);
+END;
+
+-- Tự động đồng bộ các bản ghi khuôn mặt cũ từ NHANVIEN_KHUONMAT sang NHANVIEN_KHUONMAT_MAU (nếu chưa có)
+INSERT INTO [dbo].[NHANVIEN_KHUONMAT_MAU] ([MaNV], [FaceEmbedding], [AnhMau], [NguonAnh], [GhiChuGoc], [DoTinCay], [ModelVersion], [NgayTao], [NguoiTaoMaNV])
+SELECT f.[MaNV], f.[FaceEmbedding], f.[AnhKhuonMatMau], N'Webcam', N'Khuôn mặt gốc', 1.0, f.[ModelVersion], f.[NgayDangKy], f.[NguoiDangKyMaNV]
+FROM [dbo].[NHANVIEN_KHUONMAT] f
+WHERE NOT EXISTS (SELECT 1 FROM [dbo].[NHANVIEN_KHUONMAT_MAU] m WHERE m.[MaNV] = f.[MaNV]);
+
 IF OBJECT_ID(N'[dbo].[THONGBAO]', N'U') IS NULL
 BEGIN
     CREATE TABLE [dbo].[THONGBAO](
@@ -433,6 +462,11 @@ END;
 IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = N'IX_THONGBAO_Scope_User_CreatedAt' AND object_id = OBJECT_ID(N'[dbo].[THONGBAO]'))
 BEGIN
     EXEC(N'CREATE NONCLUSTERED INDEX [IX_THONGBAO_Scope_User_CreatedAt] ON [dbo].[THONGBAO] ([TargetScope] ASC, [TargetUserId] ASC, [CreatedAt] DESC) INCLUDE ([Title], [Message], [Kind], [TargetTab])');
+END;
+
+IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = N'IX_NVKMM_MaNV' AND object_id = OBJECT_ID(N'[dbo].[NHANVIEN_KHUONMAT_MAU]'))
+BEGIN
+    EXEC(N'CREATE NONCLUSTERED INDEX [IX_NVKMM_MaNV] ON [dbo].[NHANVIEN_KHUONMAT_MAU] ([MaNV] ASC, [NgayTao] ASC)');
 END;";
 
             await db.Database.OpenConnectionAsync();

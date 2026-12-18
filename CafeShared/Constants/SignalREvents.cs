@@ -162,6 +162,36 @@ namespace CafeShared.Constants
             if (now < new TimeSpan(18, 0, 0)) return All[2];
             return All[3];
         }
+
+        /// <summary>
+        /// Chọn ca làm việc phù hợp nhất cho thời điểm check-in hiện tại:
+        /// ưu tiên ca mặc định của nhân viên nếu đang nằm trong khung giờ được phép check-in,
+        /// ngược lại tự động chọn ca đang mở theo giờ hiện tại.
+        /// </summary>
+        public static ShiftDefinition ResolveBestActiveShift(string? preferredShiftName, DateTime nowLocal)
+        {
+            if (TryResolveKnownShift(preferredShiftName, out var preferred) &&
+                TryValidateCheckInWindow(preferred, nowLocal, out _))
+            {
+                return preferred;
+            }
+
+            // Ưu tiên các ca 4 tiếng chuẩn đang ở trong khung giờ làm việc thực tế
+            foreach (var def in All.Take(4))
+            {
+                if (nowLocal.TimeOfDay >= def.StartTime && nowLocal.TimeOfDay <= def.EndTime)
+                    return def;
+            }
+
+            // Kế tiếp ưu tiên ca đang nằm trong cửa sổ cho phép check-in sớm 90 phút
+            foreach (var def in All.Take(4))
+            {
+                if (TryValidateCheckInWindow(def, nowLocal, out _))
+                    return def;
+            }
+
+            return Resolve(preferredShiftName, nowLocal);
+        }
     }
     public static class OrderTypes
     {

@@ -1,6 +1,7 @@
 ﻿using CafeManagementSystem.Forms.Customer;
 using CafeManagementSystem.Forms.Kds;
 using CafeManagementSystem.Forms.Manager;
+using CafeManagementSystem.Forms.Staff;
 using CafeManagementSystem.Services;
 using CafeManagementSystem.UI;
 using CafeShared.DTOs;
@@ -435,17 +436,31 @@ namespace CafeManagementSystem.Forms.Auth
                     return;
                 }
 
-                AppSession.CurrentUser = res.Data;
-                AppSession.AccessToken = res.Data.AccessToken;
+                LoginResponse loginData = res.Data;
+
+                // BƯỚC 2: Bắt buộc xác thực khuôn mặt AI cho tài khoản nhân viên trước khi vào hệ thống & tự động vào ca
+                if (loginData.RequiresFaceVerification)
+                {
+                    using var faceDlg = new FrmShiftCheckInDialog(loginData);
+                    if (faceDlg.ShowDialog(this) != DialogResult.OK || faceDlg.VerifiedLoginResponse == null)
+                    {
+                        return;
+                    }
+
+                    loginData = faceDlg.VerifiedLoginResponse;
+                }
+
+                AppSession.CurrentUser = loginData;
+                AppSession.AccessToken = loginData.AccessToken;
                 AppSession.IsTakeawayMode = false;
-                AppSession.DeviceMode = res.Data.RoleId switch
+                AppSession.DeviceMode = loginData.RoleId switch
                 {
                     0 => DeviceModes.ClientKhachHang,
                     3 => DeviceModes.ClientKDS,
                     _ => DeviceModes.ClientQuanLy
                 };
 
-                var (connected, sigMsg) = await SignalRService.ConnectAsync(res.Data.SignalRGroup);
+                var (connected, sigMsg) = await SignalRService.ConnectAsync(loginData.SignalRGroup);
                 if (IsDisposed) return;
 
                 if (!connected)
@@ -453,8 +468,16 @@ namespace CafeManagementSystem.Forms.Auth
                     MessageBox.Show(this, sigMsg, "Cảnh báo kết nối trực tuyến", MessageBoxButtons.OK, MessageBoxIcon.Warning);
                 }
 
+                if (!string.IsNullOrWhiteSpace(loginData.AutoCheckInMessage))
+                {
+                    NotificationService.Push(
+                        loginData.AutoCheckedIn ? "Xác thực & Tự động vô ca" : "Xác thực khuôn mặt thành công",
+                        loginData.AutoCheckInMessage,
+                        NotificationKind.Success);
+                }
+
                 Hide();
-                if (res.Data.RoleId == 0)
+                if (loginData.RoleId == 0)
                 {
                     bool firstTableLoad = true;
                     while (AppSession.CurrentUser != null)
@@ -520,7 +543,7 @@ namespace CafeManagementSystem.Forms.Auth
                             break;
                     }
                 }
-                else if (res.Data.RoleId == 3)
+                else if (loginData.RoleId == 3)
                 {
                     using var kdsForm = new FrmKdsMain();
                     kdsForm.ShowDialog();

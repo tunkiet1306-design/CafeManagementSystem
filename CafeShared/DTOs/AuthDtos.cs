@@ -34,6 +34,26 @@ namespace CafeShared.DTOs
         public string? CaLamViec { get; set; }
         public decimal LuongTheoCa { get; set; }
         public decimal LuongTheoGio { get; set; }
+
+        // Xác thực danh tính khuôn mặt 2 bước & tự động vào ca cho Nhân viên
+        public bool RequiresFaceVerification { get; set; }
+        public bool HasRegisteredFace { get; set; }
+        public bool IsFirstTimeAdminEnroll { get; set; }
+        public string? FaceChallengeToken { get; set; }
+        public bool IsAlreadyInShift { get; set; }
+        public string? SuggestedShiftName { get; set; }
+        public bool AutoCheckedIn { get; set; }
+        public string? AutoCheckInMessage { get; set; }
+        public double? FaceSimilarityScore { get; set; }
+        public ShiftAttendanceDto? ActiveShift { get; set; }
+    }
+
+    public class FaceLoginVerifyRequest
+    {
+        public string FaceChallengeToken { get; set; } = string.Empty;
+        public string? AnhKhuonMatBase64 { get; set; }
+        public string PhotoSource { get; set; } = "Webcam"; // "Webcam" | "Upload"
+        public string? TenCa { get; set; }
     }
 
     public class LogoutRequest

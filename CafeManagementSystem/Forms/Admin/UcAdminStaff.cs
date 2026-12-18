@@ -108,8 +108,10 @@ namespace CafeManagementSystem.Forms.Admin
                 match.ActivityStatusText = evt.ActivityStatusText;
                 if (evt.HasRegisteredFace.HasValue)
                     match.HasRegisteredFace = evt.HasRegisteredFace.Value;
+                if (evt.RegisteredFaceCount.HasValue)
+                    match.RegisteredFaceCount = evt.RegisteredFaceCount.Value;
                 BindStaffGrid(preserveSelectionId: _selectedStaff?.MaNV);
-                if (_selectedStaff?.MaNV == evt.MaNV && evt.HasRegisteredFace.HasValue)
+                if (_selectedStaff?.MaNV == evt.MaNV && (evt.HasRegisteredFace.HasValue || evt.RegisteredFaceCount.HasValue))
                     _ = LoadSelectedStaffFaceAsync(match);
             }
             else
@@ -427,7 +429,7 @@ namespace CafeManagementSystem.Forms.Admin
 
             btnEnrollFace = new RoundedButton
             {
-                Text = "Đăng ký khuôn mặt",
+                Text = "Quét / Thêm ảnh",
                 Location = new Point(102, 92),
                 Size = new Size(138, 34),
                 NormalColor = CafeTheme.CoffeePrimary,
@@ -454,7 +456,7 @@ namespace CafeManagementSystem.Forms.Admin
             fy += 148;
             var lblHint = new Label
             {
-                Text = "• Mỗi tài khoản nhân viên chỉ gắn duy nhất 1 khuôn mặt gốc. Nhân viên tự khóa ở lần vô ca đầu tiên hoặc Quản lý đăng ký/đặt lại tại đây.",
+                Text = "• Nhân viên bắt buộc phải được đăng ký khuôn mặt (1–5 ảnh nhiều góc của cùng 1 người) trước khi đăng nhập hệ thống và tự động vào ca.",
                 Font = CafeTheme.FontSmall(8f),
                 ForeColor = CafeTheme.TextSecondary,
                 Location = new Point(fx, fy),
@@ -820,7 +822,7 @@ namespace CafeManagementSystem.Forms.Admin
                         nv.ChucVu,
                         nv.CaLamViec ?? "-",
                         $"{nv.LuongTheoGio:N0} đ/h",
-                        nv.HasRegisteredFace ? "✓ Đã có" : "Chưa có",
+                        nv.HasRegisteredFace ? $"✓ {Math.Max(1, nv.RegisteredFaceCount)} ảnh" : "Chưa có",
                         nv.ActivityStatusText);
 
                     if (!nv.TrangThai)
@@ -897,22 +899,23 @@ namespace CafeManagementSystem.Forms.Admin
             _staffFaceBmp = null;
 
             btnEnrollFace.Enabled = true;
-            btnEnrollFace.Text = nv.HasRegisteredFace ? "Đổi khuôn mặt" : "Đăng ký mặt";
+            btnEnrollFace.Text = nv.HasRegisteredFace ? "Thêm / Đổi ảnh" : "Quét / Thêm ảnh";
             btnResetFace.Enabled = nv.HasRegisteredFace;
 
             if (nv.HasRegisteredFace)
             {
-                badgeStaffFace.Text = "✓ Đã định danh";
+                int cnt = Math.Max(1, nv.RegisteredFaceCount);
+                badgeStaffFace.Text = $"✓ {cnt}/5 ảnh mẫu";
                 badgeStaffFace.ApplyTone(CafeTheme.SemanticTone.Success);
                 lblStaffFaceInfo.Text = nv.FaceRegisteredAt.HasValue
-                    ? $"Đã khóa khuôn mặt gốc duy nhất\nNgày đăng ký: {nv.FaceRegisteredAt.Value:dd/MM/yyyy HH:mm}"
-                    : "Đã khóa khuôn mặt gốc duy nhất.";
+                    ? $"Đã đăng ký {cnt}/5 ảnh mẫu AI\nCập nhật: {nv.FaceRegisteredAt.Value:dd/MM/yyyy HH:mm}"
+                    : $"Đã đăng ký {cnt}/5 ảnh mẫu AI.";
             }
             else
             {
                 badgeStaffFace.Text = "Chưa có mặt";
                 badgeStaffFace.ApplyTone(CafeTheme.SemanticTone.Warning);
-                lblStaffFaceInfo.Text = "Chưa đăng ký khuôn mặt gốc. Nhân viên sẽ tự khóa ở lần vô ca đầu tiên hoặc Quản lý đăng ký ngay.";
+                lblStaffFaceInfo.Text = "Chưa đăng ký khuôn mặt — Nhân viên chưa thể đăng nhập cho đến khi Quản lý quét mặt hoặc tải ảnh.";
                 return;
             }
 
@@ -923,15 +926,23 @@ namespace CafeManagementSystem.Forms.Admin
             var profile = res.Data;
             nv.HasRegisteredFace = profile.HasRegisteredFace;
             nv.FaceRegisteredAt = profile.NgayDangKy;
+            nv.RegisteredFaceCount = profile.SampleCount;
 
             if (profile.HasRegisteredFace)
             {
-                badgeStaffFace.Text = "✓ Đã định danh";
+                int total = Math.Max(1, profile.SampleCount);
+                int camCount = profile.Samples.Count(s => s.NguonAnh.Equals("Webcam", StringComparison.OrdinalIgnoreCase));
+                int upCount = profile.Samples.Count(s => s.NguonAnh.Equals("Upload", StringComparison.OrdinalIgnoreCase));
+                string sourceSummary = (camCount > 0 || upCount > 0)
+                    ? $" ({camCount} cam, {upCount} tải lên)"
+                    : string.Empty;
+
+                badgeStaffFace.Text = $"✓ {total}/{profile.MaxSamples} ảnh";
                 badgeStaffFace.ApplyTone(CafeTheme.SemanticTone.Success);
                 lblStaffFaceInfo.Text = profile.NgayDangKy.HasValue
-                    ? $"Đã khóa khuôn mặt gốc duy nhất\nĐăng ký: {profile.NgayDangKy.Value:dd/MM/yyyy HH:mm}"
-                    : "Đã khóa khuôn mặt gốc duy nhất.";
-                btnEnrollFace.Text = "Đổi khuôn mặt";
+                    ? $"{total}/{profile.MaxSamples} ảnh mẫu{sourceSummary}\nCập nhật: {profile.NgayDangKy.Value:dd/MM/yyyy HH:mm}"
+                    : $"{total}/{profile.MaxSamples} ảnh mẫu{sourceSummary}";
+                btnEnrollFace.Text = total < profile.MaxSamples ? "Thêm góc / Đổi" : "Đổi khuôn mặt";
                 btnResetFace.Enabled = true;
 
                 _staffFaceBmp?.Dispose();
@@ -942,8 +953,8 @@ namespace CafeManagementSystem.Forms.Admin
             {
                 badgeStaffFace.Text = "Chưa có mặt";
                 badgeStaffFace.ApplyTone(CafeTheme.SemanticTone.Warning);
-                lblStaffFaceInfo.Text = "Chưa đăng ký khuôn mặt gốc.";
-                btnEnrollFace.Text = "Đăng ký mặt";
+                lblStaffFaceInfo.Text = "Chưa đăng ký khuôn mặt — Quản lý hãy quét trực tiếp hoặc tải ảnh để kích hoạt đăng nhập.";
+                btnEnrollFace.Text = "Quét / Thêm ảnh";
                 btnResetFace.Enabled = false;
             }
         }
@@ -972,8 +983,8 @@ namespace CafeManagementSystem.Forms.Admin
 
             if (MessageBox.Show(
                 FindForm(),
-                $"Xóa khuôn mặt danh tính gốc của nhân viên '{target.HoTen}' ({target.Username})?\n\n" +
-                "Sau khi xóa, nhân viên có thể đăng ký lại 1 khuôn mặt duy nhất mới ở lần vô ca tiếp theo hoặc Quản lý đăng ký trực tiếp.",
+                $"Xóa toàn bộ ảnh khuôn mặt mẫu của nhân viên '{target.HoTen}' ({target.Username})?\n\n" +
+                "Sau khi xóa, nhân viên này sẽ không thể đăng nhập cho đến khi Quản lý quét mặt hoặc tải ảnh chân dung mới.",
                 "Xác nhận đặt lại khuôn mặt",
                 MessageBoxButtons.YesNo,
                 MessageBoxIcon.Warning) != DialogResult.Yes)
@@ -1076,7 +1087,7 @@ namespace CafeManagementSystem.Forms.Admin
             badgeStaffFace.Text = "Chưa chọn NV";
             badgeStaffFace.ApplyTone(CafeTheme.SemanticTone.Neutral);
             lblStaffFaceInfo.Text = "Chọn một nhân viên trong bảng để xem, đăng ký hoặc đặt lại khuôn mặt danh tính duy nhất.";
-            btnEnrollFace.Text = "Đăng ký mặt";
+            btnEnrollFace.Text = "Quét / Thêm ảnh";
             btnEnrollFace.Enabled = false;
             btnResetFace.Enabled = false;
             dgvStaff.ClearSelection();
@@ -1124,9 +1135,30 @@ namespace CafeManagementSystem.Forms.Admin
                 return;
             }
 
+            var createdStaff = isNew ? res.Data : null;
             NotificationService.Push(isNew ? "Đã thêm nhân viên" : "Đã cập nhật nhân viên", res.Message, NotificationKind.Success, "staff");
             ClearForm();
             await LoadStaffAsync();
+
+            // Ngay sau khi tạo nhân viên mới: gợi ý Quản lý quét mặt trực tiếp hoặc tải 1-5 ảnh chân dung ngay
+            if (createdStaff != null && !IsDisposed && IsHandleCreated)
+            {
+                if (MessageBox.Show(
+                    FindForm(),
+                    $"Đã tạo tài khoản nhân viên '{createdStaff.HoTen}' ({createdStaff.Username}) thành công!\n\n" +
+                    "Nhân viên bắt buộc có hồ sơ khuôn mặt AI mới có thể đăng nhập & tự động vô ca.\n" +
+                    "Bạn có muốn quét mặt trực tiếp trên máy này hoặc tải 1–5 ảnh chân dung của nhân viên ngay bây giờ không?",
+                    "Đăng ký khuôn mặt cho nhân viên mới",
+                    MessageBoxButtons.YesNo,
+                    MessageBoxIcon.Question) == DialogResult.Yes)
+                {
+                    using var enrollDlg = new FrmShiftCheckInDialog(createdStaff);
+                    if (enrollDlg.ShowDialog(FindForm()) == DialogResult.OK)
+                    {
+                        await LoadStaffAsync();
+                    }
+                }
+            }
         }
 
         private async Task ToggleLockAsync()
