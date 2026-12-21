@@ -34,11 +34,13 @@ namespace CafeServer.Services
             string safeMsg = (message ?? string.Empty).Trim();
             if (safeMsg.Length > 500) safeMsg = safeMsg[..500];
 
+            string normalizedScope = NormalizeScope(targetScope);
+
             try
             {
                 _db.ThongBaos.Add(new ThongBao
                 {
-                    TargetScope = targetScope,
+                    TargetScope = normalizedScope,
                     TargetUserId = targetUserId,
                     Title = string.IsNullOrEmpty(safeTitle) ? "Thông báo" : safeTitle,
                     Message = safeMsg,
@@ -52,6 +54,18 @@ namespace CafeServer.Services
             {
                 Console.WriteLine($"[NOTIFICATION STORE ERROR] {ex.Message}");
             }
+        }
+
+        private static string NormalizeScope(string? scope)
+        {
+            return (scope ?? string.Empty).Trim() switch
+            {
+                "Group_QuanLy" => "QuanLy",
+                "Group_KDS" => "KDS",
+                "Group_KhachHang" => "Customer",
+                var s when !string.IsNullOrEmpty(s) => s,
+                _ => "QuanLy"
+            };
         }
     }
 }

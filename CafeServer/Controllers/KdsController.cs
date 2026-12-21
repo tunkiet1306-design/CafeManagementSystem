@@ -254,12 +254,15 @@ namespace CafeServer.Controllers
             return Ok(ApiResponse<OrderStatusChangedEvent>.Ok(evt, evt.Message));
         }
 
-        // UC11 nâng cấp: Barista báo hết món -> Đánh dấu Hết hàng + TỰ ĐỘNG HỦY các đơn Chờ duyệt / Đang pha chế chứa món đó + Hoàn kho + Giải phóng bàn kẹt
+        // UC11 nâng cấp: Barista báo hết món -> Đánh dấu Hết hàng + chỉ bỏ món hết khỏi đơn có nhiều món (chỉ hủy hẳn nếu đơn chỉ còn món đó)
+        // + Hoàn kho chính xác cho phần bị hủy/bỏ + Cảnh báo khẩn các đơn ĐÃ THANH TOÁN nhưng chưa pha xong!
         [HttpPost("out-of-stock/{maMon}")]
         public async Task<IActionResult> ReportOutOfStock(int maMon, [FromBody] ReportOutOfStockRequest? req = null)
         {
             MonAn? mon = null;
             var cancelledOrders = new List<(int MaHD, int? MaBan, int? MaKH, string LoaiDon, string TenBan)>();
+            var adjustedOrders = new List<(int MaHD, int? MaBan, int? MaKH, string LoaiDon, string TenBan, string TrangThaiDon, int RemovedQty, decimal NewTotal)>();
+            var paidAffectedOrders = new List<(int MaHD, int? MaBan, int? MaKH, string LoaiDon, string TenBan, int AffectedQty)>();
             var autoReleasedTables = new List<Ban>();
 
             var strategy = _db.Database.CreateExecutionStrategy();
@@ -269,6 +272,8 @@ namespace CafeServer.Controllers
                 {
                     _db.ChangeTracker.Clear();
                     cancelledOrders.Clear();
+                    adjustedOrders.Clear();
+                    paidAffectedOrders.Clear();
                     autoReleasedTables.Clear();
 
                     await using var tx = await _db.Database.BeginTransactionAsync(IsolationLevel.ReadCommitted);
@@ -284,7 +289,9 @@ namespace CafeServer.Controllers
                         mon.TrangThai = "HetHang";
 
                         var affectedIds = await _db.HoaDons
-                            .Where(h => (h.TrangThaiDon == OrderStatus.ChoXacNhan || h.TrangThaiDon == OrderStatus.DangPhaChe)
+                            .Where(h => (h.TrangThaiDon == OrderStatus.ChoXacNhan
+                                         || h.TrangThaiDon == OrderStatus.DangPhaChe
+                                         || (h.TrangThaiDon == OrderStatus.DaThanhToan && !h.DaPhaCheXong))
                                         && h.ChiTietHoaDons.Any(c => c.MaMon == maMon))
                             .OrderBy(h => h.MaHD)
                             .Select(h => h.MaHD)
@@ -300,27 +307,65 @@ namespace CafeServer.Controllers
                             var loaded = await _db.HoaDons
                                 .Include(h => h.Ban)
                                 .Include(h => h.ChiTietHoaDons)
+                                    .ThenInclude(c => c.MonAn)
+                                        .ThenInclude(m => m!.DanhMuc)
                                 .FirstOrDefaultAsync(h => h.MaHD == id);
-                            if (loaded != null && (loaded.TrangThaiDon == OrderStatus.ChoXacNhan || loaded.TrangThaiDon == OrderStatus.DangPhaChe))
+                            if (loaded != null && (loaded.TrangThaiDon == OrderStatus.ChoXacNhan
+                                                   || loaded.TrangThaiDon == OrderStatus.DangPhaChe
+                                                   || (loaded.TrangThaiDon == OrderStatus.DaThanhToan && !loaded.DaPhaCheXong)))
+                            {
                                 affected.Add(loaded);
+                            }
                         }
 
                         var affectedTableIds = new HashSet<int>();
                         foreach (var hd in affected)
                         {
-                            if (hd.TrangThaiDon == OrderStatus.DangPhaChe)
-                            {
-                                await OrderIngredientHelper.RefundIngredientsAsync(_db, hd.ChiTietHoaDons);
-                            }
-
-                            hd.TrangThaiDon = OrderStatus.DaHuy;
-                            hd.DaPhaCheXong = true;
-                            if (hd.MaBan.HasValue)
-                                affectedTableIds.Add(hd.MaBan.Value);
                             string label = hd.LoaiDon == OrderTypes.MangVe || !hd.MaBan.HasValue
                                 ? "Mang về"
                                 : (hd.Ban?.TenBan ?? $"Bàn {hd.MaBan}");
-                            cancelledOrders.Add((hd.MaHD, hd.MaBan, hd.MaKH, hd.LoaiDon, label));
+
+                            var outLines = hd.ChiTietHoaDons.Where(c => c.MaMon == maMon).ToList();
+                            if (outLines.Count == 0) continue;
+
+                            // Trường hợp 1: Đơn đã thanh toán trước nhưng chưa pha xong -> không tự ý hủy/sửa hóa đơn đã thu tiền, báo khẩn Thu ngân xử lý đổi món/hoàn tiền!
+                            if (hd.TrangThaiDon == OrderStatus.DaThanhToan && !hd.DaPhaCheXong)
+                            {
+                                int qty = outLines.Sum(c => c.SoLuong);
+                                paidAffectedOrders.Add((hd.MaHD, hd.MaBan, hd.MaKH, hd.LoaiDon, label, qty));
+                                continue;
+                            }
+
+                            var remainingLines = hd.ChiTietHoaDons.Where(c => c.MaMon != maMon).ToList();
+                            if (remainingLines.Count == 0)
+                            {
+                                // Đơn chỉ chứa duy nhất món hết hàng -> hủy đơn & hoàn kho (nếu đã duyệt DangPhaChe)
+                                if (hd.TrangThaiDon == OrderStatus.DangPhaChe)
+                                    await OrderIngredientHelper.RefundIngredientsAsync(_db, outLines);
+
+                                hd.TrangThaiDon = OrderStatus.DaHuy;
+                                hd.DaPhaCheXong = true;
+                                if (hd.MaBan.HasValue)
+                                    affectedTableIds.Add(hd.MaBan.Value);
+                                cancelledOrders.Add((hd.MaHD, hd.MaBan, hd.MaKH, hd.LoaiDon, label));
+                            }
+                            else
+                            {
+                                // Đơn còn các món khác -> chỉ gỡ bỏ dòng món hết hàng, hoàn kho phần bị gỡ (nếu DangPhaChe), giữ nguyên các món còn hàng!
+                                if (hd.TrangThaiDon == OrderStatus.DangPhaChe)
+                                    await OrderIngredientHelper.RefundIngredientsAsync(_db, outLines);
+
+                                int removedQty = outLines.Sum(c => c.SoLuong);
+                                foreach (var line in outLines)
+                                {
+                                    hd.ChiTietHoaDons.Remove(line);
+                                    _db.ChiTietHoaDons.Remove(line);
+                                }
+
+                                decimal newTotal = remainingLines.Sum(c => (c.DonGia + c.GiaTopping) * c.SoLuong);
+                                hd.TongTien = newTotal;
+                                adjustedOrders.Add((hd.MaHD, hd.MaBan, hd.MaKH, hd.LoaiDon, label, hd.TrangThaiDon, removedQty, newTotal));
+                            }
                         }
 
                         await _db.SaveChangesAsync();
@@ -362,23 +407,47 @@ namespace CafeServer.Controllers
             }
             catch (Exception ex)
             {
-                return StatusCode(500, ApiResponse<ItemOutOfStockEvent>.Fail($"Lỗi báo hết món & tự hủy đơn: {ex.Message}"));
+                return StatusCode(500, ApiResponse<ItemOutOfStockEvent>.Fail($"Lỗi báo hết món: {ex.Message}"));
             }
 
-            var first = cancelledOrders.FirstOrDefault();
+            var allAffectedIds = cancelledOrders.Select(o => o.MaHD)
+                .Concat(adjustedOrders.Select(o => o.MaHD))
+                .Concat(paidAffectedOrders.Select(o => o.MaHD))
+                .Distinct()
+                .ToList();
+
             string reason = string.IsNullOrWhiteSpace(req?.LyDo) ? "" : $" ({req.LyDo.Trim()})";
-            string affectedText = cancelledOrders.Count > 0
-                ? $" Đã tự động hủy {cancelledOrders.Count} đơn (và hoàn kho): {string.Join(", ", cancelledOrders.Select(o => $"#{o.MaHD} ({o.TenBan})"))}"
+            var summaryParts = new List<string>();
+            if (cancelledOrders.Count > 0)
+                summaryParts.Add($"Đã tự động hủy {cancelledOrders.Count} đơn chỉ gồm món này (và hoàn kho): {string.Join(", ", cancelledOrders.Select(o => $"#{o.MaHD} ({o.TenBan})"))}");
+            if (adjustedOrders.Count > 0)
+                summaryParts.Add($"Đã bỏ món hết khỏi {adjustedOrders.Count} đơn nhiều món (các món còn lại vẫn tiếp tục phục vụ): {string.Join(", ", adjustedOrders.Select(o => $"#{o.MaHD} ({o.TenBan})"))}");
+            if (paidAffectedOrders.Count > 0)
+                summaryParts.Add($"CẢNH BÁO {paidAffectedOrders.Count} đơn ĐÃ THANH TOÁN chờ pha chế chứa món này — Thu ngân cần đổi món/hoàn tiền: {string.Join(", ", paidAffectedOrders.Select(o => $"#{o.MaHD} ({o.TenBan})"))}");
+
+            string affectedText = summaryParts.Count > 0
+                ? " " + string.Join(". ", summaryParts) + "."
                 : " Không có đơn đang chờ nào bị ảnh hưởng.";
+
+            int? firstMaBan = cancelledOrders.Select(o => o.MaBan)
+                .Concat(adjustedOrders.Select(o => o.MaBan))
+                .Concat(paidAffectedOrders.Select(o => o.MaBan))
+                .FirstOrDefault(b => b.HasValue);
+            string? firstTenBan = cancelledOrders.Select(o => o.TenBan)
+                .Concat(adjustedOrders.Select(o => o.TenBan))
+                .Concat(paidAffectedOrders.Select(o => o.TenBan))
+                .FirstOrDefault();
 
             var evt = new ItemOutOfStockEvent
             {
                 MaMon = mon.MaMon,
                 TenMon = mon.TenMon,
-                MaBan = cancelledOrders.Count > 0 ? first.MaBan : null,
-                TenBan = cancelledOrders.Count > 0 ? first.TenBan : null,
-                AffectedOrderIds = cancelledOrders.Select(o => o.MaHD).ToList(),
+                MaBan = firstMaBan,
+                TenBan = firstTenBan,
+                AffectedOrderIds = allAffectedIds,
                 AutoCancelledOrderIds = cancelledOrders.Select(o => o.MaHD).ToList(),
+                AdjustedOrderIds = adjustedOrders.Select(o => o.MaHD).ToList(),
+                PaidAffectedOrderIds = paidAffectedOrders.Select(o => o.MaHD).ToList(),
                 Message = $"Pha chế báo hết món '{mon.TenMon}'{reason}.{affectedText}",
                 ThoiGianBao = DateTime.Now
             };
@@ -415,26 +484,70 @@ namespace CafeServer.Controllers
                 await SendToOrderCustomerAsync(co.MaBan, co.MaKH, SignalREvents.UpdateOrderStatus, statusEvt);
             }
 
-            foreach (var grp in cancelledOrders.Where(o => o.MaBan.HasValue).GroupBy(o => (MaBan: o.MaBan!.Value, o.TenBan)))
+            foreach (var adj in adjustedOrders)
             {
-                var tableOrderIds = grp.Select(o => o.MaHD).ToList();
+                var statusEvt = new OrderStatusChangedEvent
+                {
+                    MaHD = adj.MaHD,
+                    MaBan = adj.MaBan,
+                    MaKH = adj.MaKH,
+                    LoaiDon = adj.LoaiDon,
+                    TrangThaiDon = adj.TrangThaiDon,
+                    DaPhaCheXong = false,
+                    RequiresRefresh = true,
+                    Message = $"Pha chế báo hết món '{mon.TenMon}' — Đã bỏ {adj.RemovedQty}x món hết khỏi đơn #{adj.MaHD} (các món còn lại vẫn đang xử lý, tổng mới: {adj.NewTotal:N0} đ)."
+                };
+                await _hub.Clients.Group(SignalREvents.GroupKDS).SendAsync(SignalREvents.UpdateOrderStatus, statusEvt);
+                await _hub.Clients.Group(SignalREvents.GroupQuanLy).SendAsync(SignalREvents.UpdateOrderStatus, statusEvt);
+                await SendToOrderCustomerAsync(adj.MaBan, adj.MaKH, SignalREvents.UpdateOrderStatus, statusEvt);
+            }
+
+            // Gom thông báo theo bàn cho toàn bộ đơn bị ảnh hưởng (hủy, gỡ bớt món, hoặc đã thanh toán cần đổi món)
+            var allTableTargets = cancelledOrders.Where(o => o.MaBan.HasValue).Select(o => (MaBan: o.MaBan!.Value, o.TenBan, o.MaHD, Kind: "cancel"))
+                .Concat(adjustedOrders.Where(o => o.MaBan.HasValue).Select(o => (MaBan: o.MaBan!.Value, o.TenBan, o.MaHD, Kind: "adjust")))
+                .Concat(paidAffectedOrders.Where(o => o.MaBan.HasValue).Select(o => (MaBan: o.MaBan!.Value, o.TenBan, o.MaHD, Kind: "paid")));
+
+            foreach (var grp in allTableTargets.GroupBy(o => (o.MaBan, o.TenBan)))
+            {
+                var cancelIds = grp.Where(x => x.Kind == "cancel").Select(x => x.MaHD).Distinct().ToList();
+                var adjustIds = grp.Where(x => x.Kind == "adjust").Select(x => x.MaHD).Distinct().ToList();
+                var paidIds = grp.Where(x => x.Kind == "paid").Select(x => x.MaHD).Distinct().ToList();
+                var msgParts = new List<string>();
+                if (cancelIds.Count > 0) msgParts.Add($"đã hủy đơn {string.Join(", ", cancelIds.Select(id => $"#{id}"))}");
+                if (adjustIds.Count > 0) msgParts.Add($"đã gỡ món hết khỏi đơn {string.Join(", ", adjustIds.Select(id => $"#{id}"))} (các món còn lại vẫn được phục vụ)");
+                if (paidIds.Count > 0) msgParts.Add($"đơn đã thanh toán {string.Join(", ", paidIds.Select(id => $"#{id}"))} có chứa món hết — nhân viên sẽ hỗ trợ đổi món hoặc hoàn tiền");
+
                 var tableEvt = new ItemOutOfStockEvent
                 {
                     MaMon = mon.MaMon,
                     TenMon = mon.TenMon,
                     MaBan = grp.Key.MaBan,
                     TenBan = grp.Key.TenBan,
-                    AffectedOrderIds = tableOrderIds,
-                    AutoCancelledOrderIds = tableOrderIds,
-                    Message = $"Pha chế báo hết món '{mon.TenMon}'{reason}. Đã tự động hủy {tableOrderIds.Count} đơn của {grp.Key.TenBan}: {string.Join(", ", tableOrderIds.Select(id => $"#{id}"))}.",
+                    AffectedOrderIds = grp.Select(x => x.MaHD).Distinct().ToList(),
+                    AutoCancelledOrderIds = cancelIds,
+                    AdjustedOrderIds = adjustIds,
+                    PaidAffectedOrderIds = paidIds,
+                    Message = $"Pha chế báo hết món '{mon.TenMon}'{reason}: {string.Join("; ", msgParts)}.",
                     ThoiGianBao = evt.ThoiGianBao
                 };
                 await _hub.Clients.Group(SignalREvents.TableGroup(grp.Key.MaBan)).SendAsync(SignalREvents.NotifyItemOutOfStock, tableEvt);
             }
 
-            foreach (var grp in cancelledOrders.Where(o => !o.MaBan.HasValue && o.MaKH.HasValue).GroupBy(o => o.MaKH!.Value))
+            // Gom thông báo cho các đơn Mang về theo MaKH
+            var allTakeawayTargets = cancelledOrders.Where(o => !o.MaBan.HasValue && o.MaKH.HasValue).Select(o => (MaKH: o.MaKH!.Value, o.MaHD, Kind: "cancel"))
+                .Concat(adjustedOrders.Where(o => !o.MaBan.HasValue && o.MaKH.HasValue).Select(o => (MaKH: o.MaKH!.Value, o.MaHD, Kind: "adjust")))
+                .Concat(paidAffectedOrders.Where(o => !o.MaBan.HasValue && o.MaKH.HasValue).Select(o => (MaKH: o.MaKH!.Value, o.MaHD, Kind: "paid")));
+
+            foreach (var grp in allTakeawayTargets.GroupBy(o => o.MaKH))
             {
-                var custOrderIds = grp.Select(o => o.MaHD).ToList();
+                var cancelIds = grp.Where(x => x.Kind == "cancel").Select(x => x.MaHD).Distinct().ToList();
+                var adjustIds = grp.Where(x => x.Kind == "adjust").Select(x => x.MaHD).Distinct().ToList();
+                var paidIds = grp.Where(x => x.Kind == "paid").Select(x => x.MaHD).Distinct().ToList();
+                var msgParts = new List<string>();
+                if (cancelIds.Count > 0) msgParts.Add($"đã hủy đơn Mang về {string.Join(", ", cancelIds.Select(id => $"#{id}"))}");
+                if (adjustIds.Count > 0) msgParts.Add($"đã gỡ món hết khỏi đơn Mang về {string.Join(", ", adjustIds.Select(id => $"#{id}"))} (các món còn lại vẫn tiếp tục pha)");
+                if (paidIds.Count > 0) msgParts.Add($"đơn Mang về đã thanh toán {string.Join(", ", paidIds.Select(id => $"#{id}"))} có chứa món hết — vui lòng liên hệ quầy để đổi món/hoàn tiền");
+
                 var custEvt = new ItemOutOfStockEvent
                 {
                     MaMon = mon.MaMon,
@@ -442,16 +555,18 @@ namespace CafeServer.Controllers
                     MaBan = null,
                     MaKH = grp.Key,
                     TenBan = "Mang về",
-                    AffectedOrderIds = custOrderIds,
-                    AutoCancelledOrderIds = custOrderIds,
-                    Message = $"Pha chế báo hết món '{mon.TenMon}'{reason}. Đã tự động hủy {custOrderIds.Count} đơn Mang về: {string.Join(", ", custOrderIds.Select(id => $"#{id}"))}.",
+                    AffectedOrderIds = grp.Select(x => x.MaHD).Distinct().ToList(),
+                    AutoCancelledOrderIds = cancelIds,
+                    AdjustedOrderIds = adjustIds,
+                    PaidAffectedOrderIds = paidIds,
+                    Message = $"Pha chế báo hết món '{mon.TenMon}'{reason}: {string.Join("; ", msgParts)}.",
                     ThoiGianBao = evt.ThoiGianBao
                 };
                 await _hub.Clients.Group(SignalREvents.CustomerGroup(grp.Key)).SendAsync(SignalREvents.NotifyItemOutOfStock, custEvt);
                 await _notifications.SaveAsync("Customer", "Thông báo hết món", custEvt.Message, "Warning", "track", grp.Key);
             }
 
-            Console.WriteLine($"[KDS] Bao het mon #{mon.MaMon} ({mon.TenMon}) -> Tu dong huy {cancelledOrders.Count} don.");
+            Console.WriteLine($"[KDS] Bao het mon #{mon.MaMon} ({mon.TenMon}) -> Huy={cancelledOrders.Count}, BoMon={adjustedOrders.Count}, DaTT={paidAffectedOrders.Count}.");
             return Ok(ApiResponse<ItemOutOfStockEvent>.Ok(evt, evt.Message));
         }
 

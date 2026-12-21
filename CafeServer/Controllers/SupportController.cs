@@ -143,7 +143,7 @@ namespace CafeServer.Controllers
                 .SendAsync(SignalREvents.NotifySupportRequest, dto);
 
             await _notifications.SaveAsync(
-                SignalREvents.GroupQuanLy,
+                "QuanLy",
                 $"Hỗ trợ {table.TenBan}",
                 entity.NoiDungYeuCau,
                 "Warning",

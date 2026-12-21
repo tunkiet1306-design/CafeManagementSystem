@@ -167,11 +167,36 @@ namespace CafeServer.Controllers
             if (nv == null)
                 return NotFound(ApiResponse<StaffCurrentShiftDto>.Fail("Không tìm thấy hồ sơ nhân viên."));
 
-            var openShift = await _db.ChamCongCas
+            DateTime now = DateTime.Now;
+            DateTime today = now.Date;
+
+            var openShifts = await _db.ChamCongCas
                 .Include(c => c.NhanVien)
                 .Where(c => c.MaNV == maNV.Value && c.ThoiGianCheckOut == null)
                 .OrderByDescending(c => c.ThoiGianCheckIn)
-                .FirstOrDefaultAsync();
+                .ToListAsync();
+
+            var staleShifts = openShifts.Where(c => c.NgayLam < today).ToList();
+            if (staleShifts.Count > 0)
+            {
+                foreach (var stale in staleShifts)
+                {
+                    var staleDef = ShiftSchedules.Resolve(stale.TenCa, stale.ThoiGianCheckIn);
+                    DateTime autoOut = stale.NgayLam.Date.Add(staleDef.EndTime);
+                    if (autoOut < stale.ThoiGianCheckIn) autoOut = stale.ThoiGianCheckIn;
+                    if (autoOut > now) autoOut = now;
+                    decimal staleRate = stale.DonGiaGio > 0 ? stale.DonGiaGio : nv.LuongTheoGio;
+                    var (staleMins, stalePay) = ShiftSchedules.CalculateWorkedPayroll(staleDef, stale.NgayLam, stale.ThoiGianCheckIn, autoOut, staleRate);
+                    stale.DonGiaGio = staleRate;
+                    stale.SoPhutLamThucTe = staleMins;
+                    stale.LuongCa = stalePay;
+                    stale.ThoiGianCheckOut = autoOut;
+                    stale.TrangThaiCheckOut = "Quên check-out (Tự đóng qua ngày)";
+                }
+                await _db.SaveChangesAsync();
+            }
+
+            var openShift = openShifts.FirstOrDefault(c => c.NgayLam >= today);
 
             var faceRegisteredAt = await _db.NhanVienKhuonMats
                 .AsNoTracking()
@@ -179,7 +204,7 @@ namespace CafeServer.Controllers
                 .Select(f => (DateTime?)f.NgayDangKy)
                 .FirstOrDefaultAsync();
 
-            var monthStart = new DateTime(DateTime.Today.Year, DateTime.Today.Month, 1);
+            var monthStart = new DateTime(today.Year, today.Month, 1);
             var nextMonth = monthStart.AddMonths(1);
             var monthRecords = await _db.ChamCongCas
                 .AsNoTracking()
@@ -187,7 +212,10 @@ namespace CafeServer.Controllers
                 .Select(c => new { c.LuongCa, c.TienThuong })
                 .ToListAsync();
 
-            var defaultDef = ShiftSchedules.ResolveBestActiveShift(nv.CaLamViec, DateTime.Now);
+            var defaultDef = ShiftSchedules.ResolveBestActiveShift(nv.CaLamViec, now);
+
+            bool requireLiveness = _faceService.IsEnabled && _faceService.RequireLiveness;
+            string? livenessChallenge = requireLiveness ? _faceService.IssueShiftLivenessChallenge(maNV.Value) : null;
 
             var dto = new StaffCurrentShiftDto
             {
@@ -199,10 +227,36 @@ namespace CafeServer.Controllers
                 ShiftsThisMonth = monthRecords.Count,
                 EstimatedSalaryThisMonth = monthRecords.Sum(x => x.LuongCa + x.TienThuong),
                 HasRegisteredFace = faceRegisteredAt.HasValue,
-                FaceRegisteredAt = faceRegisteredAt
+                FaceRegisteredAt = faceRegisteredAt,
+                FaceVerificationEnabled = _faceService.IsEnabled,
+                AllowPhotoUploadFallback = nv.RoleID == 1 || _faceService.AllowUploadForAllStaff,
+                RequireLivenessForWebcam = requireLiveness,
+                LivenessChallenge = livenessChallenge,
+                LivenessInstruction = livenessChallenge != null ? LivenessChallenges.GetInstruction(livenessChallenge) : null
             };
 
             return Ok(ApiResponse<StaffCurrentShiftDto>.Ok(dto));
+        }
+
+        // Cấp mới thử thách cử động Active Liveness ngẫu nhiên cho nhân viên đang chụp chấm công qua webcam
+        [HttpGet("liveness-challenge")]
+        public IActionResult GetLivenessChallenge()
+        {
+            int? maNV = CallerClaimsHelper.GetUserId(User);
+            if (maNV == null)
+                return Unauthorized(ApiResponse<LivenessChallengeDto>.Fail("Phiên đăng nhập không hợp lệ."));
+
+            bool requireLiveness = _faceService.IsEnabled && _faceService.RequireLiveness;
+            string challenge = requireLiveness
+                ? _faceService.IssueShiftLivenessChallenge(maNV.Value)
+                : LivenessChallenges.TurnLeft;
+
+            return Ok(ApiResponse<LivenessChallengeDto>.Ok(new LivenessChallengeDto
+            {
+                RequireLivenessForWebcam = requireLiveness,
+                Challenge = challenge,
+                Instruction = LivenessChallenges.GetInstruction(challenge)
+            }));
         }
 
         // Nhân viên tự đăng ký khuôn mặt danh tính duy nhất (chỉ được đăng ký 1 lần khi chưa có; muốn đổi phải nhờ Quản lý)
@@ -253,7 +307,7 @@ namespace CafeServer.Controllers
                             return;
                         }
 
-                        if (isUpload && nv.RoleID != 1)
+                        if (isUpload && nv.RoleID != 1 && !_faceService.AllowUploadForAllStaff)
                         {
                             await tx.RollbackAsync(ct);
                             earlyFail = StatusCode(403, ApiResponse<StaffFaceProfileDto>.Fail(
@@ -368,16 +422,58 @@ namespace CafeServer.Controllers
             if (maNV == null)
                 return Unauthorized(ApiResponse<ShiftAttendanceDto>.Fail("Phiên đăng nhập không hợp lệ."));
 
-            if (!FaceRecognitionService.ValidatePhotoBase64(req.AnhKhuonMatBase64, out string normalizedPhoto, out byte[] photoBytes, out string? photoError))
-                return BadRequest(ApiResponse<ShiftAttendanceDto>.Fail(photoError!));
+            bool faceEnabled = _faceService.IsEnabled;
+            string? normalizedPhoto = null;
+            bool isUpload = false;
+            bool livenessVerified = false;
+            FaceExtractionResult? extraction = null;
 
-            if (!FaceRecognitionService.ValidatePhotoSource(req.PhotoSource, out bool isUpload, out string? sourceError))
-                return BadRequest(ApiResponse<ShiftAttendanceDto>.Fail(sourceError!));
+            if (faceEnabled)
+            {
+                if (!FaceRecognitionService.ValidatePhotoSource(req.PhotoSource, out isUpload, out string? sourceError))
+                    return BadRequest(ApiResponse<ShiftAttendanceDto>.Fail(sourceError!));
 
-            // Trích xuất đặc trưng khuôn mặt AI TRƯỚC khi mở transaction SQL để không giữ khóa DB
-            var extraction = await _faceService.ExtractSingleFaceAsync(photoBytes, isUploadPhoto: isUpload, ct);
-            if (!extraction.Success || extraction.Embedding == null || extraction.EmbeddingBytes == null)
-                return BadRequest(ApiResponse<ShiftAttendanceDto>.Fail(extraction.ErrorMessage!));
+                if (!isUpload && _faceService.RequireLiveness)
+                {
+                    if (!FaceRecognitionService.ValidateLivenessFrameSet(
+                            req.AnhKhuonMatBase64,
+                            req.LivenessFramesBase64,
+                            out string validPrimary,
+                            out var frameBytesList,
+                            out string? livenessFrameErr))
+                    {
+                        return BadRequest(ApiResponse<ShiftAttendanceDto>.Fail(livenessFrameErr!));
+                    }
+
+                    normalizedPhoto = validPrimary;
+                    string expectedChallenge = _faceService.ResolveShiftLivenessChallenge(maNV.Value, req.LivenessChallenge)
+                        ?? LivenessChallenges.Normalize(req.LivenessChallenge);
+
+                    var livenessResult = await _faceService.VerifyActiveLivenessAndExtractAsync(frameBytesList, expectedChallenge, ct);
+                    if (!livenessResult.Success || livenessResult.PrimaryExtraction == null)
+                        return StatusCode(403, ApiResponse<ShiftAttendanceDto>.Fail(livenessResult.ErrorMessage!));
+
+                    extraction = livenessResult.PrimaryExtraction;
+                    livenessVerified = true;
+                }
+                else
+                {
+                    if (!FaceRecognitionService.ValidatePhotoBase64(req.AnhKhuonMatBase64, out string validPhoto, out byte[] photoBytes, out string? photoError))
+                        return BadRequest(ApiResponse<ShiftAttendanceDto>.Fail(photoError!));
+                    normalizedPhoto = validPhoto;
+
+                    // Trích xuất đặc trưng khuôn mặt AI TRƯỚC khi mở transaction SQL để không giữ khóa DB
+                    extraction = await _faceService.ExtractSingleFaceAsync(photoBytes, isUploadPhoto: isUpload, ct);
+                }
+
+                if (!extraction.Success || extraction.Embedding == null || extraction.EmbeddingBytes == null)
+                    return BadRequest(ApiResponse<ShiftAttendanceDto>.Fail(extraction.ErrorMessage!));
+            }
+            else if (!string.IsNullOrWhiteSpace(req.AnhKhuonMatBase64)
+                     && FaceRecognitionService.ValidatePhotoBase64(req.AnhKhuonMatBase64, out string optPhoto, out _, out _))
+            {
+                normalizedPhoto = optPhoto;
+            }
 
             NhanVien? lockedNv = null;
             ChamCongCa? savedRecord = null;
@@ -417,7 +513,7 @@ namespace CafeServer.Controllers
                             return;
                         }
 
-                        if (isUpload && nv.RoleID != 1)
+                        if (faceEnabled && isUpload && nv.RoleID != 1 && !_faceService.AllowUploadForAllStaff)
                         {
                             await tx.RollbackAsync(ct);
                             earlyFail = StatusCode(403, ApiResponse<ShiftAttendanceDto>.Fail(
@@ -503,14 +599,21 @@ namespace CafeServer.Controllers
                         }
 
                         // === XÁC THỰC DANH TÍNH KHUÔN MẶT ĐA MẪU (1 TÀI KHOẢN = 1 NGƯỜI DUY NHẤT) ===
-                        double verifySimilarity;
+                        double? verifySimilarity = null;
                         string verifyStatus;
 
+                        if (!faceEnabled)
+                        {
+                            verifyStatus = "Chế độ dự phòng (tắt Face AI)";
+                            verifiedPercent = 100;
+                        }
+                        else
+                        {
                         var (ownSamples, ownCentroid) = await LoadOwnFaceProfileAsync(nv.MaNV, ct);
 
                         if (ownSamples.Count > 0 || ownCentroid != null)
                         {
-                            var match = FaceRecognitionService.EvaluateProfileMatch(extraction.Embedding, ownSamples, ownCentroid);
+                            var match = FaceRecognitionService.EvaluateProfileMatch(extraction!.Embedding!, ownSamples, ownCentroid);
                             int pct = FaceRecognitionService.ToSimilarityPercent(match.FinalScore);
                             int reqPct = FaceRecognitionService.ToSimilarityPercent(_faceService.MatchThreshold);
 
@@ -524,7 +627,7 @@ namespace CafeServer.Controllers
                             }
 
                             verifySimilarity = Math.Round(match.FinalScore, 4);
-                            verifyStatus = $"Đã xác thực ({pct}%)";
+                            verifyStatus = livenessVerified ? $"Đã xác thực ({pct}%) • Liveness OK" : $"Đã xác thực ({pct}%)";
                             verifiedPercent = pct;
                         }
                         else
@@ -542,7 +645,7 @@ namespace CafeServer.Controllers
 
                             if (ownAfterSamples.Count > 0 || ownAfterCentroid != null)
                             {
-                                var match = FaceRecognitionService.EvaluateProfileMatch(extraction.Embedding, ownAfterSamples, ownAfterCentroid);
+                                var match = FaceRecognitionService.EvaluateProfileMatch(extraction!.Embedding!, ownAfterSamples, ownAfterCentroid);
                                 int pct = FaceRecognitionService.ToSimilarityPercent(match.FinalScore);
                                 int reqPct = FaceRecognitionService.ToSimilarityPercent(_faceService.MatchThreshold);
 
@@ -563,7 +666,7 @@ namespace CafeServer.Controllers
                                 var otherVectors = allSummaries.Where(f => f.MaNV != nv.MaNV).Select(f => (f.MaNV, f.FaceEmbedding))
                                     .Concat(allSamples.Where(m => m.MaNV != nv.MaNV).Select(m => (m.MaNV, m.FaceEmbedding)));
 
-                                var duplicate = _faceService.FindDuplicateStaffFace(extraction.Embedding, otherVectors);
+                                var duplicate = _faceService.FindDuplicateStaffFace(extraction!.Embedding!, otherVectors);
 
                                 if (duplicate.HasValue)
                                 {
@@ -576,11 +679,11 @@ namespace CafeServer.Controllers
                                     return;
                                 }
 
-                                string portraitPhoto = extraction.CroppedPortraitBase64 ?? normalizedPhoto;
+                                string portraitPhoto = extraction.CroppedPortraitBase64 ?? normalizedPhoto!;
                                 _db.NhanVienKhuonMats.Add(new NhanVienKhuonMat
                                 {
                                     MaNV = nv.MaNV,
-                                    FaceEmbedding = extraction.EmbeddingBytes,
+                                    FaceEmbedding = extraction.EmbeddingBytes!,
                                     AnhKhuonMatMau = portraitPhoto,
                                     ModelVersion = FaceRecognitionService.CurrentModelVersion,
                                     SoAnhMau = 1,
@@ -590,7 +693,7 @@ namespace CafeServer.Controllers
                                 _db.NhanVienKhuonMatMaus.Add(new NhanVienKhuonMatMau
                                 {
                                     MaNV = nv.MaNV,
-                                    FaceEmbedding = extraction.EmbeddingBytes,
+                                    FaceEmbedding = extraction.EmbeddingBytes!,
                                     AnhMau = portraitPhoto,
                                     NguonAnh = isUpload ? "Upload" : "Webcam",
                                     GhiChuGoc = "Đăng ký gốc khi vô ca",
@@ -605,6 +708,7 @@ namespace CafeServer.Controllers
                                 enrolledOnCheckIn = true;
                                 verifiedPercent = 100;
                             }
+                        }
                         }
 
                         DateTime scheduledStart = today.Add(shiftDef.StartTime);
@@ -666,10 +770,13 @@ namespace CafeServer.Controllers
             if (earlyFail != null)
                 return earlyFail;
 
+            if (livenessVerified)
+                _faceService.ConsumeShiftLivenessChallenge(maNV.Value);
+
             bool isOnline = _presence.IsOnline(lockedNv!.MaNV);
-            string faceNote = enrolledOnCheckIn
-                ? "Đăng ký khuôn mặt gốc"
-                : $"Khớp khuôn mặt {verifiedPercent}%";
+            string faceNote = !faceEnabled
+                ? "Chế độ dự phòng (tắt Face AI)"
+                : (enrolledOnCheckIn ? "Đăng ký khuôn mặt gốc" : (livenessVerified ? $"Khớp mặt {verifiedPercent}% • Liveness OK" : $"Khớp khuôn mặt {verifiedPercent}%"));
             string checkInMsg = $"{lockedNv.HoTen} xác nhận vô {resolvedShift!.Name} lúc {checkInTime:HH:mm} ({checkInEval} • {faceNote}).";
             await _notifications.SaveAsync("Admin", "Chấm công ca làm", checkInMsg, "Info", "staff");
             await _hub.Clients.Group(SignalREvents.GroupQuanLy).SendAsync(SignalREvents.StaffStatusChanged, new StaffStatusChangedEvent
@@ -680,16 +787,18 @@ namespace CafeServer.Controllers
                 IsOnline = isOnline,
                 IsInShift = true,
                 ActivityStatusText = StaffPresenceRegistry.ComputeActivityStatus(lockedNv.TrangThai, isOnline, isInShift: true),
-                HasRegisteredFace = true,
+                HasRegisteredFace = faceEnabled ? true : null,
                 EventMessage = checkInMsg,
                 Timestamp = checkInTime
             }, ct);
 
             Console.WriteLine($"[SHIFT] NV #{lockedNv.MaNV} ({lockedNv.HoTen}) check-in {resolvedShift.Name} luc {checkInTime:HH:mm} - {checkInEval} - {faceNote} - Don gia: {savedRecord!.DonGiaGio:N0}d/h");
 
-            string replyMsg = enrolledOnCheckIn
-                ? $"Đã đăng ký khuôn mặt gốc duy nhất & xác nhận vô {resolvedShift.Name} lúc {checkInTime:HH:mm} ({checkInEval}) • Đơn giá: {savedRecord.DonGiaGio:N0} đ/giờ."
-                : $"Xác thực khuôn mặt thành công ({verifiedPercent}%) • Đã vô {resolvedShift.Name} lúc {checkInTime:HH:mm} ({checkInEval}) • Đơn giá: {savedRecord.DonGiaGio:N0} đ/giờ.";
+            string replyMsg = !faceEnabled
+                ? $"Đã xác nhận vô {resolvedShift.Name} (chế độ dự phòng tắt Face AI) lúc {checkInTime:HH:mm} ({checkInEval}) • Đơn giá: {savedRecord.DonGiaGio:N0} đ/giờ."
+                : (enrolledOnCheckIn
+                    ? $"Đã đăng ký khuôn mặt gốc duy nhất & xác nhận vô {resolvedShift.Name} lúc {checkInTime:HH:mm} ({checkInEval}) • Đơn giá: {savedRecord.DonGiaGio:N0} đ/giờ."
+                    : $"Xác thực khuôn mặt thành công ({verifiedPercent}%) • Đã vô {resolvedShift.Name} lúc {checkInTime:HH:mm} ({checkInEval}) • Đơn giá: {savedRecord.DonGiaGio:N0} đ/giờ.");
 
             return Ok(ApiResponse<ShiftAttendanceDto>.Ok(
                 MapDto(savedRecord, includePhotos: false),
@@ -704,36 +813,78 @@ namespace CafeServer.Controllers
             if (maNV == null)
                 return Unauthorized(ApiResponse<ShiftAttendanceDto>.Fail("Phiên đăng nhập không hợp lệ."));
 
-            if (!FaceRecognitionService.ValidatePhotoBase64(req.AnhKhuonMatBase64, out string normalizedPhoto, out byte[] photoBytes, out string? photoError))
-                return BadRequest(ApiResponse<ShiftAttendanceDto>.Fail(photoError!));
-
-            if (!FaceRecognitionService.ValidatePhotoSource(req.PhotoSource, out bool isUpload, out string? sourceError))
-                return BadRequest(ApiResponse<ShiftAttendanceDto>.Fail(sourceError!));
-
-            // Trích xuất đặc trưng khuôn mặt AI TRƯỚC khi mở transaction SQL
-            var extraction = await _faceService.ExtractSingleFaceAsync(photoBytes, isUploadPhoto: isUpload, ct);
-            if (!extraction.Success || extraction.Embedding == null || extraction.EmbeddingBytes == null)
-                return BadRequest(ApiResponse<ShiftAttendanceDto>.Fail(extraction.ErrorMessage!));
-
-            // Hỗ trợ chuyển tiếp cho các ca mở trước khi triển khai tính năng định danh khuôn mặt:
-            // nếu tài khoản chưa có khuôn mặt gốc trong NHANVIEN_KHUONMAT, trích xuất sẵn khuôn mặt từ ảnh check-in cũ (nếu có) ngoài transaction.
+            bool faceEnabled = _faceService.IsEnabled;
+            string? normalizedPhoto = null;
+            bool isUpload = false;
+            bool livenessVerified = false;
+            FaceExtractionResult? extraction = null;
             float[]? legacyCheckInEmbedding = null;
-            bool hasRegisteredFaceHint = await _db.NhanVienKhuonMatMaus.AsNoTracking().AnyAsync(m => m.MaNV == maNV.Value, ct)
-                                      || await _db.NhanVienKhuonMats.AsNoTracking().AnyAsync(f => f.MaNV == maNV.Value, ct);
 
-            if (!hasRegisteredFaceHint)
+            if (faceEnabled)
             {
-                var openQuery = _db.ChamCongCas.AsNoTracking().Where(c => c.MaNV == maNV.Value && c.ThoiGianCheckOut == null);
-                string? legacyCheckInBase64 = req.MaChamCong.HasValue
-                    ? await openQuery.Where(c => c.MaChamCong == req.MaChamCong.Value).Select(c => c.AnhCheckIn).FirstOrDefaultAsync(ct)
-                    : await openQuery.OrderByDescending(c => c.ThoiGianCheckIn).Select(c => c.AnhCheckIn).FirstOrDefaultAsync(ct);
+                if (!FaceRecognitionService.ValidatePhotoSource(req.PhotoSource, out isUpload, out string? sourceError))
+                    return BadRequest(ApiResponse<ShiftAttendanceDto>.Fail(sourceError!));
 
-                if (FaceRecognitionService.ValidatePhotoBase64(legacyCheckInBase64, out _, out byte[] legacyBytes, out _))
+                if (!isUpload && _faceService.RequireLiveness)
                 {
-                    var legacyExtract = await _faceService.ExtractSingleFaceAsync(legacyBytes, isUploadPhoto: true, ct);
-                    if (legacyExtract.Success && legacyExtract.Embedding != null)
-                        legacyCheckInEmbedding = legacyExtract.Embedding;
+                    if (!FaceRecognitionService.ValidateLivenessFrameSet(
+                            req.AnhKhuonMatBase64,
+                            req.LivenessFramesBase64,
+                            out string validPrimary,
+                            out var frameBytesList,
+                            out string? livenessFrameErr))
+                    {
+                        return BadRequest(ApiResponse<ShiftAttendanceDto>.Fail(livenessFrameErr!));
+                    }
+
+                    normalizedPhoto = validPrimary;
+                    string expectedChallenge = _faceService.ResolveShiftLivenessChallenge(maNV.Value, req.LivenessChallenge)
+                        ?? LivenessChallenges.Normalize(req.LivenessChallenge);
+
+                    var livenessResult = await _faceService.VerifyActiveLivenessAndExtractAsync(frameBytesList, expectedChallenge, ct);
+                    if (!livenessResult.Success || livenessResult.PrimaryExtraction == null)
+                        return StatusCode(403, ApiResponse<ShiftAttendanceDto>.Fail(livenessResult.ErrorMessage!));
+
+                    extraction = livenessResult.PrimaryExtraction;
+                    livenessVerified = true;
                 }
+                else
+                {
+                    if (!FaceRecognitionService.ValidatePhotoBase64(req.AnhKhuonMatBase64, out string validPhoto, out byte[] photoBytes, out string? photoError))
+                        return BadRequest(ApiResponse<ShiftAttendanceDto>.Fail(photoError!));
+                    normalizedPhoto = validPhoto;
+
+                    // Trích xuất đặc trưng khuôn mặt AI TRƯỚC khi mở transaction SQL
+                    extraction = await _faceService.ExtractSingleFaceAsync(photoBytes, isUploadPhoto: isUpload, ct);
+                }
+
+                if (!extraction.Success || extraction.Embedding == null || extraction.EmbeddingBytes == null)
+                    return BadRequest(ApiResponse<ShiftAttendanceDto>.Fail(extraction.ErrorMessage!));
+
+                // Hỗ trợ chuyển tiếp cho các ca mở trước khi triển khai tính năng định danh khuôn mặt:
+                // nếu tài khoản chưa có khuôn mặt gốc trong NHANVIEN_KHUONMAT, trích xuất sẵn khuôn mặt từ ảnh check-in cũ (nếu có) ngoài transaction.
+                bool hasRegisteredFaceHint = await _db.NhanVienKhuonMatMaus.AsNoTracking().AnyAsync(m => m.MaNV == maNV.Value, ct)
+                                          || await _db.NhanVienKhuonMats.AsNoTracking().AnyAsync(f => f.MaNV == maNV.Value, ct);
+
+                if (!hasRegisteredFaceHint)
+                {
+                    var openQuery = _db.ChamCongCas.AsNoTracking().Where(c => c.MaNV == maNV.Value && c.ThoiGianCheckOut == null);
+                    string? legacyCheckInBase64 = req.MaChamCong.HasValue
+                        ? await openQuery.Where(c => c.MaChamCong == req.MaChamCong.Value).Select(c => c.AnhCheckIn).FirstOrDefaultAsync(ct)
+                        : await openQuery.OrderByDescending(c => c.ThoiGianCheckIn).Select(c => c.AnhCheckIn).FirstOrDefaultAsync(ct);
+
+                    if (FaceRecognitionService.ValidatePhotoBase64(legacyCheckInBase64, out _, out byte[] legacyBytes, out _))
+                    {
+                        var legacyExtract = await _faceService.ExtractSingleFaceAsync(legacyBytes, isUploadPhoto: true, ct);
+                        if (legacyExtract.Success && legacyExtract.Embedding != null)
+                            legacyCheckInEmbedding = legacyExtract.Embedding;
+                    }
+                }
+            }
+            else if (!string.IsNullOrWhiteSpace(req.AnhKhuonMatBase64)
+                     && FaceRecognitionService.ValidatePhotoBase64(req.AnhKhuonMatBase64, out string optPhoto, out _, out _))
+            {
+                normalizedPhoto = optPhoto;
             }
 
             NhanVien? lockedNv = null;
@@ -770,7 +921,7 @@ namespace CafeServer.Controllers
                         return;
                     }
 
-                    if (isUpload && nv.RoleID != 1)
+                    if (faceEnabled && isUpload && nv.RoleID != 1 && !_faceService.AllowUploadForAllStaff)
                     {
                         await tx.RollbackAsync(ct);
                         earlyFail = StatusCode(403, ApiResponse<ShiftAttendanceDto>.Fail(
@@ -800,14 +951,21 @@ namespace CafeServer.Controllers
                     }
 
                     // === XÁC THỰC DANH TÍNH KHUÔN MẶT TAN CA ĐA MẪU ===
-                    double verifySimilarity;
+                    double? verifySimilarity = null;
                     string verifyStatus;
 
+                    if (!faceEnabled)
+                    {
+                        verifyStatus = "Chế độ dự phòng (tắt Face AI)";
+                        verifiedPercent = 100;
+                    }
+                    else
+                    {
                     var (ownSamples, ownCentroid) = await LoadOwnFaceProfileAsync(nv.MaNV, ct);
 
                     if (ownSamples.Count > 0 || ownCentroid != null)
                     {
-                        var match = FaceRecognitionService.EvaluateProfileMatch(extraction.Embedding, ownSamples, ownCentroid);
+                        var match = FaceRecognitionService.EvaluateProfileMatch(extraction!.Embedding!, ownSamples, ownCentroid);
                         int pct = FaceRecognitionService.ToSimilarityPercent(match.FinalScore);
                         int reqPct = FaceRecognitionService.ToSimilarityPercent(_faceService.MatchThreshold);
 
@@ -828,7 +986,7 @@ namespace CafeServer.Controllers
                     {
                         if (legacyCheckInEmbedding != null)
                         {
-                            float sim = FaceRecognitionService.ComputeCosineSimilarity(extraction.Embedding, legacyCheckInEmbedding);
+                            float sim = FaceRecognitionService.ComputeCosineSimilarity(extraction!.Embedding!, legacyCheckInEmbedding);
                             int pct = FaceRecognitionService.ToSimilarityPercent(sim);
                             int reqPct = FaceRecognitionService.ToSimilarityPercent(_faceService.MatchThreshold);
                             if (sim < _faceService.MatchThreshold)
@@ -863,7 +1021,7 @@ namespace CafeServer.Controllers
 
                         if (ownAfterSamples.Count > 0 || ownAfterCentroid != null)
                         {
-                            var match = FaceRecognitionService.EvaluateProfileMatch(extraction.Embedding, ownAfterSamples, ownAfterCentroid);
+                            var match = FaceRecognitionService.EvaluateProfileMatch(extraction!.Embedding!, ownAfterSamples, ownAfterCentroid);
                             int pct = FaceRecognitionService.ToSimilarityPercent(match.FinalScore);
                             int reqPct = FaceRecognitionService.ToSimilarityPercent(_faceService.MatchThreshold);
                             if (match.FinalScore < _faceService.MatchThreshold)
@@ -875,7 +1033,7 @@ namespace CafeServer.Controllers
                             }
 
                             verifySimilarity = Math.Round(match.FinalScore, 4);
-                            verifyStatus = $"Đã xác thực ({pct}%)";
+                            verifyStatus = livenessVerified ? $"Đã xác thực ({pct}%) • Liveness OK" : $"Đã xác thực ({pct}%)";
                             verifiedPercent = pct;
                         }
                         else
@@ -883,7 +1041,7 @@ namespace CafeServer.Controllers
                             var otherVectors = allSummaries.Where(f => f.MaNV != nv.MaNV).Select(f => (f.MaNV, f.FaceEmbedding))
                                 .Concat(allSamples.Where(m => m.MaNV != nv.MaNV).Select(m => (m.MaNV, m.FaceEmbedding)));
 
-                            var duplicate = _faceService.FindDuplicateStaffFace(extraction.Embedding, otherVectors);
+                            var duplicate = _faceService.FindDuplicateStaffFace(extraction!.Embedding!, otherVectors);
 
                             if (duplicate.HasValue)
                             {
@@ -895,11 +1053,11 @@ namespace CafeServer.Controllers
                                 return;
                             }
 
-                            string portraitPhoto = extraction.CroppedPortraitBase64 ?? normalizedPhoto;
+                            string portraitPhoto = extraction.CroppedPortraitBase64 ?? normalizedPhoto!;
                             _db.NhanVienKhuonMats.Add(new NhanVienKhuonMat
                             {
                                 MaNV = nv.MaNV,
-                                FaceEmbedding = extraction.EmbeddingBytes,
+                                FaceEmbedding = extraction.EmbeddingBytes!,
                                 AnhKhuonMatMau = portraitPhoto,
                                 ModelVersion = FaceRecognitionService.CurrentModelVersion,
                                 SoAnhMau = 1,
@@ -909,7 +1067,7 @@ namespace CafeServer.Controllers
                             _db.NhanVienKhuonMatMaus.Add(new NhanVienKhuonMatMau
                             {
                                 MaNV = nv.MaNV,
-                                FaceEmbedding = extraction.EmbeddingBytes,
+                                FaceEmbedding = extraction.EmbeddingBytes!,
                                 AnhMau = portraitPhoto,
                                 NguonAnh = isUpload ? "Upload" : "Webcam",
                                 GhiChuGoc = "Đăng ký gốc khi tan ca",
@@ -919,6 +1077,7 @@ namespace CafeServer.Controllers
                                 NguoiTaoMaNV = nv.MaNV
                             });
                         }
+                    }
                     }
 
                     var shiftDef = ShiftSchedules.Resolve(record.TenCa, record.ThoiGianCheckIn);
@@ -965,7 +1124,7 @@ namespace CafeServer.Controllers
                     await _db.SaveChangesAsync(ct);
 
                     stillInShift = await _db.ChamCongCas.AsNoTracking()
-                        .AnyAsync(c => c.MaNV == record.MaNV && c.ThoiGianCheckOut == null, ct);
+                        .AnyAsync(c => c.MaNV == record.MaNV && c.ThoiGianCheckOut == null && c.NgayLam >= now.Date, ct);
 
                     await tx.CommitAsync(ct);
 
@@ -985,9 +1144,15 @@ namespace CafeServer.Controllers
             if (earlyFail != null)
                 return earlyFail;
 
+            if (livenessVerified)
+                _faceService.ConsumeShiftLivenessChallenge(maNV.Value);
+
             bool isOnline = _presence.IsOnline(lockedNv!.MaNV);
             string durText = ShiftSchedules.FormatDuration(savedRecord!.SoPhutLamThucTe);
-            string checkOutMsg = $"{lockedNv.HoTen} tan {savedRecord.TenCa} lúc {checkOutTime:HH:mm} ({checkOutEval} • Khớp mặt {verifiedPercent}% • {durText} • {savedRecord.LuongCa:N0} đ).";
+            string faceSummary = faceEnabled
+                ? (livenessVerified ? $"Khớp mặt {verifiedPercent}% • Liveness OK" : $"Khớp mặt {verifiedPercent}%")
+                : "Chế độ dự phòng (tắt Face AI)";
+            string checkOutMsg = $"{lockedNv.HoTen} tan {savedRecord.TenCa} lúc {checkOutTime:HH:mm} ({checkOutEval} • {faceSummary} • {durText} • {savedRecord.LuongCa:N0} đ).";
             await _notifications.SaveAsync("Admin", "Chấm công ca làm", checkOutMsg, "Info", "staff");
             await _hub.Clients.Group(SignalREvents.GroupQuanLy).SendAsync(SignalREvents.StaffStatusChanged, new StaffStatusChangedEvent
             {
@@ -997,16 +1162,20 @@ namespace CafeServer.Controllers
                 IsOnline = isOnline,
                 IsInShift = stillInShift,
                 ActivityStatusText = StaffPresenceRegistry.ComputeActivityStatus(lockedNv.TrangThai, isOnline, stillInShift),
-                HasRegisteredFace = true,
+                HasRegisteredFace = faceEnabled ? true : null,
                 EventMessage = checkOutMsg,
                 Timestamp = checkOutTime
             }, ct);
 
-            Console.WriteLine($"[SHIFT] NV #{lockedNv.MaNV} check-out {savedRecord.TenCa} luc {checkOutTime:HH:mm} - {checkOutEval} - Khop mat {verifiedPercent}% - {durText} - {savedRecord.LuongCa:N0}d");
+            Console.WriteLine($"[SHIFT] NV #{lockedNv.MaNV} check-out {savedRecord.TenCa} luc {checkOutTime:HH:mm} - {checkOutEval} - {faceSummary} - {durText} - {savedRecord.LuongCa:N0}d");
+
+            string outReplyMsg = faceEnabled
+                ? $"Xác thực khuôn mặt thành công ({verifiedPercent}%) • Đã tan {savedRecord.TenCa} lúc {checkOutTime:HH:mm} ({checkOutEval}) • Thực làm: {durText} • Lương: {savedRecord.LuongCa:N0} đ."
+                : $"Đã tan {savedRecord.TenCa} (chế độ dự phòng tắt Face AI) lúc {checkOutTime:HH:mm} ({checkOutEval}) • Thực làm: {durText} • Lương: {savedRecord.LuongCa:N0} đ.";
 
             return Ok(ApiResponse<ShiftAttendanceDto>.Ok(
                 MapDto(savedRecord, includePhotos: false),
-                $"Xác thực khuôn mặt thành công ({verifiedPercent}%) • Đã tan {savedRecord.TenCa} lúc {checkOutTime:HH:mm} ({checkOutEval}) • Thực làm: {durText} • Lương: {savedRecord.LuongCa:N0} đ."));
+                outReplyMsg));
         }
 
         // Quản lý đóng ca hộ cho nhân viên quên check-out

@@ -62,6 +62,7 @@ namespace CafeManagementSystem.Forms.Manager
         private bool _autoCheckEnabled = true;
         private string? _currentTxnRef;
         private string? _currentPaymentUrl;
+        private string? _currentBankName;
         private Bitmap? _qrBitmap;
 
         public CheckoutResultDto? LastReceipt { get; private set; }
@@ -82,6 +83,12 @@ namespace CafeManagementSystem.Forms.Manager
                 SignalRService.OnTableTransferred -= HandleTableTransferredSignalR;
                 _pollTimer?.Stop();
                 _pollTimer?.Dispose();
+                if (!string.IsNullOrWhiteSpace(_currentTxnRef))
+                {
+                    string txnToCancel = _currentTxnRef;
+                    _currentTxnRef = null;
+                    _ = PaymentHelper.CancelPendingSessionSafeAsync(txnToCancel);
+                }
                 if (picQr != null && !picQr.IsDisposed) picQr.Image = null;
                 _qrBitmap?.Dispose();
                 _qrBitmap = null;
@@ -1038,6 +1045,7 @@ namespace CafeManagementSystem.Forms.Manager
 
                 _currentTxnRef = res.Data.TxnRef;
                 _currentPaymentUrl = res.Data.PaymentUrl;
+                _currentBankName = res.Data.BankName;
                 _autoCheckEnabled = res.Data.AutoCheckEnabled;
                 await LoadQrImageOrFallbackAsync(res.Data.QrImageUrl, res.Data.QrContent);
                 if (IsDisposed || !IsHandleCreated) return;
@@ -1069,7 +1077,9 @@ namespace CafeManagementSystem.Forms.Manager
                 if (!btnCreateQr.IsDisposed)
                 {
                     btnCreateQr.Enabled = true;
-                    btnCreateQr.Text = _autoCheckEnabled ? "Tạo lại mã VietQR Sacombank" : "Tạo lại QR VNPAY";
+                    btnCreateQr.Text = _autoCheckEnabled
+                        ? (!string.IsNullOrWhiteSpace(_currentBankName) ? $"Tạo lại mã VietQR ({_currentBankName})" : "Tạo lại mã VietQR")
+                        : "Tạo lại QR VNPAY";
                 }
             }
         }
@@ -1120,9 +1130,21 @@ namespace CafeManagementSystem.Forms.Manager
             {
                 var res = await ApiService.GetAsync<PaymentStatusCheckDto>($"api/payment/check-status/{Uri.EscapeDataString(_currentTxnRef)}");
                 if (IsDisposed || !IsHandleCreated) return;
-                if (res.Success && res.Data != null && res.Data.IsPaid && res.Data.Receipt != null)
+                if (res.Success && res.Data != null)
                 {
-                    await CompleteAutoPaymentAsync(res.Data.Receipt, res.Data.StatusMessage);
+                    if (res.Data.IsPaid && res.Data.Receipt != null)
+                    {
+                        await CompleteAutoPaymentAsync(res.Data.Receipt, res.Data.StatusMessage);
+                    }
+                    else if (res.Data.IsFailed)
+                    {
+                        _pollTimer.Stop();
+                        _currentTxnRef = null;
+                        _currentPaymentUrl = null;
+                        lblVnPayStatus.Text = $"✕ {res.Data.StatusMessage}\nVui lòng tải lại hóa đơn và tạo lại mã QR mới.";
+                        lblVnPayStatus.ForeColor = CafeTheme.DangerRed;
+                        ShowModalError("Đối soát QR gặp lỗi", res.Data.StatusMessage);
+                    }
                 }
             }
             finally

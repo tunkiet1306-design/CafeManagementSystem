@@ -2,6 +2,8 @@
 using CafeManagementSystem.UI;
 using CafeShared.Constants;
 using CafeShared.DTOs;
+using System.Collections.Concurrent;
+using System.Drawing.Drawing2D;
 
 namespace CafeManagementSystem.Forms.Customer
 {
@@ -11,6 +13,8 @@ namespace CafeManagementSystem.Forms.Customer
         private static readonly Font StepQtyBtnFont = new("Segoe UI", 11f, FontStyle.Bold);
         private static readonly Font OrderStatusFont = new("Segoe UI Semibold", 8.8f, FontStyle.Bold);
         private static readonly Font BannerCloseFont = new("Segoe UI", 10f, FontStyle.Bold);
+        private static readonly HttpClient _menuImgHttp = new() { Timeout = TimeSpan.FromSeconds(6) };
+        private static readonly ConcurrentDictionary<string, byte[]?> _menuImgByteCache = new(StringComparer.OrdinalIgnoreCase);
 
         private RoundedButton btnTabMenu = null!, btnTabTrack = null!;
         private Panel pnlMenuView = null!, pnlTrackView = null!;
@@ -622,8 +626,9 @@ namespace CafeManagementSystem.Forms.Customer
             };
 
             int cardW = S(214);
-            int cardH = S(190);
-            int pad = S(14);
+            int thumbH = S(104);
+            int cardH = S(254);
+            int pad = S(12);
 
             var card = new RoundedPanel
             {
@@ -635,30 +640,44 @@ namespace CafeManagementSystem.Forms.Customer
                 BorderThickness = 1.1f
             };
 
-            int pillW = Math.Min(cardW - pad * 2, Math.Max(S(84), TextRenderer.MeasureText(item.TenDM, CatBadgeFont).Width + S(20)));
+            // Khung ảnh món phía trên (tải từ URL / file cục bộ / Server static; nếu chưa có file ảnh thì vẽ artwork minh họa theo danh mục)
+            var picThumb = new MenuThumbnailBox(item.TenDM, item.TenMon, S(12))
+            {
+                Location = new Point(S(2), S(2)),
+                Size = new Size(cardW - S(4), thumbH),
+                BackColor = CafeTheme.CreamBg
+            };
+
+            if (!string.IsNullOrWhiteSpace(item.HinhAnh))
+            {
+                _ = LoadMenuThumbnailAsync(picThumb, item.HinhAnh);
+            }
+
+            int pillW = Math.Min(cardW - pad * 2, Math.Max(S(78), TextRenderer.MeasureText(item.TenDM, CatBadgeFont).Width + S(18)));
             var badgeCat = new PillBadge
             {
                 Text = item.TenDM,
                 Font = CatBadgeFont,
-                Location = new Point(pad, S(14)),
-                Size = new Size(pillW, S(24)),
-                BorderRadius = S(12)
+                Location = new Point(S(8), S(8)),
+                Size = new Size(pillW, S(22)),
+                BorderRadius = S(11)
             };
             badgeCat.ApplyTone(catTone);
+            picThumb.Controls.Add(badgeCat);
 
             var lblName = new Label
             {
                 Text = item.TenMon,
-                Font = CafeTheme.FontSubHeading(10.8f),
+                Font = CafeTheme.FontSubHeading(10.2f),
                 ForeColor = CafeTheme.EspressoDark,
-                Location = new Point(pad, S(46)),
-                Size = new Size(cardW - pad * 2, S(64)),
+                Location = new Point(pad, thumbH + S(10)),
+                Size = new Size(cardW - pad * 2, S(46)),
                 AutoEllipsis = true
             };
 
             var divider = new Panel
             {
-                Location = new Point(pad, cardH - S(64)),
+                Location = new Point(pad, cardH - S(58)),
                 Size = new Size(cardW - pad * 2, 1),
                 BackColor = Color.FromArgb(242, 236, 230)
             };
@@ -666,22 +685,22 @@ namespace CafeManagementSystem.Forms.Customer
             var lblPrice = new Label
             {
                 Text = $"{item.DonGia:N0} đ",
-                Font = CafeTheme.FontHeading(12f),
+                Font = CafeTheme.FontHeading(11.6f),
                 ForeColor = CafeTheme.CoffeePrimary,
-                Location = new Point(pad, cardH - S(50)),
-                Size = new Size(S(96), S(36)),
+                Location = new Point(pad, cardH - S(46)),
+                Size = new Size(S(98), S(34)),
                 TextAlign = ContentAlignment.MiddleLeft
             };
 
             var btnChoose = new RoundedButton
             {
                 Text = item.TenDM.Contains("Bánh", StringComparison.OrdinalIgnoreCase) ? "+ Chọn" : "+ Chọn món",
-                Location = new Point(cardW - pad - S(88), cardH - S(50)),
-                Size = new Size(S(88), S(36)),
+                Location = new Point(cardW - pad - S(88), cardH - S(46)),
+                Size = new Size(S(88), S(34)),
                 BorderRadius = S(9),
                 NormalColor = CafeTheme.CoffeePrimary,
                 HoverColor = CafeTheme.CoffeeHover,
-                Font = CafeTheme.FontBodyBold(9f)
+                Font = CafeTheme.FontBodyBold(8.8f)
             };
             btnChoose.Click += (s, e) =>
             {
@@ -693,8 +712,274 @@ namespace CafeManagementSystem.Forms.Customer
                 }
             };
 
-            card.Controls.AddRange(new Control[] { badgeCat, lblName, divider, lblPrice, btnChoose });
+            card.Controls.AddRange(new Control[] { picThumb, lblName, divider, lblPrice, btnChoose });
             return card;
+        }
+
+        private async Task LoadMenuThumbnailAsync(MenuThumbnailBox target, string hinhAnh)
+        {
+            try
+            {
+                string key = hinhAnh.Trim();
+                byte[]? bytes;
+                if (!_menuImgByteCache.TryGetValue(key, out bytes))
+                {
+                    bytes = await ResolveMenuImageBytesAsync(key);
+                    _menuImgByteCache[key] = bytes;
+                }
+
+                if (bytes == null || bytes.Length == 0 || target.IsDisposed || IsDisposed)
+                    return;
+
+                Bitmap? bmp = null;
+                try
+                {
+                    using var ms = new MemoryStream(bytes);
+                    using var raw = Image.FromStream(ms);
+                    bmp = new Bitmap(raw);
+                }
+                catch
+                {
+                    bmp?.Dispose();
+                    return;
+                }
+
+                if (target.IsDisposed || IsDisposed || !IsHandleCreated)
+                {
+                    bmp.Dispose();
+                    return;
+                }
+
+                BeginInvoke(() =>
+                {
+                    if (target.IsDisposed || IsDisposed)
+                    {
+                        bmp.Dispose();
+                        return;
+                    }
+                    target.SetPhoto(bmp);
+                });
+            }
+            catch { }
+        }
+
+        private static async Task<byte[]?> ResolveMenuImageBytesAsync(string hinhAnh)
+        {
+            // 1. URL trực tiếp (http/https)
+            if (Uri.TryCreate(hinhAnh, UriKind.Absolute, out var uri)
+                && (uri.Scheme == Uri.UriSchemeHttp || uri.Scheme == Uri.UriSchemeHttps))
+            {
+                try { return await _menuImgHttp.GetByteArrayAsync(uri); }
+                catch { return null; }
+            }
+
+            // 2. Đường dẫn tệp cục bộ hoặc trong thư mục Images của ứng dụng
+            string baseDir = AppContext.BaseDirectory;
+            string[] localCandidates =
+            {
+                hinhAnh,
+                Path.Combine(baseDir, hinhAnh),
+                Path.Combine(baseDir, "Images", hinhAnh),
+                Path.Combine(baseDir, "Images", "Menu", hinhAnh),
+                Path.Combine(baseDir, "Assets", hinhAnh)
+            };
+
+            foreach (string path in localCandidates)
+            {
+                try
+                {
+                    if (File.Exists(path))
+                        return await File.ReadAllBytesAsync(path);
+                }
+                catch { }
+            }
+
+            // 3. Thử tải từ static files của CafeServer (/images/menu/... hoặc /images/...)
+            string serverBase = AppSession.ServerUrl.TrimEnd('/');
+            string safeRel = hinhAnh.TrimStart('/').Replace('\\', '/');
+            string[] serverUrls =
+            {
+                $"{serverBase}/images/menu/{safeRel}",
+                $"{serverBase}/images/{safeRel}"
+            };
+
+            foreach (string url in serverUrls)
+            {
+                try
+                {
+                    using var resp = await _menuImgHttp.GetAsync(url);
+                    if (resp.IsSuccessStatusCode)
+                    {
+                        string? contentType = resp.Content.Headers.ContentType?.MediaType;
+                        if (contentType != null && contentType.StartsWith("image/", StringComparison.OrdinalIgnoreCase))
+                            return await resp.Content.ReadAsByteArrayAsync();
+                    }
+                }
+                catch { }
+            }
+
+            return null;
+        }
+
+        private sealed class MenuThumbnailBox : Control
+        {
+            private readonly string _category;
+            private readonly string _itemName;
+            private readonly int _topRadius;
+            private Bitmap? _photo;
+
+            public MenuThumbnailBox(string category, string itemName, int topRadius)
+            {
+                _category = category ?? string.Empty;
+                _itemName = itemName ?? string.Empty;
+                _topRadius = Math.Max(4, topRadius);
+                SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.UserPaint | ControlStyles.ResizeRedraw, true);
+            }
+
+            public void SetPhoto(Bitmap bmp)
+            {
+                _photo?.Dispose();
+                _photo = bmp;
+                Invalidate();
+            }
+
+            protected override void OnPaint(PaintEventArgs e)
+            {
+                base.OnPaint(e);
+                if (Width <= 0 || Height <= 0) return;
+
+                var g = e.Graphics;
+                g.SmoothingMode = SmoothingMode.AntiAlias;
+                g.InterpolationMode = InterpolationMode.HighQualityBicubic;
+
+                using var clipPath = CreateTopRoundedPath(new Rectangle(0, 0, Width, Height), _topRadius);
+                var prevClip = g.Clip;
+                g.SetClip(clipPath);
+
+                if (_photo != null)
+                {
+                    // Center-crop cover fill
+                    float scale = Math.Max((float)Width / _photo.Width, (float)Height / _photo.Height);
+                    float drawW = _photo.Width * scale;
+                    float drawH = _photo.Height * scale;
+                    float dx = (Width - drawW) / 2f;
+                    float dy = (Height - drawH) / 2f;
+                    g.DrawImage(_photo, dx, dy, drawW, drawH);
+
+                    using var topShade = new LinearGradientBrush(new Rectangle(0, 0, Width, 38),
+                        Color.FromArgb(70, 20, 14, 10), Color.FromArgb(0, 20, 14, 10), LinearGradientMode.Vertical);
+                    g.FillRectangle(topShade, 0, 0, Width, 38);
+                }
+                else
+                {
+                    var (c1, c2, accent) = ResolvePalette(_category);
+                    using var bgGrad = new LinearGradientBrush(ClientRectangle, c1, c2, 135f);
+                    g.FillRectangle(bgGrad, ClientRectangle);
+
+                    // Vòng tròn trang trí mềm
+                    using var circleBrush = new SolidBrush(Color.FromArgb(45, Color.White));
+                    g.FillEllipse(circleBrush, Width - 74, -22, 92, 92);
+                    g.FillEllipse(circleBrush, -24, Height - 44, 72, 72);
+
+                    DrawCategoryIllustration(g, Width, Height, _category, accent);
+                }
+
+                g.Clip = prevClip;
+            }
+
+            private static (Color C1, Color C2, Color Accent) ResolvePalette(string cat)
+            {
+                if (cat.Contains("Cà phê", StringComparison.OrdinalIgnoreCase))
+                    return (Color.FromArgb(244, 232, 220), Color.FromArgb(228, 204, 181), Color.FromArgb(111, 70, 44));
+                if (cat.Contains("Trà sữa", StringComparison.OrdinalIgnoreCase))
+                    return (Color.FromArgb(250, 238, 220), Color.FromArgb(238, 214, 180), Color.FromArgb(164, 104, 48));
+                if (cat.Contains("Trà trái cây", StringComparison.OrdinalIgnoreCase))
+                    return (Color.FromArgb(230, 246, 236), Color.FromArgb(202, 234, 214), Color.FromArgb(42, 132, 86));
+                if (cat.Contains("Đá xay", StringComparison.OrdinalIgnoreCase))
+                    return (Color.FromArgb(228, 240, 250), Color.FromArgb(198, 222, 244), Color.FromArgb(48, 106, 162));
+                return (Color.FromArgb(252, 236, 228), Color.FromArgb(242, 212, 196), Color.FromArgb(174, 88, 52));
+            }
+
+            private static void DrawCategoryIllustration(Graphics g, int w, int h, string cat, Color accent)
+            {
+                float cx = w / 2f;
+                float cy = h / 2f + 8f;
+                using var fill = new SolidBrush(Color.FromArgb(220, accent));
+                using var soft = new SolidBrush(Color.FromArgb(85, accent));
+                using var pen = new Pen(accent, 2.2f) { StartCap = LineCap.Round, EndCap = LineCap.Round };
+
+                if (cat.Contains("Bánh", StringComparison.OrdinalIgnoreCase))
+                {
+                    // Hình lát bánh tam giác + lớp kem
+                    var pts = new[] { new PointF(cx - 24, cy + 16), new PointF(cx + 24, cy + 16), new PointF(cx + 16, cy - 14), new PointF(cx - 18, cy - 4) };
+                    g.FillPolygon(soft, pts);
+                    g.DrawPolygon(pen, pts);
+                    g.DrawLine(pen, cx - 20, cy + 5, cx + 20, cy + 5);
+                    g.FillEllipse(fill, cx - 4, cy - 20, 10, 10);
+                }
+                else if (cat.Contains("Trà sữa", StringComparison.OrdinalIgnoreCase))
+                {
+                    // Ly trà sữa + ống hút + trân châu
+                    var cup = new[] { new PointF(cx - 16, cy - 14), new PointF(cx + 16, cy - 14), new PointF(cx + 12, cy + 18), new PointF(cx - 12, cy + 18) };
+                    g.FillPolygon(soft, cup);
+                    g.DrawPolygon(pen, cup);
+                    g.DrawLine(pen, cx + 3, cy - 26, cx - 2, cy - 14);
+                    g.FillEllipse(fill, cx - 8, cy + 8, 5, 5);
+                    g.FillEllipse(fill, cx - 1, cy + 10, 5, 5);
+                    g.FillEllipse(fill, cx + 5, cy + 7, 5, 5);
+                }
+                else if (cat.Contains("Đá xay", StringComparison.OrdinalIgnoreCase))
+                {
+                    // Ly đá xay có nắp vòm kem
+                    g.FillPie(soft, cx - 16, cy - 24, 32, 24, 180, 180);
+                    g.DrawArc(pen, cx - 16, cy - 24, 32, 24, 180, 180);
+                    var cup = new[] { new PointF(cx - 16, cy - 12), new PointF(cx + 16, cy - 12), new PointF(cx + 11, cy + 18), new PointF(cx - 11, cy + 18) };
+                    g.FillPolygon(soft, cup);
+                    g.DrawPolygon(pen, cup);
+                    g.DrawLine(pen, cx, cy - 30, cx, cy - 22);
+                }
+                else if (cat.Contains("Trà trái cây", StringComparison.OrdinalIgnoreCase))
+                {
+                    // Ly trà trái cây + lát cam + lá trà
+                    var cup = new[] { new PointF(cx - 15, cy - 12), new PointF(cx + 15, cy - 12), new PointF(cx + 11, cy + 18), new PointF(cx - 11, cy + 18) };
+                    g.FillPolygon(soft, cup);
+                    g.DrawPolygon(pen, cup);
+                    g.DrawArc(pen, cx + 6, cy - 22, 16, 16, 200, 220);
+                    g.DrawLine(pen, cx - 6, cy - 24, cx - 2, cy - 12);
+                }
+                else
+                {
+                    // Tách cà phê nóng + làn khói
+                    var cupRect = new RectangleF(cx - 18, cy - 8, 32, 24);
+                    g.FillRectangle(soft, cupRect);
+                    g.DrawRectangle(pen, cupRect.X, cupRect.Y, cupRect.Width, cupRect.Height);
+                    g.DrawArc(pen, cx + 10, cy - 4, 12, 14, -90, 180);
+                    g.DrawLine(pen, cx - 22, cy + 19, cx + 20, cy + 19);
+                    g.DrawArc(pen, cx - 10, cy - 22, 8, 12, 90, 180);
+                    g.DrawArc(pen, cx + 2, cy - 22, 8, 12, 90, 180);
+                }
+            }
+
+            private static GraphicsPath CreateTopRoundedPath(Rectangle r, int radius)
+            {
+                int d = radius * 2;
+                var path = new GraphicsPath();
+                path.AddArc(r.X, r.Y, d, d, 180, 90);
+                path.AddArc(r.Right - d, r.Y, d, d, 270, 90);
+                path.AddLine(r.Right, r.Bottom, r.X, r.Bottom);
+                path.CloseFigure();
+                return path;
+            }
+
+            protected override void Dispose(bool disposing)
+            {
+                if (disposing)
+                {
+                    _photo?.Dispose();
+                    _photo = null;
+                }
+                base.Dispose(disposing);
+            }
         }
 
         private void RenderCart()

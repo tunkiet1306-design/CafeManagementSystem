@@ -101,6 +101,8 @@ builder.Services.AddSingleton<VnPayService>();
 builder.Services.AddSingleton<SePayService>();
 builder.Services.AddScoped<PaymentSettlementService>();
 builder.Services.AddHostedService<SePayPollingHostedService>();
+builder.Services.AddSingleton(new UdpDiscoveryRuntimeInfo { FallbackHttpPort = listenPort });
+builder.Services.AddHostedService<UdpDiscoveryHostedService>();
 
 // CORS: hỗ trợ cấu hình CorsSettings:AllowedOrigins hoặc cho phép kết nối từ WinForms / Web client
 var configuredOrigins = builder.Configuration.GetSection("CorsSettings:AllowedOrigins").Get<string[]>() ?? Array.Empty<string>();
@@ -150,6 +152,7 @@ if (enableApiDocs)
     app.MapScalarApiReference();
 }
 
+app.UseStaticFiles();
 app.UseCors();
 app.UseRateLimiter();
 app.UseAuthentication();
@@ -221,6 +224,8 @@ try
         await DatabaseInitializer.InitializeAndSeedAsync(db);
         Console.WriteLine("[STARTUP] Đã kiểm tra/khởi tạo schema & dữ liệu nền SQL Server thành công.");
     }
+
+    app.Services.GetRequiredService<VnPayService>().HydrateFromDatabase();
 
     var stuckTables = await db.Bans
         .Where(b => b.TrangThai == TableStatus.DangPhucVu &&

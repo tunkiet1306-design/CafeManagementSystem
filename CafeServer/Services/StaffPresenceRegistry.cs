@@ -103,6 +103,32 @@ namespace CafeServer.Services
             }
         }
 
+        public List<string> GetConnectionIds(int maNV)
+        {
+            if (maNV <= 0) return new List<string>();
+            lock (_sync)
+            {
+                return _staffConnections.TryGetValue(maNV, out var set)
+                    ? set.ToList()
+                    : new List<string>();
+            }
+        }
+
+        public List<string> RevokeAllConnections(int maNV)
+        {
+            if (maNV <= 0) return new List<string>();
+            lock (_sync)
+            {
+                if (_staffConnections.Remove(maNV, out var removedSet))
+                {
+                    foreach (var cid in removedSet)
+                        _connectionToStaff.Remove(cid);
+                    return removedSet.ToList();
+                }
+                return new List<string>();
+            }
+        }
+
         public bool IsOnline(int maNV)
         {
             lock (_sync)

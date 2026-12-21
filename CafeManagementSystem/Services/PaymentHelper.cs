@@ -32,7 +32,7 @@ namespace CafeManagementSystem.Services
             if (string.IsNullOrWhiteSpace(txnRef)) return;
             try
             {
-                await ApiService.PostAsync<object, string>($"api/payment/cancel-session/{Uri.EscapeDataString(txnRef)}", new { });
+                await ApiService.PostAsync<object, bool>($"api/payment/cancel-session/{Uri.EscapeDataString(txnRef)}", new { });
             }
             catch { }
         }

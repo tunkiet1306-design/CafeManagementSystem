@@ -1,6 +1,6 @@
 namespace CafeServer.Services
 {
-    // Dịch vụ nền tự động đối soát biến động số dư Sacombank qua SePay mỗi 2 giây khi có khách đang quét mã QR
+    // Dịch vụ nền tự động đối soát biến động số dư ngân hàng qua SePay khi có khách đang quét mã QR
     public class SePayPollingHostedService : BackgroundService
     {
         private readonly VnPayService _sessionStore;
@@ -48,16 +48,32 @@ namespace CafeServer.Services
 
                                     using var scope = _scopeFactory.CreateScope();
                                     var settlement = scope.ServiceProvider.GetRequiredService<PaymentSettlementService>();
-                                    var (_, res) = await settlement.SettlePendingSessionAsync(lockedSession, "VietQR", refNo);
+                                    var (statusCode, res) = await settlement.SettlePendingSessionAsync(lockedSession, "VietQR", refNo);
 
-                                    if (!res.Success)
+                                    if (!res.Success || res.Data == null)
                                     {
-                                        Console.WriteLine($"[SEPAY SETTLE ERROR] {res.Message}");
-                                        _sessionStore.RestorePendingSession(lockedSession);
+                                        Console.WriteLine($"[SEPAY SETTLE ERROR] HTTP {statusCode} | {lockedSession.TxnRef}: {res.Message}");
+                                        if (_sessionStore.ShouldRetrySettlement(statusCode, lockedSession))
+                                        {
+                                            _sessionStore.RestorePendingSession(lockedSession);
+                                        }
+                                        else
+                                        {
+                                            _sessionStore.MarkSessionFailed(lockedSession, res.Message);
+                                            _sePay.MarkTransactionConsumed(matched.Id);
+                                            var notifications = scope.ServiceProvider.GetRequiredService<NotificationStoreService>();
+                                            await notifications.SaveAsync(
+                                                "QuanLy",
+                                                "Cảnh báo đối soát VietQR",
+                                                $"Nhận được chuyển khoản +{matched.AmountIn:N0} đ (Mã {lockedSession.TxnRef}, Ref {refNo}) nhưng chốt hóa đơn không thành công: {res.Message}",
+                                                "Urgent",
+                                                "tables");
+                                        }
                                     }
                                     else
                                     {
                                         _sePay.MarkTransactionConsumed(matched.Id);
+                                        _sessionStore.MarkSessionCompleted(lockedSession.TxnRef, res.Data);
                                         Console.WriteLine($"[SEPAY SETTLED] {res.Message}");
                                     }
                                 }

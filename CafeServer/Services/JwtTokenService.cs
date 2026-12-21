@@ -15,7 +15,8 @@ namespace CafeServer.Services
         string FullName,
         int RoleId,
         string DeviceMode,
-        string ChallengeId);
+        string ChallengeId,
+        string? LivenessChallenge = null);
 
     public class JwtTokenService
     {
@@ -78,7 +79,12 @@ namespace CafeServer.Services
         /// Tạo token thử thách ngắn hạn (5 phút) chỉ dùng cho bước 2 xác thực khuôn mặt đăng nhập.
         /// Token này bị chặn hoàn toàn trên mọi API thông thường và SignalR Hub.
         /// </summary>
-        public (string Token, DateTime ExpiresAtUtc) GenerateFaceChallengeToken(int userId, string fullName, int roleId, string deviceMode)
+        public (string Token, DateTime ExpiresAtUtc) GenerateFaceChallengeToken(
+            int userId,
+            string fullName,
+            int roleId,
+            string deviceMode,
+            string? livenessChallenge = null)
         {
             DateTime now = DateTime.UtcNow;
             DateTime exp = now.AddMinutes(5);
@@ -93,6 +99,7 @@ namespace CafeServer.Services
                 device = deviceMode,
                 purpose = PurposeFaceLogin,
                 jti,
+                liveness = livenessChallenge ?? string.Empty,
                 iss = _issuer,
                 aud = _audience,
                 iat = new DateTimeOffset(now).ToUnixTimeSeconds(),
@@ -145,11 +152,14 @@ namespace CafeServer.Services
                 string role = root.TryGetProperty("role", out var roleEl) ? (roleEl.GetString() ?? "") : "";
                 string device = root.TryGetProperty("device", out var devEl) ? (devEl.GetString() ?? "") : "";
                 string jti = root.TryGetProperty("jti", out var jtiEl) ? (jtiEl.GetString() ?? "") : "";
+                string? liveness = root.TryGetProperty("liveness", out var livEl) && !string.IsNullOrWhiteSpace(livEl.GetString())
+                    ? livEl.GetString()
+                    : null;
 
                 if (!int.TryParse(sub, out int userId) || userId <= 0 || !int.TryParse(role, out int roleId))
                     return null;
 
-                return new FaceChallengePayload(userId, name, roleId, device, string.IsNullOrEmpty(jti) ? sub : jti);
+                return new FaceChallengePayload(userId, name, roleId, device, string.IsNullOrEmpty(jti) ? sub : jti, liveness);
             }
             catch
             {

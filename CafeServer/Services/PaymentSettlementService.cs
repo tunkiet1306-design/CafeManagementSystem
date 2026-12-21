@@ -416,6 +416,7 @@ namespace CafeServer.Services
                 TienKhachDua = tienKhachDua,
                 TienThoi = tienThoi,
                 PhuongThucTT = phuongThucTT,
+                BankName = string.Equals(phuongThucTT, "VietQR", StringComparison.OrdinalIgnoreCase) ? _sePay.BankCode : null,
                 MaGiaoDich = maGiaoDich,
                 DiemCongThem = diemCongThem,
                 TongDiemMoi = customer?.DiemTichLuy ?? 0,
@@ -435,7 +436,8 @@ namespace CafeServer.Services
         public async Task<(int StatusCode, ApiResponse<CheckoutResultDto> Response)> ExecuteSplitBillCheckoutAsync(
             SplitBillRequest req,
             string? txnRef = null,
-            decimal? expectedPaidAmount = null)
+            decimal? expectedPaidAmount = null,
+            int? verifiedStaffId = null)
         {
             if (req.Items == null || req.Items.Count == 0)
                 return (400, ApiResponse<CheckoutResultDto>.Fail("Vui lòng chọn ít nhất 1 món để tách thanh toán."));
@@ -554,13 +556,14 @@ namespace CafeServer.Services
                             .OrderBy(o => o.NgayLap)
                             .FirstOrDefault();
 
+                        int? effectiveMaNV = verifiedStaffId ?? req.MaNV;
                         var splitOrder = new HoaDon
                         {
                             NgayLap = !allSplitAlreadyBrewed && earliestBrewingOrder != null
                                 ? earliestBrewingOrder.NgayLap
                                 : DateTime.Now,
                             TongTien = splitTamTinh,
-                            MaNV = req.MaNV,
+                            MaNV = effectiveMaNV,
                             MaKH = customer?.MaKH,
                             MaBan = req.MaBan,
                             MaKM = km?.MaKM,
@@ -646,8 +649,8 @@ namespace CafeServer.Services
                         foreach (var bi in billItems)
                             bi.MaHD = splitOrder.MaHD;
 
-                        var thuNgan = req.MaNV.HasValue
-                            ? (await _db.NhanViens.FindAsync(req.MaNV.Value))?.HoTen ?? "Thu ngân"
+                        var thuNgan = effectiveMaNV.HasValue
+                            ? (await _db.NhanViens.FindAsync(effectiveMaNV.Value))?.HoTen ?? "Thu ngân"
                             : "Tự động (SePay VietQR)";
 
                         var receipt = new CheckoutResultDto
@@ -668,6 +671,7 @@ namespace CafeServer.Services
                             TienKhachDua = tienKhachDua,
                             TienThoi = tienThoi,
                             PhuongThucTT = phuongThucTT,
+                            BankName = string.Equals(phuongThucTT, "VietQR", StringComparison.OrdinalIgnoreCase) ? _sePay.BankCode : null,
                             MaGiaoDich = req.MaGiaoDich,
                             DiemCongThem = diemCongThem,
                             TongDiemMoi = customer?.DiemTichLuy ?? 0,
@@ -873,6 +877,7 @@ namespace CafeServer.Services
                 PaidOrderIds = paidOrderIds,
                 TongThanhToan = tongThanhToan,
                 PhuongThucTT = phuongThucTT,
+                BankName = string.Equals(phuongThucTT, "VietQR", StringComparison.OrdinalIgnoreCase) ? _sePay.BankCode : null,
                 MaGiaoDich = maGiaoDich,
                 TxnRef = txnRef,
                 TableReleased = tableReleased,
@@ -882,7 +887,7 @@ namespace CafeServer.Services
 
             await _hub.Clients.Group(SignalREvents.GroupQuanLy).SendAsync(SignalREvents.NotifyPaymentSuccess, payEvt);
             await _notifications.SaveAsync(
-                SignalREvents.GroupQuanLy,
+                "QuanLy",
                 "Thanh toán thành công",
                 payEvt.Message,
                 "Success",

@@ -70,6 +70,54 @@ namespace CafeManagementSystem.Services
             return ApiResponse<T>.Fail($"Không thể kết nối tới Server ({AppSession.ServerUrl}): {ex.Message}");
         }
 
+        public static async Task<(bool Healthy, string Message)> CheckHealthAsync(string? overrideBaseUrl = null)
+        {
+            var (healthy, message, _) = await CheckHealthWithLatencyAsync(overrideBaseUrl);
+            return (healthy, message);
+        }
+
+        public static async Task<(bool Healthy, string Message, double RttMs)> CheckHealthWithLatencyAsync(string? overrideBaseUrl = null)
+        {
+            var sw = System.Diagnostics.Stopwatch.StartNew();
+            try
+            {
+                string baseUrl = string.IsNullOrWhiteSpace(overrideBaseUrl) ? AppSession.ServerUrl : overrideBaseUrl;
+                string url = $"{baseUrl.TrimEnd('/')}/health";
+                using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+                using var req = new HttpRequestMessage(HttpMethod.Get, url);
+                req.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
+                using var resp = await _http.SendAsync(req, cts.Token);
+                sw.Stop();
+                double rttMs = Math.Round(sw.Elapsed.TotalMilliseconds, 1);
+
+                if (!resp.IsSuccessStatusCode)
+                    return (false, $"Máy chủ phản hồi lỗi (HTTP {(int)resp.StatusCode}).", rttMs);
+
+                string raw = await resp.Content.ReadAsStringAsync(cts.Token);
+                if (!string.IsNullOrWhiteSpace(raw))
+                {
+                    using var doc = JsonDocument.Parse(raw);
+                    if (doc.RootElement.TryGetProperty("status", out var st)
+                        && !string.Equals(st.GetString(), "Healthy", StringComparison.OrdinalIgnoreCase))
+                    {
+                        return (false, "Máy chủ chưa sẵn sàng (Unhealthy).", rttMs);
+                    }
+                }
+
+                return (true, $"Kết nối máy chủ & cơ sở dữ liệu thành công ({rttMs:0.#} ms)!", rttMs);
+            }
+            catch (TaskCanceledException)
+            {
+                sw.Stop();
+                return (false, "Hết thời gian chờ kết nối máy chủ.", Math.Round(sw.Elapsed.TotalMilliseconds, 1));
+            }
+            catch (Exception ex)
+            {
+                sw.Stop();
+                return (false, $"Không thể kết nối máy chủ: {ex.Message}", Math.Round(sw.Elapsed.TotalMilliseconds, 1));
+            }
+        }
+
         public static async Task<ApiResponse<T>> GetAsync<T>(string endpoint)
         {
             try

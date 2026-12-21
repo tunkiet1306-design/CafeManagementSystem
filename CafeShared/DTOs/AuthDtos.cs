@@ -4,6 +4,52 @@ using System.Text;
 
 namespace CafeShared.DTOs
 {
+    public static class LivenessChallenges
+    {
+        public const string TurnLeft = "TURN_LEFT";
+        public const string TurnRight = "TURN_RIGHT";
+        public const string TiltHead = "TILT_HEAD";
+
+        public static readonly string[] All = { TurnLeft, TurnRight, TiltHead };
+
+        public static string PickRandom()
+            => All[Random.Shared.Next(All.Length)];
+
+        public static bool IsValid(string? code)
+            => !string.IsNullOrWhiteSpace(code) &&
+               All.Any(c => c.Equals(code.Trim(), StringComparison.OrdinalIgnoreCase));
+
+        public static string Normalize(string? code)
+        {
+            if (string.IsNullOrWhiteSpace(code)) return TurnLeft;
+            string upper = code.Trim().ToUpperInvariant();
+            return All.Contains(upper) ? upper : TurnLeft;
+        }
+
+        public static string GetInstruction(string? code) => Normalize(code) switch
+        {
+            TurnLeft => "Xoay đầu nhẹ sang TRÁI",
+            TurnRight => "Xoay đầu nhẹ sang PHẢI",
+            TiltHead => "Nghiêng đầu nhẹ sang một bên",
+            _ => "Xoay đầu nhẹ sang TRÁI"
+        };
+
+        public static string GetDirectionArrow(string? code) => Normalize(code) switch
+        {
+            TurnLeft => "⬅",
+            TurnRight => "➡",
+            TiltHead => "↻",
+            _ => "⬅"
+        };
+    }
+
+    public class LivenessChallengeDto
+    {
+        public bool RequireLivenessForWebcam { get; set; }
+        public string Challenge { get; set; } = LivenessChallenges.TurnLeft;
+        public string Instruction { get; set; } = LivenessChallenges.GetInstruction(LivenessChallenges.TurnLeft);
+    }
+
     public static class DeviceModes
     {
         public const string Auto = "Auto";
@@ -39,12 +85,17 @@ namespace CafeShared.DTOs
         public bool RequiresFaceVerification { get; set; }
         public bool HasRegisteredFace { get; set; }
         public bool IsFirstTimeAdminEnroll { get; set; }
+        public bool AllowPhotoUploadFallback { get; set; }
+        public bool RequireLivenessForWebcam { get; set; }
+        public string? LivenessChallenge { get; set; }
+        public string? LivenessInstruction { get; set; }
         public string? FaceChallengeToken { get; set; }
         public bool IsAlreadyInShift { get; set; }
         public string? SuggestedShiftName { get; set; }
         public bool AutoCheckedIn { get; set; }
         public string? AutoCheckInMessage { get; set; }
         public double? FaceSimilarityScore { get; set; }
+        public bool LivenessVerified { get; set; }
         public ShiftAttendanceDto? ActiveShift { get; set; }
     }
 
@@ -52,6 +103,8 @@ namespace CafeShared.DTOs
     {
         public string FaceChallengeToken { get; set; } = string.Empty;
         public string? AnhKhuonMatBase64 { get; set; }
+        public List<string>? LivenessFramesBase64 { get; set; }
+        public string? LivenessChallenge { get; set; }
         public string PhotoSource { get; set; } = "Webcam"; // "Webcam" | "Upload"
         public string? TenCa { get; set; }
     }

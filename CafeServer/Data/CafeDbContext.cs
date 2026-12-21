@@ -30,6 +30,8 @@ namespace CafeServer.Data
         public DbSet<ThongBao> ThongBaos => Set<ThongBao>();
         public DbSet<ThongBaoTrangThaiUser> ThongBaoTrangThaiUsers => Set<ThongBaoTrangThaiUser>();
         public DbSet<ThongBaoDaDoc> ThongBaoDaDocs => Set<ThongBaoDaDoc>();
+        public DbSet<PhienThanhToanQr> PhienThanhToanQrs => Set<PhienThanhToanQr>();
+        public DbSet<GiaoCaDoiSoat> GiaoCaDoiSoats => Set<GiaoCaDoiSoat>();
         protected override void OnModelCreating(ModelBuilder modelBuilder)
         {
             modelBuilder.Entity<CongThucDinhLuong>()

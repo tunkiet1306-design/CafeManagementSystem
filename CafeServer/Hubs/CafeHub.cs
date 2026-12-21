@@ -1,4 +1,5 @@
 ﻿using CafeServer.Data;
+using CafeServer.Models;
 using CafeServer.Services;
 using CafeShared.Constants;
 using CafeShared.DTOs;
@@ -6,6 +7,7 @@ using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.SignalR;
 using Microsoft.EntityFrameworkCore;
 using System.Collections.Concurrent;
+using System.Data;
 
 namespace CafeServer.Hubs
 {
@@ -15,9 +17,22 @@ namespace CafeServer.Hubs
         // Lưu ánh xạ ConnectionId -> MaBan để phát hiện Client 1 tắt ngang hoặc rớt mạng
         private static readonly ConcurrentDictionary<string, int> _connectionTables = new();
         private static readonly ConcurrentDictionary<int, CancellationTokenSource> _pendingReleaseTimers = new();
+        private static readonly ConcurrentDictionary<string, Action> _connectionAborters = new();
         private readonly IServiceScopeFactory _scopeFactory;
         private readonly TableSessionRegistry _tableSessions;
         private readonly StaffPresenceRegistry _staffPresence;
+
+        public static void AbortConnections(IEnumerable<string> connectionIds)
+        {
+            foreach (string cid in connectionIds)
+            {
+                if (_connectionAborters.TryRemove(cid, out var abort))
+                {
+                    try { abort(); }
+                    catch { }
+                }
+            }
+        }
 
         public static bool HasActiveConnectionOnTable(int maBan)
             => _connectionTables.Values.Contains(maBan);
@@ -106,23 +121,55 @@ namespace CafeServer.Hubs
 
                 using var scope = _scopeFactory.CreateScope();
                 var db = scope.ServiceProvider.GetRequiredService<CafeDbContext>();
-                if (await _tableSessions.HasDifferentOwnerAsync(db, maBan, callerId.Value))
-                    throw new HubException("Bàn này đang phục vụ khách hàng khác.");
+                Ban? transitionedTable = null;
 
-                var table = await db.Bans.FindAsync(maBan);
-                if (table == null)
-                    throw new HubException("Không tìm thấy bàn.");
+                var strategy = db.Database.CreateExecutionStrategy();
+                await strategy.ExecuteAsync(async () =>
+                {
+                    db.ChangeTracker.Clear();
+                    transitionedTable = null;
+                    await using var tx = await db.Database.BeginTransactionAsync(IsolationLevel.ReadCommitted);
+                    try
+                    {
+                        var table = await db.Bans
+                            .FromSqlInterpolated($"SELECT * FROM BAN WITH (UPDLOCK, ROWLOCK) WHERE MaBan = {maBan}")
+                            .FirstOrDefaultAsync();
+                        if (table == null)
+                        {
+                            await tx.RollbackAsync();
+                            throw new HubException("Không tìm thấy bàn.");
+                        }
+
+                        if (await _tableSessions.HasDifferentOwnerAsync(db, maBan, callerId.Value))
+                        {
+                            await tx.RollbackAsync();
+                            throw new HubException("Bàn này đang phục vụ khách hàng khác.");
+                        }
+
+                        if (table.TrangThai == TableStatus.Trong)
+                        {
+                            table.TrangThai = TableStatus.DangPhucVu;
+                            await db.SaveChangesAsync();
+                            transitionedTable = table;
+                        }
+
+                        await tx.CommitAsync();
+                    }
+                    catch
+                    {
+                        await tx.RollbackAsync();
+                        throw;
+                    }
+                });
 
                 _tableSessions.SetOwner(maBan, callerId.Value, preserveExistingStart: true);
-                if (table.TrangThai == TableStatus.Trong)
+                if (transitionedTable != null)
                 {
-                    table.TrangThai = TableStatus.DangPhucVu;
-                    await db.SaveChangesAsync();
                     await Clients.All.SendAsync(SignalREvents.UpdateTableStatus, new TableStatusChangedEvent
                     {
-                        MaBan = table.MaBan,
-                        TenBan = table.TenBan,
-                        TrangThai = table.TrangThai
+                        MaBan = transitionedTable.MaBan,
+                        TenBan = transitionedTable.TenBan,
+                        TrangThai = transitionedTable.TrangThai
                     });
                 }
             }
@@ -147,6 +194,7 @@ namespace CafeServer.Hubs
         public override async Task OnConnectedAsync()
         {
             Console.WriteLine($"[SignalR] Client kết nối: {Context.ConnectionId}");
+            _connectionAborters[Context.ConnectionId] = Context.Abort;
 
             if (CallerClaimsHelper.IsStaff(Context.User) && CallerClaimsHelper.GetUserId(Context.User) is int maNV)
             {
@@ -167,6 +215,7 @@ namespace CafeServer.Hubs
         public override async Task OnDisconnectedAsync(Exception? exception)
         {
             Console.WriteLine($"[SignalR] Client ngắt kết nối: {Context.ConnectionId}");
+            _connectionAborters.TryRemove(Context.ConnectionId, out _);
 
             if (_staffPresence.MarkDisconnected(Context.ConnectionId, out int disconnectedStaffId))
             {
@@ -192,29 +241,53 @@ namespace CafeServer.Hubs
                         var db = scope.ServiceProvider.GetRequiredService<CafeDbContext>();
                         var hubContext = scope.ServiceProvider.GetRequiredService<IHubContext<CafeHub>>();
 
-                        var table = await db.Bans.FindAsync(maBan);
-                        if (table != null && table.TrangThai == TableStatus.DangPhucVu)
+                        Ban? releasedTable = null;
+                        var strategy = db.Database.CreateExecutionStrategy();
+                        await strategy.ExecuteAsync(async () =>
                         {
-                            bool hasActiveOrder = await db.HoaDons.AnyAsync(h =>
-                                h.MaBan == maBan &&
-                                h.TrangThaiDon != OrderStatus.DaThanhToan &&
-                                h.TrangThaiDon != OrderStatus.DaHuy);
-
-                            if (!hasActiveOrder && !HasActiveConnectionOnTable(maBan))
+                            db.ChangeTracker.Clear();
+                            releasedTable = null;
+                            await using var tx = await db.Database.BeginTransactionAsync(IsolationLevel.ReadCommitted);
+                            try
                             {
-                                table.TrangThai = TableStatus.Trong;
-                                await db.SaveChangesAsync();
-                                _tableSessions.RemoveTable(maBan);
-
-                                await hubContext.Clients.All.SendAsync(SignalREvents.UpdateTableStatus, new TableStatusChangedEvent
+                                var table = await db.Bans
+                                    .FromSqlInterpolated($"SELECT * FROM BAN WITH (UPDLOCK, ROWLOCK) WHERE MaBan = {maBan}")
+                                    .FirstOrDefaultAsync();
+                                if (table != null && table.TrangThai == TableStatus.DangPhucVu)
                                 {
-                                    MaBan = table.MaBan,
-                                    TenBan = table.TenBan,
-                                    TrangThai = table.TrangThai
-                                });
+                                    bool hasActiveOrder = await db.HoaDons.AnyAsync(h =>
+                                        h.MaBan == maBan &&
+                                        h.TrangThaiDon != OrderStatus.DaThanhToan &&
+                                        h.TrangThaiDon != OrderStatus.DaHuy);
 
-                                Console.WriteLine($"[SignalR] Tự động giải phóng {table.TenBan} sau 15s grace period (chưa có đơn).");
+                                    if (!hasActiveOrder && !HasActiveConnectionOnTable(maBan))
+                                    {
+                                        table.TrangThai = TableStatus.Trong;
+                                        await db.SaveChangesAsync();
+                                        releasedTable = table;
+                                    }
+                                }
+                                await tx.CommitAsync();
                             }
+                            catch
+                            {
+                                await tx.RollbackAsync();
+                                throw;
+                            }
+                        });
+
+                        if (releasedTable != null)
+                        {
+                            _tableSessions.RemoveTable(maBan);
+
+                            await hubContext.Clients.All.SendAsync(SignalREvents.UpdateTableStatus, new TableStatusChangedEvent
+                            {
+                                MaBan = releasedTable.MaBan,
+                                TenBan = releasedTable.TenBan,
+                                TrangThai = releasedTable.TrangThai
+                            });
+
+                            Console.WriteLine($"[SignalR] Tự động giải phóng {releasedTable.TenBan} sau 15s grace period (chưa có đơn).");
                         }
                     }
                     catch (OperationCanceledException)
@@ -248,8 +321,9 @@ namespace CafeServer.Hubs
                 var nv = await db.NhanViens.AsNoTracking().FirstOrDefaultAsync(x => x.MaNV == maNV);
                 if (nv == null) return;
 
+                DateTime today = DateTime.Today;
                 bool isInShift = await db.ChamCongCas.AsNoTracking()
-                    .AnyAsync(c => c.MaNV == maNV && c.ThoiGianCheckOut == null);
+                    .AnyAsync(c => c.MaNV == maNV && c.ThoiGianCheckOut == null && c.NgayLam >= today);
 
                 await hubContext.Clients.Group(SignalREvents.GroupQuanLy).SendAsync(SignalREvents.StaffStatusChanged, new StaffStatusChangedEvent
                 {

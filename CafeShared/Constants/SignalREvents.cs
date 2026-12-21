@@ -29,6 +29,7 @@ namespace CafeShared.Constants
         public const string NotifyTableSessionEnded = "NotifyTableSessionEnded";
         public const string NotifyTableTransferred = "NotifyTableTransferred";
         public const string StaffStatusChanged = "StaffStatusChanged";
+        public const string ForceLogout = "ForceLogout";
     }
 
     public static class ShiftSchedules

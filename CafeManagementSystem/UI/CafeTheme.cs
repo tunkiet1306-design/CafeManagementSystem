@@ -77,7 +77,9 @@ namespace CafeManagementSystem.UI
             Box,
             Tag,
             Users,
-            Chart
+            Chart,
+            Network,
+            Wallet
         }
 
         public static (Color Back, Color Fore, Color Border) GetSemanticColors(SemanticTone tone) => tone switch
@@ -299,6 +301,19 @@ namespace CafeManagementSystem.UI
                     g.DrawLine(pen, P(7.5f, 19f), P(7.5f, 13f));
                     g.DrawLine(pen, P(12f, 19f), P(12f, 8f));
                     g.DrawLine(pen, P(16.5f, 19f), P(16.5f, 5f));
+                    break;
+
+                case CafeIconKind.Network:
+                    g.DrawArc(pen, R(3f, 5f, 18f, 18f), 225, 90);
+                    g.DrawArc(pen, R(6.5f, 9f, 11f, 11f), 225, 90);
+                    g.DrawEllipse(pen, R(10.5f, 15.5f, 3f, 3f));
+                    break;
+
+                case CafeIconKind.Wallet:
+                    g.DrawRectangle(pen, ox + 3.5f * u, oy + 6f * u, 17f * u, 13f * u);
+                    g.DrawLine(pen, P(3.5f, 9.5f), P(20.5f, 9.5f));
+                    g.DrawRectangle(pen, ox + 14.5f * u, oy + 12f * u, 6f * u, 4f * u);
+                    g.DrawEllipse(pen, R(16f, 13.3f, 1.4f, 1.4f));
                     break;
             }
         }

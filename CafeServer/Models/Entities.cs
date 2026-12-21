@@ -131,6 +131,8 @@ namespace CafeServer.Models
         public string DonViTinh { get; set; } = string.Empty;
         [Column(TypeName = "decimal(18,2)")] public decimal SoLuongTon { get; set; }
         [Column(TypeName = "decimal(18,2)")] public decimal MucToiThieu { get; set; }
+        public string? NhaCungCap { get; set; }
+        [Column(TypeName = "decimal(18,2)")] public decimal DonGiaNhap { get; set; }
     }
 
     [Table("MONAN")]
@@ -189,6 +191,8 @@ namespace CafeServer.Models
         public DateTime NgayLap { get; set; } = DateTime.Now;
         public string LoaiPhieu { get; set; } = "Nhap";
         [Column(TypeName = "decimal(18,2)")] public decimal SoLuong { get; set; }
+        [Column(TypeName = "decimal(18,2)")] public decimal DonGiaNhap { get; set; }
+        [Column(TypeName = "decimal(18,2)")] public decimal ThanhTien { get; set; }
         public string? GhiChu { get; set; }
         public int MaNV { get; set; }
         public int MaNL { get; set; }
@@ -294,5 +298,60 @@ namespace CafeServer.Models
         public string UserType { get; set; } = "Staff"; // Staff | Customer
         public int UserId { get; set; }
         public int MaTB { get; set; }
+    }
+
+    [Table("PHIEN_THANHTOAN_QR")]
+    public class PhienThanhToanQr
+    {
+        [Key]
+        public string TxnRef { get; set; } = string.Empty;
+        public string Provider { get; set; } = "SePay";
+        public int? MaBan { get; set; }
+        public int? TargetOrderId { get; set; }
+        public int? MaNV { get; set; }
+        public int? CreatedByCustomerId { get; set; }
+        public string? MaKM { get; set; }
+        public int DiemSuDung { get; set; }
+        [Column(TypeName = "decimal(18,2)")] public decimal ExpectedAmount { get; set; }
+        public string? OrderIdsJson { get; set; }
+        public string? SplitItemsJson { get; set; }
+        public string Status { get; set; } = "Pending"; // Pending | Processing | Completed | Failed | Cancelled
+        public int RetryCount { get; set; }
+        public string? LastError { get; set; }
+        public string? ReceiptJson { get; set; }
+        public DateTime CreatedAt { get; set; } = DateTime.Now;
+        public DateTime UpdatedAt { get; set; } = DateTime.Now;
+    }
+
+    [Table("GIAOCA_DOISOAT")]
+    public class GiaoCaDoiSoat
+    {
+        [Key] public int MaGiaoCa { get; set; }
+        public int? MaChamCong { get; set; }
+        public int MaNV { get; set; }
+        public string TenCa { get; set; } = "Ca Sáng";
+        public DateTime ThoiGianMo { get; set; } = DateTime.Now;
+        public DateTime? ThoiGianDong { get; set; }
+
+        [Column(TypeName = "decimal(18,2)")] public decimal QuyDauCa { get; set; }
+        [Column(TypeName = "decimal(18,2)")] public decimal DoanhThuTienMat { get; set; }
+        [Column(TypeName = "decimal(18,2)")] public decimal DoanhThuVietQR { get; set; }
+        [Column(TypeName = "decimal(18,2)")] public decimal DoanhThuVnPay { get; set; }
+        [Column(TypeName = "decimal(18,2)")] public decimal TongDoanhThu { get; set; }
+        [Column(TypeName = "decimal(18,2)")] public decimal TongGiamGia { get; set; }
+
+        public int SoDonDaThanhToan { get; set; }
+        public int SoDonHuy { get; set; }
+
+        [Column(TypeName = "decimal(18,2)")] public decimal TienMatKyVong { get; set; }
+        [Column(TypeName = "decimal(18,2)")] public decimal? TienMatThucTe { get; set; }
+        [Column(TypeName = "decimal(18,2)")] public decimal? ChenhLech { get; set; }
+
+        public string TrangThai { get; set; } = "DangMo"; // DangMo | DaChot
+        public string? GhiChu { get; set; }
+        public string? NguoiNhanCa { get; set; }
+
+        [ForeignKey("MaNV")] public NhanVien? NhanVien { get; set; }
+        [ForeignKey("MaChamCong")] public ChamCongCa? ChamCongCa { get; set; }
     }
 }

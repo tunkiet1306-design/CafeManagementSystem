@@ -33,6 +33,7 @@ namespace CafeManagementSystem.Forms.Kds
         private StaffCurrentShiftDto? _shiftState;
         private bool _soundEnabled = true;
         private int _completedSessionCount = 0;
+        private bool _sessionRevokedHandled;
 
         public FrmKdsMain(bool openedFromManager = false)
         {
@@ -61,6 +62,7 @@ namespace CafeManagementSystem.Forms.Kds
             SignalRService.OnOrderStatusChanged += HandleOrderStatusChanged;
             SignalRService.OnTableTransferred += HandleTableTransferred;
             SignalRService.OnConnectionStateChanged += HandleConnectionChanged;
+            SignalRService.OnSessionRevoked += HandleSessionRevoked;
             NotificationService.OnNotificationsChanged += HandleNotificationsChanged;
 
             FormClosed += (s, e) =>
@@ -70,6 +72,7 @@ namespace CafeManagementSystem.Forms.Kds
                 SignalRService.OnOrderStatusChanged -= HandleOrderStatusChanged;
                 SignalRService.OnTableTransferred -= HandleTableTransferred;
                 SignalRService.OnConnectionStateChanged -= HandleConnectionChanged;
+                SignalRService.OnSessionRevoked -= HandleSessionRevoked;
                 NotificationService.OnNotificationsChanged -= HandleNotificationsChanged;
                 _waitTimer?.Stop();
                 _waitTimer?.Dispose();
@@ -999,9 +1002,9 @@ namespace CafeManagementSystem.Forms.Kds
                     $"Xác nhận báo hết món '{selectedTenMon}'?\n\n" +
                     "Hệ thống sẽ:\n" +
                     "• Cập nhật thực đơn sang Hết hàng (ẩn khỏi máy Khách)\n" +
-                    "• TỰ ĐỘNG HỦY các đơn Chờ duyệt / Đang pha chế chứa món này & hoàn kho nguyên liệu\n" +
-                    "• Gửi thông báo tức thì tới Quầy Quản lý & Khách hàng.",
-                    "Xác nhận báo hết món & tự động hủy",
+                    "• Gỡ món hết khỏi các đơn nhiều món (chỉ hủy hẳn nếu đơn chỉ có món này) & hoàn kho chính xác\n" +
+                    "• Cảnh báo khẩn tới Quầy nếu có đơn đã thanh toán đang chờ pha chế chứa món này.",
+                    "Xác nhận báo hết món",
                     MessageBoxButtons.YesNo,
                     MessageBoxIcon.Warning);
                 if (confirm != DialogResult.Yes) return;
@@ -1038,6 +1041,25 @@ namespace CafeManagementSystem.Forms.Kds
                 if (!btnOut.IsDisposed)
                     btnOut.Enabled = true;
             }
+        }
+
+        private void HandleSessionRevoked(SessionRevokedEvent evt)
+        {
+            if (IsDisposed || !IsHandleCreated || _sessionRevokedHandled) return;
+            if (AppSession.CurrentUser?.UserId != evt.MaNV) return;
+            _sessionRevokedHandled = true;
+
+            BeginInvoke(async () =>
+            {
+                if (IsDisposed) return;
+                if (!_openedFromManager)
+                    await SignalRService.DisconnectAsync();
+                string msg = string.IsNullOrWhiteSpace(evt.Reason)
+                    ? "Phiên làm việc của bạn đã bị thu hồi. Vui lòng đăng nhập lại."
+                    : evt.Reason;
+                MessageBox.Show(this, msg, "Phiên làm việc đã kết thúc", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                if (!IsDisposed) Close();
+            });
         }
 
         private void HandleConnectionChanged(bool connected, string msg)
@@ -1120,7 +1142,7 @@ namespace CafeManagementSystem.Forms.Kds
 
                 var lbl = new Label
                 {
-                    Text = "Chọn món hết hàng (hệ thống sẽ tự động hủy các đơn chưa xong chứa món này & hoàn kho):",
+                    Text = "Chọn món hết hàng (hệ thống sẽ gỡ món hết khỏi đơn nhiều món, chỉ hủy đơn nếu chỉ có món này & cảnh báo đơn đã thanh toán):",
                     Font = CafeTheme.FontBodyBold(9.2f),
                     ForeColor = CafeTheme.TextPrimary,
                     Location = new Point(20, 14),

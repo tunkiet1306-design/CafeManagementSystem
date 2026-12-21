@@ -1,3 +1,4 @@
+using CafeShared.DTOs;
 using FaceAiSharp;
 using Microsoft.ML.OnnxRuntime;
 using OnnxSessionOptions = Microsoft.ML.OnnxRuntime.SessionOptions;
@@ -5,26 +6,73 @@ using SixLabors.ImageSharp;
 using SixLabors.ImageSharp.Formats.Jpeg;
 using SixLabors.ImageSharp.PixelFormats;
 using SixLabors.ImageSharp.Processing;
+using System.Collections.Concurrent;
+using System.Security.Cryptography;
 
 namespace CafeServer.Services
 {
+    public sealed record FacePoseGeometry(
+        float YawRatio,
+        float RollDeg,
+        float PitchRatio,
+        float InterOcularDistPx,
+        float FaceCenterXNorm,
+        float FaceCenterYNorm,
+        float FaceAreaRatio);
+
     public sealed record FaceExtractionResult(
         bool Success,
         float[]? Embedding,
         byte[]? EmbeddingBytes,
         float DetectionConfidence,
         string? CroppedPortraitBase64,
-        string? ErrorMessage)
+        string? ErrorMessage,
+        FacePoseGeometry? Pose = null)
     {
         public static FaceExtractionResult Fail(string message)
-            => new(false, null, null, 0f, null, message);
+            => new(false, null, null, 0f, null, message, null);
 
         public static FaceExtractionResult Ok(
             float[] embedding,
             byte[] embeddingBytes,
             float confidence,
-            string croppedPortraitBase64)
-            => new(true, embedding, embeddingBytes, confidence, croppedPortraitBase64, null);
+            string croppedPortraitBase64,
+            FacePoseGeometry? pose = null)
+            => new(true, embedding, embeddingBytes, confidence, croppedPortraitBase64, null, pose);
+    }
+
+    public sealed record ActiveLivenessResult(
+        bool Success,
+        FaceExtractionResult? PrimaryExtraction,
+        string ChallengeCode,
+        float ObservedDeltaYaw,
+        float ObservedDeltaRollDeg,
+        float MinInterFrameSimilarity,
+        double MaxPixelDiff,
+        int FramesAnalyzed,
+        string? SummaryText,
+        string? ErrorMessage)
+    {
+        public static ActiveLivenessResult Fail(
+            string challengeCode,
+            string message,
+            float deltaYaw = 0f,
+            float deltaRollDeg = 0f,
+            float minSim = 0f,
+            double maxPixelDiff = 0.0,
+            int frames = 0)
+            => new(false, null, challengeCode, deltaYaw, deltaRollDeg, minSim, maxPixelDiff, frames, null, message);
+
+        public static ActiveLivenessResult Ok(
+            FaceExtractionResult primary,
+            string challengeCode,
+            float deltaYaw,
+            float deltaRollDeg,
+            float minSim,
+            double maxPixelDiff,
+            int frames,
+            string summary)
+            => new(true, primary, challengeCode, deltaYaw, deltaRollDeg, minSim, maxPixelDiff, frames, summary, null);
     }
 
     public sealed record ProfileMatchResult(
@@ -49,7 +97,7 @@ namespace CafeServer.Services
         public const int MaxSamplesPerStaff = 5;
         public const int MaxBase64PhotoLength = 900_000; // ~675KB JPEG/PNG (đủ nét cho ảnh tải lên từ điện thoại)
 
-        private const int MaxInferenceDimension = 1280;
+        private const int MaxInferenceDimension = 960;
         private const int MinImageDimension = 80;
         private const int MaxImageDimension = 6000;
         private const float MinFacePixelSize = 48f;
@@ -57,12 +105,19 @@ namespace CafeServer.Services
         private const double MinSharpnessLaplacianVar = 1.5;
 
         private readonly SemaphoreSlim _inferenceLock = new(1, 1);
+        private readonly ConcurrentDictionary<int, (string Challenge, DateTime ExpiresUtc)> _shiftChallenges = new();
         private OnnxSessionOptions? _detectorSessionOptions;
         private OnnxSessionOptions? _embedderSessionOptions;
         private IFaceDetectorWithLandmarks? _detector;
         private IFaceEmbeddingsGenerator? _embedder;
         private bool _disposed;
 
+        public bool IsEnabled { get; private set; }
+        public bool AllowUploadForAllStaff { get; private set; }
+        public bool RequireLiveness { get; private set; }
+        public float LivenessMinYawDelta { get; }
+        public float LivenessMinRollDeltaDeg { get; }
+        public float LivenessMinSamePersonSim { get; }
         public float MatchThreshold { get; }
         public float DuplicateAccountThreshold { get; }
         public float SamePersonEnrollThreshold { get; }
@@ -73,12 +128,125 @@ namespace CafeServer.Services
         public FaceRecognitionService(IConfiguration configuration)
         {
             var section = configuration.GetSection("FaceVerificationSettings");
+            IsEnabled = section.GetValue("Enabled", true);
+            AllowUploadForAllStaff = section.GetValue("AllowUploadForAllStaff", false);
+            RequireLiveness = section.GetValue("RequireLiveness", true);
+            LivenessMinYawDelta = Math.Clamp(section.GetValue("LivenessMinYawDelta", 0.065f), 0.03f, 0.25f);
+            LivenessMinRollDeltaDeg = Math.Clamp(section.GetValue("LivenessMinRollDeltaDeg", 7.5f), 4.0f, 25.0f);
+            LivenessMinSamePersonSim = Math.Clamp(section.GetValue("LivenessMinSamePersonSim", 0.38f), 0.25f, 0.70f);
             MatchThreshold = Math.Clamp(section.GetValue("MatchThreshold", 0.48f), 0.35f, 0.85f);
             DuplicateAccountThreshold = Math.Clamp(section.GetValue("DuplicateAccountThreshold", 0.50f), 0.38f, 0.85f);
             SamePersonEnrollThreshold = Math.Clamp(section.GetValue("SamePersonEnrollThreshold", 0.42f), 0.32f, 0.80f);
             MinDetectionConfidence = Math.Clamp(section.GetValue("MinDetectionConfidence", 0.65f), 0.45f, 0.95f);
             MultiFaceDetectionConfidence = Math.Clamp(section.GetValue("MultiFaceDetectionConfidence", 0.55f), 0.40f, 0.90f);
             MinFaceSizeRatio = Math.Clamp(section.GetValue("MinFaceSizeRatio", 0.05f), 0.03f, 0.40f);
+        }
+
+        public void SetRuntimePolicy(bool? enabled = null, bool? allowUploadForAllStaff = null, bool? requireLiveness = null)
+        {
+            if (enabled.HasValue) IsEnabled = enabled.Value;
+            if (allowUploadForAllStaff.HasValue) AllowUploadForAllStaff = allowUploadForAllStaff.Value;
+            if (requireLiveness.HasValue) RequireLiveness = requireLiveness.Value;
+        }
+
+        public string IssueShiftLivenessChallenge(int maNV)
+        {
+            PruneShiftChallenges();
+            string challenge = LivenessChallenges.PickRandom();
+            _shiftChallenges[maNV] = (challenge, DateTime.UtcNow.AddMinutes(10));
+            return challenge;
+        }
+
+        public string? ResolveShiftLivenessChallenge(int maNV, string? clientChallenge)
+        {
+            PruneShiftChallenges();
+            if (_shiftChallenges.TryGetValue(maNV, out var entry) && entry.ExpiresUtc > DateTime.UtcNow)
+                return entry.Challenge;
+
+            return LivenessChallenges.IsValid(clientChallenge)
+                ? LivenessChallenges.Normalize(clientChallenge)
+                : null;
+        }
+
+        public void ConsumeShiftLivenessChallenge(int maNV)
+        {
+            _shiftChallenges.TryRemove(maNV, out _);
+        }
+
+        private void PruneShiftChallenges()
+        {
+            if (_shiftChallenges.Count <= 200) return;
+            DateTime nowUtc = DateTime.UtcNow;
+            foreach (var kv in _shiftChallenges)
+            {
+                if (kv.Value.ExpiresUtc <= nowUtc)
+                    _shiftChallenges.TryRemove(kv.Key, out _);
+            }
+        }
+
+        public static bool ValidateLivenessFrameSet(
+            string? primaryBase64,
+            IReadOnlyList<string>? livenessFramesBase64,
+            out string normalizedPrimary,
+            out List<byte[]> frameBytesList,
+            out string? errorMessage)
+        {
+            normalizedPrimary = string.Empty;
+            frameBytesList = new List<byte[]>();
+
+            var rawFrames = new List<string>();
+            if (livenessFramesBase64 != null)
+            {
+                foreach (var f in livenessFramesBase64)
+                {
+                    if (!string.IsNullOrWhiteSpace(f))
+                        rawFrames.Add(f.Trim());
+                }
+            }
+
+            if (!string.IsNullOrWhiteSpace(primaryBase64))
+            {
+                string trimmedPrimary = primaryBase64.Trim();
+                if (rawFrames.Count == 0 || !string.Equals(rawFrames[0], trimmedPrimary, StringComparison.Ordinal))
+                {
+                    rawFrames.Insert(0, trimmedPrimary);
+                }
+            }
+
+            if (rawFrames.Count < 2)
+            {
+                errorMessage = "Xác thực chống giả mạo (Active Liveness) yêu cầu tối thiểu 2–3 khung hình cử động trực tiếp từ webcam.";
+                return false;
+            }
+
+            if (rawFrames.Count > 4)
+            {
+                rawFrames = rawFrames.Take(4).ToList();
+            }
+
+            var seenHashes = new HashSet<string>(StringComparer.Ordinal);
+            for (int i = 0; i < rawFrames.Count; i++)
+            {
+                if (!ValidatePhotoBase64(rawFrames[i], out string norm, out byte[] bytes, out string? frameErr))
+                {
+                    errorMessage = $"Khung hình Liveness #{i + 1} không hợp lệ: {frameErr}";
+                    return false;
+                }
+
+                if (i == 0) normalizedPrimary = norm;
+
+                string sha = Convert.ToHexString(SHA256.HashData(bytes));
+                if (!seenHashes.Add(sha))
+                {
+                    errorMessage = "Phát hiện khung hình tĩnh bị lặp lại giống hệt nhau (nghi ngờ giả mạo bằng ảnh tĩnh). Vui lòng quay trực tiếp trước webcam và thực hiện cử động theo hướng dẫn!";
+                    return false;
+                }
+
+                frameBytesList.Add(bytes);
+            }
+
+            errorMessage = null;
+            return true;
         }
 
         public static bool ValidatePhotoBase64(
@@ -161,7 +329,10 @@ namespace CafeServer.Services
             ObjectDisposedException.ThrowIf(_disposed, this);
             if (_detector != null && _embedder != null) return;
 
-            int intraThreads = Math.Clamp(Environment.ProcessorCount, 1, 2);
+            long totalAvailMem = GC.GetGCMemoryInfo().TotalAvailableMemoryBytes;
+            int intraThreads = totalAvailMem > 0 && totalAvailMem < 1_500_000_000
+                ? 1
+                : Math.Clamp(Environment.ProcessorCount, 1, 2);
 
             _detectorSessionOptions = new OnnxSessionOptions
             {
@@ -196,6 +367,9 @@ namespace CafeServer.Services
             bool isUploadPhoto = false,
             CancellationToken ct = default)
         {
+            if (!IsEnabled)
+                return FaceExtractionResult.Fail("Xác thực khuôn mặt AI đang tạm tắt trên máy chủ (FaceVerificationSettings:Enabled = false).");
+
             if (imageBytes == null || imageBytes.Length < 8)
                 return FaceExtractionResult.Fail("Dữ liệu ảnh không hợp lệ.");
 
@@ -235,6 +409,7 @@ namespace CafeServer.Services
 
                     Image<Rgb24> workingImg = baseImg;
                     Image<Rgb24>? ownedRotatedImg = null;
+                    float fallbackRotationDeg = 0f;
                     try
                     {
                         var candidateFaces = DetectCandidateFaces(workingImg);
@@ -246,7 +421,7 @@ namespace CafeServer.Services
                             candidateFaces = DetectCandidateFaces(boosted);
                         }
 
-                        // Khôi phục 2: Ảnh chụp nghiêng đầu ±18° (thường gặp khi chụp điện thoại)
+                        // Khôi phục 2: Ảnh chụp nghiêng đầu ±18° (thường gặp khi chụp điện thoại hoặc thử thách nghiêng đầu)
                         if (candidateFaces.Count == 0)
                         {
                             foreach (float angle in new[] { 18f, -18f })
@@ -258,6 +433,7 @@ namespace CafeServer.Services
                                     ownedRotatedImg = rotated;
                                     workingImg = rotated;
                                     candidateFaces = rotFaces;
+                                    fallbackRotationDeg = angle;
                                     break;
                                 }
                                 rotated.Dispose();
@@ -327,6 +503,9 @@ namespace CafeServer.Services
                             }
                         }
 
+                        // Tính toán hình học tư thế đầu từ 5 điểm mốc SCRFD (mắt trái, mắt phải, đầu mũi, 2 khóe miệng)
+                        var pose = ComputeFacePoseGeometry(face.Landmarks, face.Box, workingImg.Width, workingImg.Height, fallbackRotationDeg);
+
                         // Cắt ảnh chân dung sạch nền để lưu ảnh đại diện hồ sơ
                         string portraitBase64 = BuildCleanPortraitBase64(workingImg, face.Box);
 
@@ -352,7 +531,7 @@ namespace CafeServer.Services
                         }
 
                         byte[] bytes = SerializeEmbedding(embedding);
-                        return FaceExtractionResult.Ok(embedding, bytes, confidence, portraitBase64);
+                        return FaceExtractionResult.Ok(embedding, bytes, confidence, portraitBase64, pose);
                     }
                     finally
                     {
@@ -377,6 +556,286 @@ namespace CafeServer.Services
             {
                 baseImg.Dispose();
             }
+        }
+
+        /// <summary>
+        /// Xác thực Active Liveness chống giả mạo bằng ảnh tĩnh / màn hình điện thoại trên chuỗi 2-3 khung hình webcam:
+        /// 1. Kiểm tra biến thiên điểm ảnh giữa các frame (chặn tuyệt đối gửi lại ảnh tĩnh).
+        /// 2. Phát hiện duy nhất 1 khuôn mặt + 5 điểm landmark SCRFD trên mọi frame.
+        /// 3. Kiểm tra dịch chuyển hình học 3D của 5 điểm landmark (Yaw của đầu mũi so với đường mắt-miệng, Roll nghiêng trục mắt) khớp đúng thử thách ngẫu nhiên.
+        /// 4. Đối chiếu ArcFace embedding giữa Frame 1 (chính diện) và các frame tiếp theo để đảm bảo cùng 1 người xuyên suốt phiên quét.
+        /// </summary>
+        public async Task<ActiveLivenessResult> VerifyActiveLivenessAndExtractAsync(
+            IReadOnlyList<byte[]> frameBytesList,
+            string? challengeCode,
+            CancellationToken ct = default)
+        {
+            string normalizedChallenge = LivenessChallenges.Normalize(challengeCode);
+            string instruction = LivenessChallenges.GetInstruction(normalizedChallenge);
+
+            if (!IsEnabled)
+                return ActiveLivenessResult.Fail(normalizedChallenge, "Xác thực khuôn mặt AI đang tạm tắt trên máy chủ.");
+
+            if (frameBytesList == null || frameBytesList.Count < 2)
+            {
+                return ActiveLivenessResult.Fail(
+                    normalizedChallenge,
+                    "Thiếu khung hình Active Liveness (cần 2–3 khung hình từ webcam). Vui lòng thực hiện quét cử động lại.");
+            }
+
+            // Bước 1: Kiểm tra chênh lệch điểm ảnh giữa các khung hình để chặn giả mạo ảnh tĩnh / đóng băng frame
+            var thumbs = new List<byte[]>(frameBytesList.Count);
+            foreach (var raw in frameBytesList)
+            {
+                byte[]? thumb = ComputeGrayThumbnail64(raw);
+                if (thumb == null)
+                    return ActiveLivenessResult.Fail(normalizedChallenge, "Không thể giải mã một trong các khung hình Liveness.");
+                thumbs.Add(thumb);
+            }
+
+            double maxPixelDiff = 0.0;
+            for (int i = 1; i < thumbs.Count; i++)
+            {
+                double diffFromBase = ComputeMeanAbsDiff(thumbs[0], thumbs[i]);
+                double diffPrev = ComputeMeanAbsDiff(thumbs[i - 1], thumbs[i]);
+                maxPixelDiff = Math.Max(maxPixelDiff, Math.Max(diffFromBase, diffPrev));
+            }
+
+            if (maxPixelDiff < 2.2)
+            {
+                return ActiveLivenessResult.Fail(
+                    normalizedChallenge,
+                    $"Phát hiện khung hình tĩnh (độ biến thiên ảnh {maxPixelDiff:F1} quá thấp — nghi ngờ dùng ảnh in/màn hình điện thoại). Vui lòng thực hiện trực tiếp '{instruction}' trước webcam!",
+                    maxPixelDiff: maxPixelDiff,
+                    frames: frameBytesList.Count);
+            }
+
+            // Bước 2: Trích xuất khuôn mặt + 5 landmark SCRFD + embedding trên từng khung hình
+            var extractions = new List<FaceExtractionResult>(frameBytesList.Count);
+            for (int i = 0; i < frameBytesList.Count; i++)
+            {
+                var ext = await ExtractSingleFaceAsync(frameBytesList[i], isUploadPhoto: false, ct);
+                if (!ext.Success || ext.Embedding == null || ext.EmbeddingBytes == null || ext.Pose == null)
+                {
+                    return ActiveLivenessResult.Fail(
+                        normalizedChallenge,
+                        $"Khung hình Liveness #{i + 1}/{frameBytesList.Count} không đạt chuẩn: {ext.ErrorMessage ?? "Không phát hiện đủ 5 điểm đặc trưng khuôn mặt."}",
+                        maxPixelDiff: maxPixelDiff,
+                        frames: i + 1);
+                }
+                extractions.Add(ext);
+            }
+
+            var baseline = extractions[0];
+            var basePose = baseline.Pose!;
+
+            // Bước 3: Đối chiếu cùng 1 khuôn mặt xuyên suốt chuỗi frame (chống tráo người giữa chừng)
+            float minInterFrameSim = 1.0f;
+            for (int i = 1; i < extractions.Count; i++)
+            {
+                float sim = ComputeCosineSimilarity(baseline.Embedding!, extractions[i].Embedding!);
+                if (sim < minInterFrameSim) minInterFrameSim = sim;
+            }
+
+            if (minInterFrameSim < LivenessMinSamePersonSim)
+            {
+                int simPct = ToSimilarityPercent(minInterFrameSim);
+                int reqPct = ToSimilarityPercent(LivenessMinSamePersonSim);
+                Console.WriteLine($"[LIVENESS-REJECT] Cross-frame face swap detected: minSim={minInterFrameSim:F3} < {LivenessMinSamePersonSim:F2}");
+                return ActiveLivenessResult.Fail(
+                    normalizedChallenge,
+                    $"Phát hiện khuôn mặt thay đổi giữa các khung hình (độ đồng nhất chỉ {simPct}%, yêu cầu tối thiểu {reqPct}%). Vui lòng giữ nguyên 1 người duy nhất trong suốt quá trình quét Liveness!",
+                    minSim: minInterFrameSim,
+                    maxPixelDiff: maxPixelDiff,
+                    frames: extractions.Count);
+            }
+
+            // Bước 4: Kiểm tra dịch chuyển hình học 5 điểm landmark SCRFD khớp đúng thử thách ngẫu nhiên
+            float minDeltaYaw = float.MaxValue;
+            float maxDeltaYaw = float.MinValue;
+            float maxSignedDeltaRoll = 0f;
+            float maxAbsDeltaRoll = 0f;
+
+            for (int i = 1; i < extractions.Count; i++)
+            {
+                var p = extractions[i].Pose!;
+                float dYaw = p.YawRatio - basePose.YawRatio;
+                float dRoll = p.RollDeg - basePose.RollDeg;
+
+                if (dYaw < minDeltaYaw) minDeltaYaw = dYaw;
+                if (dYaw > maxDeltaYaw) maxDeltaYaw = dYaw;
+                if (MathF.Abs(dRoll) > maxAbsDeltaRoll)
+                {
+                    maxAbsDeltaRoll = MathF.Abs(dRoll);
+                    maxSignedDeltaRoll = dRoll;
+                }
+            }
+
+            bool posePassed;
+            float observedYaw = MathF.Abs(minDeltaYaw) >= MathF.Abs(maxDeltaYaw) ? minDeltaYaw : maxDeltaYaw;
+            string? failHint = null;
+
+            switch (normalizedChallenge)
+            {
+                case LivenessChallenges.TurnLeft:
+                    observedYaw = minDeltaYaw;
+                    posePassed = minDeltaYaw <= -LivenessMinYawDelta;
+                    if (!posePassed)
+                    {
+                        failHint = maxDeltaYaw >= LivenessMinYawDelta
+                            ? "Hệ thống ghi nhận bạn xoay sang PHẢI thay vì sang TRÁI. Hãy xoay đầu về phía mũi tên TRÁI trên màn hình!"
+                            : $"Chưa ghi nhận chuyển động xoay đầu sang TRÁI đủ rõ trên 5 điểm landmark (nghi ngờ ảnh tĩnh/màn hình phẳng). Hãy nhìn thẳng ở bước 1 rồi xoay nhẹ đầu sang TRÁI (~15–20°).";
+                    }
+                    break;
+
+                case LivenessChallenges.TurnRight:
+                    observedYaw = maxDeltaYaw;
+                    posePassed = maxDeltaYaw >= LivenessMinYawDelta;
+                    if (!posePassed)
+                    {
+                        failHint = minDeltaYaw <= -LivenessMinYawDelta
+                            ? "Hệ thống ghi nhận bạn xoay sang TRÁI thay vì sang PHẢI. Hãy xoay đầu về phía mũi tên PHẢI trên màn hình!"
+                            : $"Chưa ghi nhận chuyển động xoay đầu sang PHẢI đủ rõ trên 5 điểm landmark (nghi ngờ ảnh tĩnh/màn hình phẳng). Hãy nhìn thẳng ở bước 1 rồi xoay nhẹ đầu sang PHẢI (~15–20°).";
+                    }
+                    break;
+
+                case LivenessChallenges.TiltHead:
+                    posePassed = maxAbsDeltaRoll >= LivenessMinRollDeltaDeg;
+                    if (!posePassed)
+                    {
+                        failHint = $"Chưa ghi nhận góc nghiêng đầu đủ rõ (đo được {maxAbsDeltaRoll:F1}°, yêu cầu ≥ {LivenessMinRollDeltaDeg:F1}°). Hãy giữ thẳng ở bước 1 rồi nghiêng nhẹ đầu sang một bên!";
+                    }
+                    break;
+
+                default:
+                    posePassed = MathF.Abs(observedYaw) >= LivenessMinYawDelta || maxAbsDeltaRoll >= LivenessMinRollDeltaDeg;
+                    if (!posePassed)
+                        failHint = "Chưa phát hiện cử động đầu sống động hợp lệ. Vui lòng thử lại trực tiếp trước webcam.";
+                    break;
+            }
+
+            if (!posePassed)
+            {
+                Console.WriteLine($"[LIVENESS-REJECT] Challenge={normalizedChallenge} dYaw={observedYaw:F3} dRoll={maxSignedDeltaRoll:F1}° minSim={minInterFrameSim:F3} pixDiff={maxPixelDiff:F1}");
+                return ActiveLivenessResult.Fail(
+                    normalizedChallenge,
+                    $"Xác thực chống giả mạo (Active Liveness) không đạt! {failHint}",
+                    deltaYaw: observedYaw,
+                    deltaRollDeg: maxSignedDeltaRoll,
+                    minSim: minInterFrameSim,
+                    maxPixelDiff: maxPixelDiff,
+                    frames: extractions.Count);
+            }
+
+            int interSimPct = ToSimilarityPercent(minInterFrameSim);
+            string summary = normalizedChallenge == LivenessChallenges.TiltHead
+                ? $"Liveness OK ({extractions.Count} frame • ΔRoll={maxSignedDeltaRoll:+0.0;-0.0}° • đồng nhất {interSimPct}%)"
+                : $"Liveness OK ({extractions.Count} frame • ΔYaw={observedYaw:+0.00;-0.00} • đồng nhất {interSimPct}%)";
+
+            Console.WriteLine($"[LIVENESS-PASS] Challenge={normalizedChallenge} -> {summary} (pixDiff={maxPixelDiff:F1})");
+            return ActiveLivenessResult.Ok(
+                baseline,
+                normalizedChallenge,
+                observedYaw,
+                maxSignedDeltaRoll,
+                minInterFrameSim,
+                maxPixelDiff,
+                extractions.Count,
+                summary);
+        }
+
+        private static FacePoseGeometry? ComputeFacePoseGeometry(
+            IReadOnlyList<PointF> landmarks,
+            RectangleF box,
+            int imgWidth,
+            int imgHeight,
+            float fallbackRotationDeg)
+        {
+            if (landmarks == null || landmarks.Count < 5 || imgWidth <= 0 || imgHeight <= 0)
+                return null;
+
+            // Sắp xếp theo trục Y để tự động phân biệt 2 mắt (trên cùng), đầu mũi (giữa), 2 khóe miệng (dưới cùng)
+            var byY = landmarks.Take(5).OrderBy(p => p.Y).ToArray();
+            PointF eyeL = byY[0].X <= byY[1].X ? byY[0] : byY[1];
+            PointF eyeR = byY[0].X <= byY[1].X ? byY[1] : byY[0];
+            PointF nose = byY[2];
+            PointF mouthL = byY[3].X <= byY[4].X ? byY[3] : byY[4];
+            PointF mouthR = byY[3].X <= byY[4].X ? byY[4] : byY[3];
+
+            float dx = eyeR.X - eyeL.X;
+            float dy = eyeR.Y - eyeL.Y;
+            float iod = MathF.Sqrt((dx * dx) + (dy * dy));
+            if (iod < 8f) return null;
+
+            float ux = dx / iod;
+            float uy = dy / iod;
+            float vx = -uy;
+            float vy = ux;
+
+            float eyeMidX = (eyeL.X + eyeR.X) * 0.5f;
+            float eyeMidY = (eyeL.Y + eyeR.Y) * 0.5f;
+            float mouthMidX = (mouthL.X + mouthR.X) * 0.5f;
+            float mouthMidY = (mouthL.Y + mouthR.Y) * 0.5f;
+
+            // Trục tâm khuôn mặt tại độ cao sống mũi (55% từ mắt tới miệng)
+            float axisX = (eyeMidX * 0.55f) + (mouthMidX * 0.45f);
+            float axisY = (eyeMidY * 0.55f) + (mouthMidY * 0.45f);
+
+            float nx = nose.X - axisX;
+            float ny = nose.Y - axisY;
+
+            // Độ lệch ngang 3D của chóp mũi so với trục mắt-miệng chuẩn hóa theo khoảng cách 2 mắt (bất biến với tịnh tiến & zoom ảnh phẳng 2D)
+            float yawRatio = ((nx * ux) + (ny * uy)) / iod;
+
+            float eyeToMouthDist = MathF.Max(10f, ((mouthMidX - eyeMidX) * vx) + ((mouthMidY - eyeMidY) * vy));
+            float noseDownDist = ((nose.X - eyeMidX) * vx) + ((nose.Y - eyeMidY) * vy);
+            float pitchRatio = noseDownDist / eyeToMouthDist;
+
+            // Góc nghiêng đầu Roll (độ) sau khi bù góc xoay khôi phục nếu có
+            float rollDeg = (MathF.Atan2(dy, dx) * (180f / MathF.PI)) - fallbackRotationDeg;
+
+            float centerXNorm = (box.X + box.Width * 0.5f) / imgWidth;
+            float centerYNorm = (box.Y + box.Height * 0.5f) / imgHeight;
+            float areaRatio = (box.Width * box.Height) / MathF.Max(1f, imgWidth * (float)imgHeight);
+
+            return new FacePoseGeometry(yawRatio, rollDeg, pitchRatio, iod, centerXNorm, centerYNorm, areaRatio);
+        }
+
+        private static byte[]? ComputeGrayThumbnail64(byte[] imageBytes)
+        {
+            try
+            {
+                using var img = Image.Load<Rgb24>(imageBytes);
+                img.Mutate(x => x.AutoOrient().Resize(64, 64));
+                byte[] gray = new byte[64 * 64];
+                img.ProcessPixelRows(acc =>
+                {
+                    for (int y = 0; y < 64; y++)
+                    {
+                        var row = acc.GetRowSpan(y);
+                        int rowOffset = y * 64;
+                        for (int x = 0; x < 64; x++)
+                        {
+                            var p = row[x];
+                            gray[rowOffset + x] = (byte)Math.Clamp((int)Math.Round(0.299 * p.R + 0.587 * p.G + 0.114 * p.B), 0, 255);
+                        }
+                    }
+                });
+                return gray;
+            }
+            catch
+            {
+                return null;
+            }
+        }
+
+        private static double ComputeMeanAbsDiff(byte[] a, byte[] b)
+        {
+            if (a.Length != b.Length || a.Length == 0) return 0.0;
+            long sum = 0;
+            for (int i = 0; i < a.Length; i++)
+                sum += Math.Abs(a[i] - b[i]);
+            return sum / (double)a.Length;
         }
 
         private List<FaceDetectorResult> DetectCandidateFaces(Image<Rgb24> img)

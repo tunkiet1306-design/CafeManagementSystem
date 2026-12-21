@@ -238,6 +238,7 @@ namespace CafeManagementSystem.Forms.Manager
             flpNav.Controls.Add(CreateNavItem("tables", "Sơ đồ bàn & Điều phối", CafeTheme.CafeIconKind.Table));
             flpNav.Controls.Add(CreateNavItem("orders", "Duyệt đơn hàng", CafeTheme.CafeIconKind.Receipt));
             flpNav.Controls.Add(CreateNavItem("support", "Yêu cầu hỗ trợ", CafeTheme.CafeIconKind.Support));
+            flpNav.Controls.Add(CreateNavItem("reconciliation", "Đối soát & Giao ca", CafeTheme.CafeIconKind.Wallet));
 
             if (isAdmin)
             {
@@ -393,6 +394,7 @@ namespace CafeManagementSystem.Forms.Manager
             {
                 view = key switch
                 {
+                    "reconciliation" => new UcShiftReconciliation(),
                     "menu" => new UcAdminMenu(),
                     "inventory" => new UcAdminInventory(),
                     "promo" => new UcAdminPromo(),
@@ -415,6 +417,7 @@ namespace CafeManagementSystem.Forms.Manager
                 "tables" => _ucTables.RefreshAsync(),
                 "orders" => _ucOrders.RefreshAsync(),
                 "support" => _ucSupport.RefreshAsync(),
+                "reconciliation" when view is UcShiftReconciliation ucRec => ucRec.RefreshAsync(),
                 _ => Task.CompletedTask
             };
         }
@@ -528,6 +531,7 @@ namespace CafeManagementSystem.Forms.Manager
             SignalRService.OnItemOutOfStock += HandleItemOutOfStock;
             SignalRService.OnLowStockWarning += HandleLowStock;
             SignalRService.OnStaffStatusChanged += HandleStaffStatusChanged;
+            SignalRService.OnSessionRevoked += HandleSessionRevoked;
         }
 
         private void UnsubscribeSignalR()
@@ -542,6 +546,7 @@ namespace CafeManagementSystem.Forms.Manager
             SignalRService.OnItemOutOfStock -= HandleItemOutOfStock;
             SignalRService.OnLowStockWarning -= HandleLowStock;
             SignalRService.OnStaffStatusChanged -= HandleStaffStatusChanged;
+            SignalRService.OnSessionRevoked -= HandleSessionRevoked;
         }
 
         private void HandleConnectionState(bool connected, string text)
@@ -642,6 +647,26 @@ namespace CafeManagementSystem.Forms.Manager
             {
                 NotificationService.Push("Cảnh báo tồn kho thấp", evt.Message, NotificationKind.Urgent, "inventory");
                 await RefreshBadgesAsync();
+            });
+        }
+
+        private bool _sessionRevokedHandled;
+
+        private void HandleSessionRevoked(SessionRevokedEvent evt)
+        {
+            if (IsDisposed || !IsHandleCreated || _sessionRevokedHandled) return;
+            if (AppSession.CurrentUser?.UserId != evt.MaNV) return;
+            _sessionRevokedHandled = true;
+
+            BeginInvoke(async () =>
+            {
+                if (IsDisposed) return;
+                await SignalRService.DisconnectAsync();
+                string msg = string.IsNullOrWhiteSpace(evt.Reason)
+                    ? "Phiên làm việc của bạn đã bị thu hồi. Vui lòng đăng nhập lại."
+                    : evt.Reason;
+                MessageBox.Show(this, msg, "Phiên làm việc đã kết thúc", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                if (!IsDisposed) Close();
             });
         }
 

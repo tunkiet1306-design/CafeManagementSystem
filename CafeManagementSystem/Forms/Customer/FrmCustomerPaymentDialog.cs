@@ -17,6 +17,16 @@ namespace CafeManagementSystem.Forms.Customer
         private Label lblHeaderTitle = null!;
         private Label lblSub = null!;
         private DataGridView dgvItems = null!;
+        private ModernTextBox txtVoucher = null!;
+        private RoundedButton btnApplyVoucher = null!;
+        private RoundedButton btnClearVoucher = null!;
+        private Label lblVoucherStatus = null!;
+        private NumericUpDown nudPoints = null!;
+        private RoundedButton btnMaxPoints = null!;
+        private Label lblPointHint = null!;
+        private Label lblTamTinh = null!;
+        private Label lblGiamVoucher = null!;
+        private Label lblGiamDiem = null!;
         private Label lblTotal = null!;
 
         private PictureBox picQr = null!;
@@ -35,6 +45,9 @@ namespace CafeManagementSystem.Forms.Customer
         private Label lblSuccessDetails = null!;
 
         private BillSummaryDto? _bill;
+        private ApplyVoucherResponse? _appliedVoucher;
+        private bool _suppressPointChange;
+        private System.Windows.Forms.Timer _pointsQrDebounce = null!;
         private string? _txnRef;
         private string? _paymentUrl;
         private bool _autoCheckEnabled;
@@ -68,6 +81,14 @@ namespace CafeManagementSystem.Forms.Customer
                 _pollTimer?.Dispose();
                 _elapsedTimer?.Stop();
                 _elapsedTimer?.Dispose();
+                _pointsQrDebounce?.Stop();
+                _pointsQrDebounce?.Dispose();
+                if (!_paymentCompleted && !string.IsNullOrWhiteSpace(_txnRef))
+                {
+                    string txnToCancel = _txnRef;
+                    _txnRef = null;
+                    _ = PaymentHelper.CancelPendingSessionSafeAsync(txnToCancel);
+                }
                 if (picQr != null && !picQr.IsDisposed) picQr.Image = null;
                 _qrBitmap?.Dispose();
                 _qrBitmap = null;
@@ -79,7 +100,7 @@ namespace CafeManagementSystem.Forms.Customer
             SuspendLayout();
 
             Text = IsTakeaway ? $"Thanh toán đơn Mang về — {_tenBan}" : $"Thanh toán tại bàn — {_tenBan}";
-            ClientSize = new Size(940, 620);
+            ClientSize = new Size(1000, 690);
             StartPosition = FormStartPosition.CenterParent;
             FormBorderStyle = FormBorderStyle.FixedDialog;
             MaximizeBox = false;
@@ -99,11 +120,11 @@ namespace CafeManagementSystem.Forms.Customer
             header.Controls.Add(lblHeaderTitle);
             lblSub = new Label
             {
-                Text = "Quét mã VietQR bằng App Ngân hàng — Hệ thống tự động xác nhận ngay khi nhận tiền!",
+                Text = "Quét mã VietQR bằng App Ngân hàng — Có thể áp dụng Voucher & đổi điểm tích lũy trước khi quét!",
                 Font = CafeTheme.FontSmall(8.8f),
                 ForeColor = CafeTheme.CaramelAccent,
                 Location = new Point(22, 39),
-                Size = new Size(880, 20)
+                Size = new Size(940, 20)
             };
             header.Controls.Add(lblSub);
 
@@ -121,15 +142,15 @@ namespace CafeManagementSystem.Forms.Customer
                 RowCount = 1,
                 BackColor = Color.Transparent
             };
-            splitGrid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 53f));
-            splitGrid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 47f));
+            splitGrid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 54f));
+            splitGrid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 46f));
 
-            // LEFT: Bảng món đã gọi
+            // LEFT: Bảng món đã gọi + Ưu đãi Voucher & Điểm tích lũy CRM
             var leftCard = new RoundedPanel
             {
                 Dock = DockStyle.Fill,
                 Margin = new Padding(0, 0, 12, 0),
-                Padding = new Padding(16),
+                Padding = new Padding(16, 14, 16, 14),
                 BorderRadius = 14,
                 FillColor = Color.White,
                 BorderColor = CafeTheme.BorderNormal
@@ -141,18 +162,152 @@ namespace CafeManagementSystem.Forms.Customer
                 Font = CafeTheme.FontSubHeading(10.5f),
                 ForeColor = CafeTheme.EspressoDark,
                 Dock = DockStyle.Top,
-                Height = 30
+                Height = 28
             };
 
-            lblTotal = new Label
+            var pnlDiscountAndTotal = new Panel
             {
-                Text = "TỔNG CỘNG: 0 đ",
-                Font = CafeTheme.FontHeading(15f),
-                ForeColor = CafeTheme.DangerRed,
                 Dock = DockStyle.Bottom,
-                Height = 46,
-                TextAlign = ContentAlignment.MiddleRight
+                Height = 266,
+                Padding = new Padding(0, 8, 0, 0),
+                BackColor = Color.Transparent
             };
+
+            var lblVoucherCap = new Label
+            {
+                Text = "Mã khuyến mãi (Voucher)",
+                Font = CafeTheme.FontBodyBold(8.8f),
+                ForeColor = CafeTheme.TextPrimary,
+                Location = new Point(0, 6),
+                AutoSize = true
+            };
+            txtVoucher = new ModernTextBox
+            {
+                Location = new Point(0, 26),
+                Size = new Size(276, 36),
+                Placeholder = "Nhập mã VD: WELCOME10, VIP20..."
+            };
+            btnApplyVoucher = new RoundedButton
+            {
+                Text = "Áp dụng",
+                Location = new Point(284, 26),
+                Size = new Size(92, 36),
+                BorderRadius = 8,
+                NormalColor = CafeTheme.InfoBlue,
+                HoverColor = Color.FromArgb(32, 86, 145),
+                Font = CafeTheme.FontBodyBold(8.8f)
+            };
+            btnApplyVoucher.Click += async (s, e) => await ApplyVoucherAsync();
+
+            btnClearVoucher = new RoundedButton
+            {
+                Text = "Bỏ mã",
+                Location = new Point(382, 26),
+                Size = new Size(76, 36),
+                BorderRadius = 8,
+                NormalColor = CafeTheme.EspressoMid,
+                HoverColor = CafeTheme.CoffeePrimary,
+                Font = CafeTheme.FontBodyBold(8.8f)
+            };
+            btnClearVoucher.Click += async (s, e) =>
+            {
+                _appliedVoucher = null;
+                txtVoucher.ClearValue();
+                lblVoucherStatus.Text = "Chưa áp dụng mã khuyến mãi.";
+                lblVoucherStatus.ForeColor = CafeTheme.TextSecondary;
+                RecalcTotals();
+                await CreateQrAsync();
+            };
+
+            lblVoucherStatus = new Label
+            {
+                Text = "Chưa áp dụng mã khuyến mãi.",
+                Font = CafeTheme.FontSmall(8.2f),
+                ForeColor = CafeTheme.TextSecondary,
+                Location = new Point(0, 65),
+                Size = new Size(462, 18),
+                AutoEllipsis = true
+            };
+
+            var lblPointsCap = new Label
+            {
+                Text = "Đổi điểm tích lũy thành viên (1 điểm = 1.000 đ)",
+                Font = CafeTheme.FontBodyBold(8.8f),
+                ForeColor = CafeTheme.TextPrimary,
+                Location = new Point(0, 88),
+                AutoSize = true
+            };
+            nudPoints = new NumericUpDown
+            {
+                Location = new Point(0, 110),
+                Size = new Size(106, 30),
+                Minimum = 0,
+                Maximum = 0,
+                Enabled = false,
+                Font = CafeTheme.FontBodyBold(9.8f)
+            };
+            nudPoints.ValueChanged += (s, e) =>
+            {
+                if (_suppressPointChange) return;
+                RecalcTotals();
+                if (!_paymentCompleted)
+                {
+                    _pointsQrDebounce.Stop();
+                    _pointsQrDebounce.Start();
+                }
+            };
+
+            btnMaxPoints = new RoundedButton
+            {
+                Text = "Dùng tối đa",
+                Location = new Point(114, 108),
+                Size = new Size(102, 32),
+                BorderRadius = 8,
+                NormalColor = CafeTheme.CaramelAccent,
+                HoverColor = CafeTheme.CoffeePrimary,
+                Font = CafeTheme.FontBodyBold(8.4f),
+                Enabled = false
+            };
+            btnMaxPoints.Click += async (s, e) =>
+            {
+                ApplyMaxPoints();
+                _pointsQrDebounce.Stop();
+                await CreateQrAsync();
+            };
+
+            lblPointHint = new Label
+            {
+                Text = "Hiện có 0 điểm",
+                Font = CafeTheme.FontSmall(8.3f),
+                ForeColor = CafeTheme.TextSecondary,
+                Location = new Point(224, 114),
+                Size = new Size(238, 22),
+                AutoEllipsis = true
+            };
+
+            var sumBox = new RoundedPanel
+            {
+                Location = new Point(0, 148),
+                Size = new Size(462, 112),
+                BorderRadius = 10,
+                FillColor = CafeTheme.CreamBg,
+                BorderColor = CafeTheme.BorderNormal
+            };
+
+            lblTamTinh = CreateSummaryRow(sumBox, "Tạm tính:", "0 đ", 10, CafeTheme.FontBody(9.2f), CafeTheme.TextPrimary);
+            lblGiamVoucher = CreateSummaryRow(sumBox, "Giảm Voucher:", "-0 đ", 33, CafeTheme.FontBody(9.2f), CafeTheme.SuccessGreen);
+            lblGiamDiem = CreateSummaryRow(sumBox, "Giảm điểm CRM:", "-0 đ", 56, CafeTheme.FontBody(9.2f), CafeTheme.SuccessGreen);
+
+            var sumDivider = new Panel { Location = new Point(12, 78), Size = new Size(438, 1), BackColor = CafeTheme.BorderNormal };
+            sumBox.Controls.Add(sumDivider);
+
+            lblTotal = CreateSummaryRow(sumBox, "TỔNG THANH TOÁN:", "0 đ", 83, CafeTheme.FontHeading(12.2f), CafeTheme.DangerRed);
+
+            pnlDiscountAndTotal.Controls.AddRange(new Control[]
+            {
+                lblVoucherCap, txtVoucher, btnApplyVoucher, btnClearVoucher, lblVoucherStatus,
+                lblPointsCap, nudPoints, btnMaxPoints, lblPointHint, sumBox
+            });
 
             dgvItems = new DataGridView
             {
@@ -171,15 +326,15 @@ namespace CafeManagementSystem.Forms.Customer
             dgvItems.ColumnHeadersDefaultCellStyle.BackColor = CafeTheme.EspressoDark;
             dgvItems.ColumnHeadersDefaultCellStyle.ForeColor = Color.White;
             dgvItems.ColumnHeadersDefaultCellStyle.Font = CafeTheme.FontBodyBold(9f);
-            dgvItems.ColumnHeadersHeight = 34;
-            dgvItems.RowTemplate.Height = 34;
+            dgvItems.ColumnHeadersHeight = 32;
+            dgvItems.RowTemplate.Height = 32;
 
             dgvItems.Columns.Add(new DataGridViewTextBoxColumn { Name = "Mon", HeaderText = "Món & Tùy chọn", FillWeight = 58 });
             dgvItems.Columns.Add(new DataGridViewTextBoxColumn { Name = "SL", HeaderText = "SL", FillWeight = 12 });
             dgvItems.Columns.Add(new DataGridViewTextBoxColumn { Name = "TT", HeaderText = "Thành tiền", FillWeight = 30 });
 
             leftCard.Controls.Add(dgvItems);
-            leftCard.Controls.Add(lblTotal);
+            leftCard.Controls.Add(pnlDiscountAndTotal);
             leftCard.Controls.Add(lblBillTitle);
 
             // RIGHT: 2 phương thức thanh toán (Tiền mặt + VietQR tự động xác nhận)
@@ -418,10 +573,129 @@ namespace CafeManagementSystem.Forms.Customer
                 badgeAutoStatus.Invalidate();
             };
 
+            _pointsQrDebounce = new System.Windows.Forms.Timer { Interval = 450 };
+            _pointsQrDebounce.Tick += async (s, e) =>
+            {
+                _pointsQrDebounce.Stop();
+                if (!IsDisposed && IsHandleCreated && !_paymentCompleted)
+                    await CreateQrAsync();
+            };
+
             AutoScaleDimensions = new SizeF(96F, 96F);
             AutoScaleMode = AutoScaleMode.Dpi;
             ResumeLayout(false);
             PerformLayout();
+        }
+
+        private static Label CreateSummaryRow(Panel container, string title, string initialVal, int y, Font font, Color valColor)
+        {
+            container.Controls.Add(new Label
+            {
+                Text = title,
+                Font = font,
+                ForeColor = CafeTheme.TextPrimary,
+                Location = new Point(12, y),
+                AutoSize = true
+            });
+            var lblVal = new Label
+            {
+                Text = initialVal,
+                Font = font,
+                ForeColor = valColor,
+                Location = new Point(190, y),
+                Size = new Size(260, 22),
+                TextAlign = ContentAlignment.MiddleRight
+            };
+            container.Controls.Add(lblVal);
+            return lblVal;
+        }
+
+        private (decimal TamTinh, decimal GiamVoucher, int PointsUsed, decimal GiamDiem, decimal TongThanhToan) ComputeTotals()
+        {
+            decimal tamTinh = _bill?.TamTinh ?? 0m;
+            decimal giamVoucher = _appliedVoucher != null
+                ? Math.Round(tamTinh * _appliedVoucher.PhanTramGiam / 100m, 0, MidpointRounding.AwayFromZero)
+                : 0m;
+            decimal afterVoucher = Math.Max(0m, tamTinh - giamVoucher);
+
+            int maxUsableByAmount = (int)Math.Floor(afterVoucher / 1000m);
+            int availablePoints = _bill?.DiemTichLuy ?? 0;
+            int maxPoints = Math.Max(0, Math.Min(availablePoints, maxUsableByAmount));
+
+            if (nudPoints.Maximum != maxPoints)
+            {
+                _suppressPointChange = true;
+                nudPoints.Maximum = maxPoints;
+                if (nudPoints.Value > maxPoints)
+                    nudPoints.Value = maxPoints;
+                _suppressPointChange = false;
+            }
+
+            int usedPoints = (int)nudPoints.Value;
+            decimal giamDiem = usedPoints * 1000m;
+            decimal tong = Math.Max(0m, afterVoucher - giamDiem);
+            return (tamTinh, giamVoucher, usedPoints, giamDiem, tong);
+        }
+
+        private void RecalcTotals()
+        {
+            var (tamTinh, giamVoucher, _, giamDiem, tong) = ComputeTotals();
+            lblTamTinh.Text = $"{tamTinh:N0} đ";
+            lblGiamVoucher.Text = giamVoucher > 0 ? $"-{giamVoucher:N0} đ" : "-0 đ";
+            lblGiamDiem.Text = giamDiem > 0 ? $"-{giamDiem:N0} đ" : "-0 đ";
+            lblTotal.Text = $"{tong:N0} đ";
+        }
+
+        private void ApplyMaxPoints()
+        {
+            if (_bill == null || _bill.DiemTichLuy <= 0) return;
+            ComputeTotals();
+            _suppressPointChange = true;
+            nudPoints.Value = nudPoints.Maximum;
+            _suppressPointChange = false;
+            RecalcTotals();
+        }
+
+        private async Task ApplyVoucherAsync()
+        {
+            if (_bill == null) return;
+            string code = txtVoucher.Value.Trim().ToUpperInvariant();
+            if (string.IsNullOrEmpty(code))
+            {
+                lblVoucherStatus.Text = "Vui lòng nhập mã khuyến mãi.";
+                lblVoucherStatus.ForeColor = CafeTheme.WarningAmber;
+                return;
+            }
+
+            btnApplyVoucher.Enabled = false;
+            try
+            {
+                var res = await ApiService.PostAsync<ApplyVoucherRequest, ApplyVoucherResponse>(
+                    "api/payment/validate-voucher",
+                    new ApplyVoucherRequest { MaKM = code, TongTien = _bill.TamTinh });
+
+                if (IsDisposed || !IsHandleCreated) return;
+
+                if (!res.Success || res.Data == null)
+                {
+                    _appliedVoucher = null;
+                    lblVoucherStatus.Text = res.Message;
+                    lblVoucherStatus.ForeColor = CafeTheme.DangerRed;
+                    RecalcTotals();
+                    return;
+                }
+
+                _appliedVoucher = res.Data;
+                txtVoucher.Value = res.Data.MaKM;
+                lblVoucherStatus.Text = $"✓ {res.Data.MaKM}: giảm {res.Data.PhanTramGiam}% (-{res.Data.SoTienGiam:N0} đ)";
+                lblVoucherStatus.ForeColor = CafeTheme.SuccessGreen;
+                RecalcTotals();
+                await CreateQrAsync();
+            }
+            finally
+            {
+                if (!IsDisposed && !btnApplyVoucher.IsDisposed) btnApplyVoucher.Enabled = true;
+            }
         }
 
         private void ShowModalError(string title, string message)
@@ -461,9 +735,19 @@ namespace CafeManagementSystem.Forms.Customer
                 string title = string.IsNullOrWhiteSpace(it.GhiChu) ? it.TenMon : $"{it.TenMon} ({it.GhiChu})";
                 dgvItems.Rows.Add(title, it.SoLuong, $"{it.ThanhTien:N0} đ");
             }
-            lblTotal.Text = $"TỔNG CỘNG: {_bill.TamTinh:N0} đ";
 
-            // Tự động tạo mã VietQR Sacombank ngay lập tức
+            bool canUsePoints = _bill.MaKH.HasValue && _bill.DiemTichLuy > 0;
+            _suppressPointChange = true;
+            nudPoints.Enabled = canUsePoints;
+            btnMaxPoints.Enabled = canUsePoints;
+            nudPoints.Value = 0;
+            _suppressPointChange = false;
+            lblPointHint.Text = canUsePoints
+                ? $"Bạn có {_bill.DiemTichLuy} điểm ({_bill.HangThanhVien ?? "Thành viên"})"
+                : "Chưa có điểm tích lũy để quy đổi";
+            RecalcTotals();
+
+            // Tự động tạo mã VietQR ngay lập tức
             await CreateQrAsync();
         }
 
@@ -516,12 +800,34 @@ namespace CafeManagementSystem.Forms.Customer
             {
                 string? previousTxnRef = _txnRef;
                 if (!string.IsNullOrEmpty(previousTxnRef))
+                {
+                    _txnRef = null;
                     _ = PaymentHelper.CancelPendingSessionSafeAsync(previousTxnRef);
+                }
+
+                var (_, _, pointsUsed, _, netTotal) = ComputeTotals();
+                if (netTotal <= 0)
+                {
+                    _pollTimer.Stop();
+                    _elapsedTimer.Stop();
+                    picQr.Image = null;
+                    _qrBitmap?.Dispose();
+                    _qrBitmap = null;
+                    btnOpenVnPay.Visible = false;
+                    pnlOpenVnPaySpacer.Visible = false;
+                    lblBankInfo.Text = "Đơn hàng sau ưu đãi còn 0 đ";
+                    lblTransferCode.Text = "Vui lòng gọi nhân viên / báo quầy xác nhận thanh toán 0 đ";
+                    badgeAutoStatus.Text = "● Không cần chuyển khoản QR (Tổng 0 đ)";
+                    badgeAutoStatus.ApplyTone(CafeTheme.SemanticTone.Success);
+                    return;
+                }
 
                 var res = await ApiService.PostAsync<VnPayCreateRequest, VnPayCreateResponse>("api/payment/create-vietqr", new VnPayCreateRequest
                 {
                     MaBan = _maBan,
-                    MaHD = _targetOrderId
+                    MaHD = _targetOrderId,
+                    MaKM = _appliedVoucher?.MaKM,
+                    DiemSuDung = pointsUsed
                 });
                 if (IsDisposed || !IsHandleCreated) return;
 
@@ -620,9 +926,21 @@ namespace CafeManagementSystem.Forms.Customer
                 var res = await ApiService.GetAsync<PaymentStatusCheckDto>($"api/payment/check-status/{Uri.EscapeDataString(_txnRef)}");
                 if (IsDisposed || !IsHandleCreated) return;
 
-                if (res.Success && res.Data != null && res.Data.IsPaid)
+                if (res.Success && res.Data != null)
                 {
-                    ShowSuccessScreen(res.Data.Receipt, res.Data.TxnRef);
+                    if (res.Data.IsPaid)
+                    {
+                        ShowSuccessScreen(res.Data.Receipt, res.Data.TxnRef);
+                    }
+                    else if (res.Data.IsFailed)
+                    {
+                        _pollTimer.Stop();
+                        _elapsedTimer.Stop();
+                        _txnRef = null;
+                        badgeAutoStatus.Text = $"✕ {res.Data.StatusMessage}";
+                        badgeAutoStatus.ApplyTone(CafeTheme.SemanticTone.Danger);
+                        ShowModalError("Không thể hoàn tất đối soát QR", res.Data.StatusMessage);
+                    }
                 }
             }
             finally

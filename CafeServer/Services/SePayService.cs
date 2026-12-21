@@ -160,6 +160,16 @@ namespace CafeServer.Services
             return result;
         }
 
+        public bool AccountNumberMatches(string? incomingAccountNumber)
+        {
+            if (string.IsNullOrWhiteSpace(AccountNumber))
+                return false;
+
+            string expected = NormalizeToken(AccountNumber);
+            string actual = NormalizeToken(incomingAccountNumber ?? string.Empty);
+            return !string.IsNullOrEmpty(actual) && string.Equals(actual, expected, StringComparison.OrdinalIgnoreCase);
+        }
+
         public SePayTransactionItem? FindMatchingTransaction(VnPayPendingSession session, List<SePayTransactionItem> transactions)
         {
             string targetToken = NormalizeToken(session.TxnRef);
@@ -168,6 +178,9 @@ namespace CafeServer.Services
             foreach (var tx in transactions)
             {
                 if (!string.IsNullOrEmpty(tx.Id) && _consumedTransactionIds.ContainsKey(tx.Id))
+                    continue;
+
+                if (!string.IsNullOrWhiteSpace(tx.AccountNumber) && !AccountNumberMatches(tx.AccountNumber))
                     continue;
 
                 if (tx.AmountIn < session.ExpectedAmount)

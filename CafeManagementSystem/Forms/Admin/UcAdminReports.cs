@@ -10,10 +10,13 @@ namespace CafeManagementSystem.Forms.Admin
     public class UcAdminReports : UserControl
     {
         private DateTimePicker dtpFrom = null!, dtpTo = null!;
+        private ComboBox cboShiftFilter = null!;
         private CheckBox chkTopSelling = null!;
         private CheckBox chkDonutMode = null!;
         private RoundedButton btnViewCharts = null!, btnViewInvoices = null!, btnViewPayroll = null!;
-        private Label lblKpiRevenue = null!, lblKpiOrders = null!, lblKpiAvg = null!, lblKpiPayroll = null!, lblKpiNetProfit = null!;
+        private Label lblKpiRevenue = null!, lblKpiOrders = null!, lblKpiOrdersSub = null!;
+        private Label lblKpiCogs = null!, lblKpiCogsSub = null!, lblKpiGrossProfit = null!;
+        private Label lblKpiPayroll = null!, lblKpiNetProfit = null!, lblKpiNetSub = null!;
         private Label lblPayrollSummary = null!;
         private Panel pnlRevenueChart = null!, pnlTopItemsChart = null!;
         private Panel pnlChartsHost = null!, pnlInvoicesHost = null!, pnlPayrollHost = null!;
@@ -37,8 +40,8 @@ namespace CafeManagementSystem.Forms.Admin
             Font = CafeTheme.FontBody(10f);
 
             var header = AdminUiHelper.CreatePageHeader(
-                "BÁO CÁO DOANH THU & LƯƠNG NHÂN VIÊN",
-                "Thống kê doanh thu, món bán chạy, hóa đơn và bảng lương tính theo ca xác nhận");
+                "BÁO CÁO DOANH THU, GIÁ VỐN (COGS) & LỢI NHUẬN RÒNG",
+                "Thống kê doanh thu theo ca làm việc, giá vốn nguyên liệu (Size L 1.3x + Topping), lương nhân viên và lợi nhuận ròng");
 
             var hdrRight = new FlowLayoutPanel
             {
@@ -154,13 +157,34 @@ namespace CafeManagementSystem.Forms.Admin
 
             dtpTo = new DateTimePicker
             {
-                Width = 114,
-                Margin = new Padding(4, 7, 10, 0),
+                Width = 108,
+                Margin = new Padding(4, 7, 8, 0),
                 Format = DateTimePickerFormat.Custom,
                 CustomFormat = "dd/MM/yyyy",
                 Value = DateTime.Today,
                 Font = CafeTheme.FontBody(9.5f)
             };
+
+            cboShiftFilter = new ComboBox
+            {
+                Width = 132,
+                Margin = new Padding(2, 6, 8, 0),
+                DropDownStyle = ComboBoxStyle.DropDownList,
+                Font = CafeTheme.FontBody(9.2f),
+                BackColor = CafeTheme.SoftInputBg,
+                ForeColor = CafeTheme.TextPrimary,
+                FlatStyle = FlatStyle.Flat
+            };
+            cboShiftFilter.Items.AddRange(new object[]
+            {
+                "Tất cả ca",
+                "Ca Sáng",
+                "Ca Trưa",
+                "Ca Chiều",
+                "Ca Tối"
+            });
+            cboShiftFilter.SelectedIndex = 0;
+            cboShiftFilter.SelectedIndexChanged += async (s, e) => await LoadReportAsync();
 
             chkTopSelling = new CheckBox
             {
@@ -209,31 +233,34 @@ namespace CafeManagementSystem.Forms.Admin
             flpFilter.Controls.AddRange(new Control[]
             {
                 btnToday, btn7Days, btnMonth,
-                new Label { Text = "Từ:", AutoSize = true, Margin = new Padding(8, 10, 2, 0), Font = CafeTheme.FontBodyBold(9f), ForeColor = CafeTheme.TextSecondary },
+                new Label { Text = "Từ:", AutoSize = true, Margin = new Padding(6, 10, 2, 0), Font = CafeTheme.FontBodyBold(9f), ForeColor = CafeTheme.TextSecondary },
                 dtpFrom,
-                new Label { Text = "Đến:", AutoSize = true, Margin = new Padding(4, 10, 2, 0), Font = CafeTheme.FontBodyBold(9f), ForeColor = CafeTheme.TextSecondary },
+                new Label { Text = "Đến:", AutoSize = true, Margin = new Padding(2, 10, 2, 0), Font = CafeTheme.FontBodyBold(9f), ForeColor = CafeTheme.TextSecondary },
                 dtpTo,
+                new Label { Text = "Ca:", AutoSize = true, Margin = new Padding(2, 10, 2, 0), Font = CafeTheme.FontBodyBold(9f), ForeColor = CafeTheme.TextSecondary },
+                cboShiftFilter,
                 chkTopSelling, chkDonutMode, btnApply, btnExportCsv
             });
             filterCard.Controls.Add(flpFilter);
 
-            // 2. Hàng 5 thẻ KPI (bao gồm Tổng lương nhân viên & Thực thu sau lương)
-            var kpiWrap = new Panel { Dock = DockStyle.Top, Height = 108, Padding = new Padding(0, 12, 0, 10), BackColor = Color.Transparent };
+            // 2. Hàng 6 thẻ KPI (Doanh thu, Đơn/TB, Giá vốn NL COGS, Lợi nhuận gộp, Lương & Thưởng NV, Lợi nhuận ròng)
+            var kpiWrap = new Panel { Dock = DockStyle.Top, Height = 114, Padding = new Padding(0, 12, 0, 10), BackColor = Color.Transparent };
             var kpiGrid = new TableLayoutPanel
             {
                 Dock = DockStyle.Fill,
-                ColumnCount = 5,
+                ColumnCount = 6,
                 RowCount = 1,
                 BackColor = Color.Transparent
             };
-            for (int i = 0; i < 5; i++)
-                kpiGrid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 20f));
+            for (int i = 0; i < 6; i++)
+                kpiGrid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f / 6f));
 
-            kpiGrid.Controls.Add(CreateKpiCard("TỔNG DOANH THU", "0 đ", CafeTheme.SuccessGreen, out lblKpiRevenue, 0, 5), 0, 0);
-            kpiGrid.Controls.Add(CreateKpiCard("SỐ HÓA ĐƠN ĐÃ TT", "0", CafeTheme.InfoBlue, out lblKpiOrders, 1, 5), 1, 0);
-            kpiGrid.Controls.Add(CreateKpiCard("GIÁ TRỊ TB / ĐƠN", "0 đ", CafeTheme.CaramelAccent, out lblKpiAvg, 2, 5), 2, 0);
-            kpiGrid.Controls.Add(CreateKpiCard("TỔNG LƯƠNG NHÂN VIÊN", "0 đ", CafeTheme.DangerRed, out lblKpiPayroll, 3, 5), 3, 0);
-            kpiGrid.Controls.Add(CreateKpiCard("DOANH THU SAU LƯƠNG", "0 đ", CafeTheme.CoffeePrimary, out lblKpiNetProfit, 4, 5), 4, 0);
+            kpiGrid.Controls.Add(CreateKpiCard("TỔNG DOANH THU", "0 đ", "Thực thu sau giảm giá", CafeTheme.SuccessGreen, out lblKpiRevenue, out _, 0, 6), 0, 0);
+            kpiGrid.Controls.Add(CreateKpiCard("ĐƠN HÀNG / TB ĐƠN", "0 đơn", "TB: 0 đ / đơn", CafeTheme.InfoBlue, out lblKpiOrders, out lblKpiOrdersSub, 1, 6), 1, 0);
+            kpiGrid.Controls.Add(CreateKpiCard("GIÁ VỐN NL (COGS)", "0 đ", "0% doanh thu", CafeTheme.WarningAmber, out lblKpiCogs, out lblKpiCogsSub, 2, 6), 2, 0);
+            kpiGrid.Controls.Add(CreateKpiCard("LỢI NHUẬN GỘP", "0 đ", "Doanh thu − Giá vốn", CafeTheme.CaramelAccent, out lblKpiGrossProfit, out _, 3, 6), 3, 0);
+            kpiGrid.Controls.Add(CreateKpiCard("LƯƠNG & THƯỞNG NV", "0 đ", "Theo giờ làm thực tế", CafeTheme.DangerRed, out lblKpiPayroll, out _, 4, 6), 4, 0);
+            kpiGrid.Controls.Add(CreateKpiCard("LỢI NHUẬN RÒNG", "0 đ", "DT − COGS − Lương", CafeTheme.CoffeePrimary, out lblKpiNetProfit, out lblKpiNetSub, 5, 6), 5, 0);
             kpiWrap.Controls.Add(kpiGrid);
 
             // 3A. Khu vực 2 Biểu đồ GDI+
@@ -351,7 +378,7 @@ namespace CafeManagementSystem.Forms.Admin
             });
             lblPayrollSummary = new Label
             {
-                Text = "Lương được tính cố định theo số ca nhân viên xác nhận vô ca (không tính theo giờ check-in/out). Dữ liệu đi sớm/trễ dùng tham khảo xét thưởng.",
+                Text = "Lương được tính theo thời gian làm việc thực tế trong khung giờ ca (check-in/check-out × đơn giá/giờ, làm tròn đến 1.000 đ). Dữ liệu đi sớm/trễ dùng tham khảo xét thưởng.",
                 Location = new Point(0, 26),
                 AutoSize = true,
                 Font = CafeTheme.FontSmall(8.6f),
@@ -435,41 +462,73 @@ namespace CafeManagementSystem.Forms.Admin
             BorderThickness = 1f
         };
 
-        private static RoundedPanel CreateKpiCard(string title, string initialVal, Color accent, out Label valueLabel, int index, int totalCount = 4)
+        private static RoundedPanel CreateKpiCard(
+            string title,
+            string initialVal,
+            string initialSub,
+            Color accent,
+            out Label valueLabel,
+            out Label subLabel,
+            int index,
+            int totalCount = 6)
         {
             var card = new RoundedPanel
             {
                 Dock = DockStyle.Fill,
-                Margin = new Padding(index == 0 ? 0 : 5, 0, index == totalCount - 1 ? 0 : 5, 0),
+                Margin = new Padding(index == 0 ? 0 : 4, 0, index == totalCount - 1 ? 0 : 4, 0),
                 BorderRadius = 12,
                 FillColor = Color.White,
                 BorderColor = CafeTheme.BorderNormal,
                 TopAccentColor = accent,
-                TopAccentHeight = 5
+                TopAccentHeight = 4
             };
 
             var lblTitle = new Label
             {
                 Text = title,
-                Font = CafeTheme.FontSmall(8.1f),
+                Font = new Font("Segoe UI", 7.6f, FontStyle.Bold),
                 ForeColor = CafeTheme.TextSecondary,
-                Location = new Point(14, 15),
-                AutoSize = true
+                Location = new Point(12, 12),
+                Size = new Size(165, 16),
+                AutoEllipsis = true
             };
 
             valueLabel = new Label
             {
                 Text = initialVal,
-                Font = CafeTheme.FontHeading(13.2f),
+                Font = CafeTheme.FontHeading(12.2f),
                 ForeColor = accent,
-                Location = new Point(14, 38),
-                Size = new Size(190, 34),
+                Location = new Point(12, 32),
+                Size = new Size(165, 28),
                 AutoEllipsis = true
             };
 
+            subLabel = new Label
+            {
+                Text = initialSub,
+                Font = CafeTheme.FontSmall(7.9f),
+                ForeColor = CafeTheme.TextSecondary,
+                Location = new Point(12, 64),
+                Size = new Size(165, 18),
+                AutoEllipsis = true
+            };
+
+            card.Controls.Add(subLabel);
             card.Controls.Add(valueLabel);
             card.Controls.Add(lblTitle);
             return card;
+        }
+
+        private string GetSelectedShiftQueryValue()
+        {
+            return cboShiftFilter?.SelectedIndex switch
+            {
+                1 => "Ca Sáng",
+                2 => "Ca Trưa",
+                3 => "Ca Chiều",
+                4 => "Ca Tối",
+                _ => "TatCa"
+            };
         }
 
         private async Task LoadReportAsync()
@@ -482,8 +541,9 @@ namespace CafeManagementSystem.Forms.Admin
 
             string fromStr = dtpFrom.Value.ToString("yyyy-MM-dd");
             string toStr = dtpTo.Value.ToString("yyyy-MM-dd");
+            string shiftParam = Uri.EscapeDataString(GetSelectedShiftQueryValue());
 
-            var res = await ApiService.GetAsync<RevenueReportDto>($"api/reports/revenue?from={fromStr}&to={toStr}");
+            var res = await ApiService.GetAsync<RevenueReportDto>($"api/reports/revenue?from={fromStr}&to={toStr}&shift={shiftParam}");
             if (IsDisposed || !IsHandleCreated) return;
             if (!res.Success || res.Data == null)
             {
@@ -494,10 +554,16 @@ namespace CafeManagementSystem.Forms.Admin
             _report = res.Data;
             lblKpiRevenue.Text = $"{_report.TongDoanhThu:N0} đ";
             lblKpiOrders.Text = $"{_report.TongSoDon:N0} đơn";
-            lblKpiAvg.Text = $"{_report.GiaTriTrungBinh:N0} đ";
+            lblKpiOrdersSub.Text = $"TB: {_report.GiaTriTrungBinh:N0} đ / đơn";
+            lblKpiCogs.Text = $"{_report.TongGiaVonNguyenLieu:N0} đ";
+            lblKpiCogsSub.Text = $"{_report.TyLeGiaVonPhanTram:0.#}% doanh thu (Size L 1.3x)";
+            lblKpiGrossProfit.Text = $"{_report.LoiNhuanGop:N0} đ";
             lblKpiPayroll.Text = $"{_report.TongLuongNhanVien:N0} đ";
-            lblKpiNetProfit.Text = $"{_report.LoiNhuanUocTinh:N0} đ";
-            lblKpiNetProfit.ForeColor = _report.LoiNhuanUocTinh >= 0 ? CafeTheme.CoffeePrimary : CafeTheme.DangerRed;
+            lblKpiNetProfit.Text = $"{_report.LoiNhuanRong:N0} đ";
+            lblKpiNetProfit.ForeColor = _report.LoiNhuanRong >= 0 ? CafeTheme.CoffeePrimary : CafeTheme.DangerRed;
+            lblKpiNetSub.Text = _report.ShiftFilter != "Tất cả"
+                ? $"Lọc theo {_report.ShiftFilter} (DT−GV−Lương)"
+                : "DT − Giá vốn NL − Lương";
 
             dgvInvoices.Rows.Clear();
             foreach (var inv in _report.PaidInvoices)
@@ -536,9 +602,9 @@ namespace CafeManagementSystem.Forms.Admin
                     $"{p.TongThucLanh:N0} đ");
             }
             lblPayrollSummary.Text =
-                $"Kỳ {_report.FromDate:dd/MM/yyyy} - {_report.ToDate:dd/MM/yyyy}: Tổng {totalShifts} ca ({ShiftSchedules.FormatDuration(totalMinutes)})  •  " +
+                $"Kỳ {_report.FromDate:dd/MM/yyyy} - {_report.ToDate:dd/MM/yyyy} ({_report.ShiftFilter}): Tổng {totalShifts} ca ({ShiftSchedules.FormatDuration(totalMinutes)})  •  " +
                 $"Lương giờ: {totalBaseSalary:N0} đ  •  Thưởng: {_report.TongThuongNhanVien:N0} đ  •  " +
-                $"Tổng chi lương: {_report.TongLuongNhanVien:N0} đ";
+                $"Tổng chi lương: {_report.TongLuongNhanVien:N0} đ  •  COGS: {_report.TongGiaVonNguyenLieu:N0} đ  •  Lợi nhuận ròng: {_report.LoiNhuanRong:N0} đ";
 
             pnlRevenueChart.Invalidate();
             pnlTopItemsChart.Invalidate();

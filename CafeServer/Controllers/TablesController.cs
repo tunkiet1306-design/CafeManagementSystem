@@ -439,7 +439,7 @@ namespace CafeServer.Controllers
             if (isStaff && cancelledOrderIds.Count > 0)
             {
                 await _notifications.SaveAsync(
-                    SignalREvents.GroupKDS,
+                    "KDS",
                     $"Giải phóng {releasedTable.TenBan}",
                     $"Quầy đã giải phóng {releasedTable.TenBan} và hủy {cancelledOrderIds.Count} đơn ({string.Join(", ", cancelledOrderIds.Select(id => $"#{id}"))}).",
                     "Warning");
@@ -957,7 +957,7 @@ namespace CafeServer.Controllers
             });
 
             await _notifications.SaveAsync(
-                SignalREvents.GroupQuanLy,
+                "QuanLy",
                 "Yêu cầu thanh toán",
                 $"{table.TenBan}: Khách yêu cầu thanh toán tiền mặt tại bàn.",
                 "Warning",

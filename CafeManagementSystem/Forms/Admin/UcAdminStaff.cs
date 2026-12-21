@@ -102,6 +102,10 @@ namespace CafeManagementSystem.Forms.Admin
             var match = _staffList.FirstOrDefault(x => x.MaNV == evt.MaNV);
             if (match != null)
             {
+                if (evt.RoleID.HasValue)
+                    match.RoleID = evt.RoleID.Value;
+                if (!string.IsNullOrWhiteSpace(evt.ChucVu))
+                    match.ChucVu = evt.ChucVu;
                 match.TrangThai = evt.TrangThai;
                 match.IsOnline = evt.IsOnline;
                 match.IsInShift = evt.IsInShift;
@@ -216,7 +220,7 @@ namespace CafeManagementSystem.Forms.Admin
                 Size = new Size(276, 38),
                 Placeholder = "Tìm họ tên, username hoặc SĐT..."
             };
-            txtSearch.ValueChanged += async (s, e) => await LoadStaffAsync();
+            AdminUiHelper.AttachSearchDebounce(this, txtSearch, LoadStaffAsync, 300);
 
             var btnRefresh = new RoundedButton
             {

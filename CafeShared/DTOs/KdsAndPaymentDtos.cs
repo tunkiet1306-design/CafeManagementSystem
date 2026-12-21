@@ -41,6 +41,8 @@ namespace CafeShared.DTOs
         public string? TenBan { get; set; }
         public List<int> AffectedOrderIds { get; set; } = new();
         public List<int> AutoCancelledOrderIds { get; set; } = new();
+        public List<int> AdjustedOrderIds { get; set; } = new();
+        public List<int> PaidAffectedOrderIds { get; set; } = new();
         public string Message { get; set; } = string.Empty;
         public DateTime ThoiGianBao { get; set; } = DateTime.Now;
     }
@@ -149,6 +151,7 @@ namespace CafeShared.DTOs
     {
         public string TxnRef { get; set; } = string.Empty;
         public bool IsPaid { get; set; }
+        public bool IsFailed { get; set; }
         public string StatusMessage { get; set; } = string.Empty;
         public CheckoutResultDto? Receipt { get; set; }
     }
@@ -182,6 +185,7 @@ namespace CafeShared.DTOs
         public decimal TienKhachDua { get; set; }
         public decimal TienThoi { get; set; }
         public string PhuongThucTT { get; set; } = string.Empty;
+        public string? BankName { get; set; }
         public string? MaGiaoDich { get; set; }
         public int DiemCongThem { get; set; }
         public int TongDiemMoi { get; set; }
@@ -199,6 +203,7 @@ namespace CafeShared.DTOs
         public List<int> PaidOrderIds { get; set; } = new();
         public decimal TongThanhToan { get; set; }
         public string PhuongThucTT { get; set; } = string.Empty;
+        public string? BankName { get; set; }
         public string? MaGiaoDich { get; set; }
         public string? TxnRef { get; set; }
         public bool TableReleased { get; set; }

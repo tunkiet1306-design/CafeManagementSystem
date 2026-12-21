@@ -156,7 +156,7 @@ namespace CafeManagementSystem.Forms.Admin
                 Size = new Size(260, 40),
                 Placeholder = "Tìm tên món..."
             };
-            txtSearchItem.ValueChanged += async (s, e) => await LoadItemsAsync();
+            AdminUiHelper.AttachSearchDebounce(this, txtSearchItem, LoadItemsAsync, 300);
 
             cboFilterCat = AdminUiHelper.CreateStyledComboBox(272, 7, 180);
             cboFilterCat.SelectedIndexChanged += async (s, e) =>

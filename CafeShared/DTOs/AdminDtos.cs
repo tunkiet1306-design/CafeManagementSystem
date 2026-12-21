@@ -58,6 +58,18 @@ namespace CafeShared.DTOs
         public decimal SoLuongTon { get; set; }
         public decimal MucToiThieu { get; set; }
         public bool IsLowStock { get; set; }
+        public string? NhaCungCap { get; set; }
+        public decimal DonGiaNhap { get; set; }
+        public decimal GiaTriTonKho { get; set; }
+
+        // Dự báo hết hàng thông minh (Smart Restock Forecast 7 ngày)
+        public decimal TieuThu7Ngay { get; set; }
+        public decimal TieuThuBinhQuanNgay { get; set; }
+        public double? SoNgayConLai { get; set; }
+        public string MucDoKhanCap { get; set; } = "AnToan"; // KhanCap | CanhBao | ChuY | AnToan
+        public string NhanDuBao { get; set; } = "Ổn định";
+        public decimal GoiYNhapThem { get; set; }
+        public decimal ChiPhiNhapDuKien { get; set; }
     }
 
     public class UpsertIngredientRequest
@@ -66,6 +78,8 @@ namespace CafeShared.DTOs
         public string DonViTinh { get; set; } = string.Empty;
         public decimal SoLuongTon { get; set; }
         public decimal MucToiThieu { get; set; }
+        public string? NhaCungCap { get; set; }
+        public decimal DonGiaNhap { get; set; }
     }
 
     public class CreateStockSlipRequest
@@ -73,6 +87,7 @@ namespace CafeShared.DTOs
         public int MaNL { get; set; }
         public string LoaiPhieu { get; set; } = "Nhap"; // Nhap | Xuat
         public decimal SoLuong { get; set; }
+        public decimal? DonGiaNhap { get; set; }
         public string? GhiChu { get; set; }
         public int MaNV { get; set; }
     }
@@ -83,6 +98,8 @@ namespace CafeShared.DTOs
         public DateTime NgayLap { get; set; }
         public string LoaiPhieu { get; set; } = string.Empty;
         public decimal SoLuong { get; set; }
+        public decimal DonGiaNhap { get; set; }
+        public decimal ThanhTien { get; set; }
         public string? GhiChu { get; set; }
         public int MaNV { get; set; }
         public string TenNV { get; set; } = string.Empty;
@@ -134,6 +151,8 @@ namespace CafeShared.DTOs
     {
         public int MaNV { get; set; }
         public string HoTen { get; set; } = string.Empty;
+        public int? RoleID { get; set; }
+        public string? ChucVu { get; set; }
         public bool TrangThai { get; set; }
         public bool IsOnline { get; set; }
         public bool IsInShift { get; set; }
@@ -142,6 +161,15 @@ namespace CafeShared.DTOs
         public DateTime Timestamp { get; set; } = DateTime.Now;
         public bool? HasRegisteredFace { get; set; }
         public int? RegisteredFaceCount { get; set; }
+    }
+
+    public class SessionRevokedEvent
+    {
+        public int MaNV { get; set; }
+        public string Reason { get; set; } = string.Empty;
+        public bool IsLocked { get; set; }
+        public int? NewRoleId { get; set; }
+        public DateTime Timestamp { get; set; } = DateTime.Now;
     }
 
     // ==================== CHẤM CÔNG CA LÀM & NHẬN DIỆN KHUÔN MẶT ====================
@@ -187,6 +215,8 @@ namespace CafeShared.DTOs
     {
         public string TenCa { get; set; } = "Ca Sáng";
         public string? AnhKhuonMatBase64 { get; set; }
+        public List<string>? LivenessFramesBase64 { get; set; }
+        public string? LivenessChallenge { get; set; }
         public string PhotoSource { get; set; } = "Webcam"; // "Webcam" | "Upload"
         public string? GhiChu { get; set; }
     }
@@ -195,6 +225,8 @@ namespace CafeShared.DTOs
     {
         public int? MaChamCong { get; set; }
         public string? AnhKhuonMatBase64 { get; set; }
+        public List<string>? LivenessFramesBase64 { get; set; }
+        public string? LivenessChallenge { get; set; }
         public string PhotoSource { get; set; } = "Webcam"; // "Webcam" | "Upload"
         public string? GhiChu { get; set; }
     }
@@ -253,6 +285,11 @@ namespace CafeShared.DTOs
         public decimal EstimatedSalaryThisMonth { get; set; }
         public bool HasRegisteredFace { get; set; }
         public DateTime? FaceRegisteredAt { get; set; }
+        public bool FaceVerificationEnabled { get; set; } = true;
+        public bool AllowPhotoUploadFallback { get; set; }
+        public bool RequireLivenessForWebcam { get; set; }
+        public string? LivenessChallenge { get; set; }
+        public string? LivenessInstruction { get; set; }
     }
 
     public class StaffPayrollSummaryDto
@@ -284,6 +321,13 @@ namespace CafeShared.DTOs
         public int RoleID { get; set; }
         public string? ChucVu { get; set; }
         public int CurrentAdminId { get; set; }
+    }
+
+    public class UpdateFacePolicyRequest
+    {
+        public bool? Enabled { get; set; }
+        public bool? AllowUploadForAllStaff { get; set; }
+        public bool? RequireLiveness { get; set; }
     }
 
     // ==================== UC19: KHUYẾN MÃI / VOUCHER ====================
@@ -326,18 +370,25 @@ namespace CafeShared.DTOs
         public string TenMon { get; set; } = string.Empty;
         public int TongSoLuong { get; set; }
         public decimal DoanhThuMon { get; set; }
+        public decimal GiaVonMon { get; set; }
+        public decimal LoiNhuanGopMon { get; set; }
     }
 
     public class RevenueReportDto
     {
         public DateTime FromDate { get; set; }
         public DateTime ToDate { get; set; }
+        public string ShiftFilter { get; set; } = "Tất cả";
         public decimal TongDoanhThu { get; set; }
         public int TongSoDon { get; set; }
         public decimal GiaTriTrungBinh { get; set; }
         public decimal TongTienGiam { get; set; }
+        public decimal TongGiaVonNguyenLieu { get; set; }
+        public decimal LoiNhuanGop { get; set; }
+        public decimal TyLeGiaVonPhanTram { get; set; }
         public decimal TongLuongNhanVien { get; set; }
         public decimal TongThuongNhanVien { get; set; }
+        public decimal LoiNhuanRong { get; set; }
         public decimal LoiNhuanUocTinh { get; set; }
         public List<DailyRevenuePoint> DailyRevenues { get; set; } = new();
         public List<TopSellingItemDto> TopSellingItems { get; set; } = new();

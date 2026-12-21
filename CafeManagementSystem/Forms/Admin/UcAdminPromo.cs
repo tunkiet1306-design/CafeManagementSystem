@@ -64,7 +64,7 @@ namespace CafeManagementSystem.Forms.Admin
                 Size = new Size(310, 38),
                 Placeholder = "Tìm mã hoặc tên khuyến mãi..."
             };
-            txtSearch.ValueChanged += async (s, e) => await LoadPromosAsync();
+            AdminUiHelper.AttachSearchDebounce(this, txtSearch, LoadPromosAsync, 300);
 
             var btnRefresh = new RoundedButton
             {

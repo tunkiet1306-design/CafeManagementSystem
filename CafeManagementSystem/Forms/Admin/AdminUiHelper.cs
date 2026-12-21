@@ -146,6 +146,40 @@ namespace CafeManagementSystem.Forms.Admin
             btn.Invalidate();
         }
 
+        /// <summary>
+        /// Gắn debounce cho ô tìm kiếm ModernTextBox để tránh bắn API liên tục trên từng phím gõ.
+        /// Timer tự động dọn dẹp khi Control chủ quản bị Dispose.
+        /// </summary>
+        public static System.Windows.Forms.Timer AttachSearchDebounce(
+            Control owner,
+            ModernTextBox textBox,
+            Func<Task> onDebounced,
+            int delayMs = 300)
+        {
+            var timer = new System.Windows.Forms.Timer { Interval = Math.Max(50, delayMs) };
+            timer.Tick += async (s, e) =>
+            {
+                timer.Stop();
+                if (owner.IsDisposed || !owner.IsHandleCreated) return;
+                await onDebounced();
+            };
+
+            textBox.ValueChanged += (s, e) =>
+            {
+                if (owner.IsDisposed) return;
+                timer.Stop();
+                timer.Start();
+            };
+
+            owner.Disposed += (s, e) =>
+            {
+                timer.Stop();
+                timer.Dispose();
+            };
+
+            return timer;
+        }
+
         private static readonly Regex ThousandCommaNumberRegex = new(@"^[1-9]\d{0,2}(,\d{3})+(\.\d+)?$", RegexOptions.Compiled);
 
         public static bool ParseQuantity(string? raw, out decimal value)

@@ -27,6 +27,7 @@ namespace CafeManagementSystem.Services
         public static event Action<TableSessionEndedEvent>? OnTableSessionEnded;
         public static event Action<TableTransferredEvent>? OnTableTransferred;
         public static event Action<StaffStatusChangedEvent>? OnStaffStatusChanged;
+        public static event Action<SessionRevokedEvent>? OnSessionRevoked;
         public static event Action<bool, string>? OnConnectionStateChanged;
 
         public static async Task<(bool Success, string Message)> ConnectAsync(string roleGroup)
@@ -111,6 +112,7 @@ namespace CafeManagementSystem.Services
                 Connection.On<TableSessionEndedEvent>(SignalREvents.NotifyTableSessionEnded, evt => OnTableSessionEnded?.Invoke(evt));
                 Connection.On<TableTransferredEvent>(SignalREvents.NotifyTableTransferred, evt => OnTableTransferred?.Invoke(evt));
                 Connection.On<StaffStatusChangedEvent>(SignalREvents.StaffStatusChanged, evt => OnStaffStatusChanged?.Invoke(evt));
+                Connection.On<SessionRevokedEvent>(SignalREvents.ForceLogout, evt => OnSessionRevoked?.Invoke(evt));
 
                 using var connectCts = new CancellationTokenSource(TimeSpan.FromSeconds(8));
                 await Connection.StartAsync(connectCts.Token);

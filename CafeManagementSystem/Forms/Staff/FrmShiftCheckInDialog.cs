@@ -46,6 +46,8 @@ namespace CafeManagementSystem.Forms.Staff
         private readonly LoginResponse? _pendingLogin;
         private readonly StaffDto? _enrollTargetStaff;
         private readonly bool _canUploadPhoto;
+        private readonly bool _faceVerificationEnabled = true;
+        private readonly bool _requireLivenessForWebcam;
         private readonly ToolTip _toolTip = new();
 
         private ComboBox? cboShift;
@@ -53,6 +55,7 @@ namespace CafeManagementSystem.Forms.Staff
         private PictureBox picCamera = null!;
         private PillBadge badgeFaceState = null!;
         private Label? lblCameraInfo;
+        private Label? lblLivenessPrompt;
         private Label lblInlineError = null!;
         private ModernTextBox? txtNote;
         private RoundedButton btnCapture = null!;
@@ -65,6 +68,13 @@ namespace CafeManagementSystem.Forms.Staff
         private Label? lblQueueCount;
         private FlowLayoutPanel? flpQueuedSamples;
         private readonly List<QueuedFaceSample> _queuedSamples = new();
+
+        // Active Liveness Detection (chuỗi 3 frame webcam + thử thách cử động ngẫu nhiên)
+        private string _livenessChallenge = LivenessChallenges.TurnLeft;
+        private readonly List<string> _capturedLivenessFrames = new();
+        private volatile bool _isCapturingLiveness;
+        private string _livenessOverlayPrompt = string.Empty;
+        private int _livenessCapturedStep;
 
         private List<CaptureDeviceDescriptor> _cameras = new();
         private CaptureDevice? _device;
@@ -95,7 +105,12 @@ namespace CafeManagementSystem.Forms.Staff
         {
             _shiftState = shiftState;
             _mode = isCheckOut ? DialogMode.ShiftCheckOut : DialogMode.ShiftCheckIn;
-            _canUploadPhoto = AppSession.CurrentUser?.RoleId == 1;
+            _faceVerificationEnabled = shiftState.FaceVerificationEnabled;
+            _requireLivenessForWebcam = shiftState.FaceVerificationEnabled && shiftState.RequireLivenessForWebcam;
+            _livenessChallenge = LivenessChallenges.IsValid(shiftState.LivenessChallenge)
+                ? LivenessChallenges.Normalize(shiftState.LivenessChallenge)
+                : LivenessChallenges.PickRandom();
+            _canUploadPhoto = AppSession.CurrentUser?.RoleId == 1 || shiftState.AllowPhotoUploadFallback;
             InitDialog();
         }
 
@@ -106,7 +121,12 @@ namespace CafeManagementSystem.Forms.Staff
         {
             _pendingLogin = pendingLogin;
             _mode = DialogMode.StaffLoginVerify;
-            _canUploadPhoto = pendingLogin.RoleId == 1;
+            _faceVerificationEnabled = true;
+            _requireLivenessForWebcam = pendingLogin.RequireLivenessForWebcam;
+            _livenessChallenge = LivenessChallenges.IsValid(pendingLogin.LivenessChallenge)
+                ? LivenessChallenges.Normalize(pendingLogin.LivenessChallenge)
+                : LivenessChallenges.PickRandom();
+            _canUploadPhoto = pendingLogin.RoleId == 1 || pendingLogin.AllowPhotoUploadFallback;
             InitDialog();
         }
 
@@ -117,6 +137,7 @@ namespace CafeManagementSystem.Forms.Staff
         {
             _enrollTargetStaff = enrollTargetStaff;
             _mode = DialogMode.AdminMultiEnroll;
+            _requireLivenessForWebcam = false;
             _canUploadPhoto = true;
             InitDialog();
         }
@@ -283,15 +304,23 @@ namespace CafeManagementSystem.Forms.Staff
 
             btnCapture = new RoundedButton
             {
-                Text = IsAdminEnrollMode ? "Chụp thêm góc mặt" : "Chụp khuôn mặt",
-                Size = new Size(IsAdminEnrollMode ? 168 : 154, 40),
+                Text = IsAdminEnrollMode
+                    ? "Chụp thêm góc mặt"
+                    : (_requireLivenessForWebcam ? "Quét Liveness (3 bước)" : "Chụp khuôn mặt"),
+                Size = new Size(IsAdminEnrollMode ? 168 : (_requireLivenessForWebcam ? 176 : 154), 40),
                 Margin = new Padding(0, 0, 8, 0),
                 NormalColor = CafeTheme.CoffeePrimary,
                 HoverColor = CafeTheme.CoffeeHover,
                 Font = CafeTheme.FontBodyBold(9.0f),
                 Enabled = false
             };
-            btnCapture.Click += (s, e) => CaptureCurrentFrame();
+            btnCapture.Click += async (s, e) =>
+            {
+                if (!IsAdminEnrollMode && _requireLivenessForWebcam)
+                    await CaptureLivenessSequenceAsync();
+                else
+                    CaptureCurrentFrame();
+            };
 
             btnRetake = new RoundedButton
             {
@@ -676,6 +705,11 @@ namespace CafeManagementSystem.Forms.Staff
                 y += 42;
             }
 
+            if (_requireLivenessForWebcam)
+            {
+                AddLivenessChallengeBox(host, cardW, ref y);
+            }
+
             var autoShiftInfo = new RoundedPanel
             {
                 Location = new Point(16, y),
@@ -811,6 +845,11 @@ namespace CafeManagementSystem.Forms.Staff
                 y += 94;
             }
 
+            if (_requireLivenessForWebcam)
+            {
+                AddLivenessChallengeBox(host, cardW, ref y);
+            }
+
             var noteBox = new RoundedPanel
             {
                 Location = new Point(16, y),
@@ -864,6 +903,46 @@ namespace CafeManagementSystem.Forms.Staff
                 Size = new Size(cardW, 22)
             };
             host.Controls.Add(lblCameraInfo);
+        }
+
+        private void AddLivenessChallengeBox(Panel host, int cardW, ref int y)
+        {
+            var livenessBox = new RoundedPanel
+            {
+                Location = new Point(16, y),
+                Size = new Size(cardW, 86),
+                BorderRadius = 10,
+                FillColor = CafeTheme.SoftWarningBg,
+                BorderColor = CafeTheme.SoftWarningBorder
+            };
+            livenessBox.Controls.Add(new Label
+            {
+                Text = "🛡 Chống giả mạo ảnh tĩnh (Active Liveness):",
+                Font = CafeTheme.FontBodyBold(8.5f),
+                ForeColor = CafeTheme.SoftWarningText,
+                Location = new Point(10, 7),
+                Size = new Size(cardW - 20, 18),
+                UseMnemonic = false
+            });
+            lblLivenessPrompt = new Label
+            {
+                Text = BuildLivenessBoxInstructionText(),
+                Font = CafeTheme.FontSmall(8.1f),
+                ForeColor = CafeTheme.TextPrimary,
+                Location = new Point(10, 27),
+                Size = new Size(cardW - 20, 52),
+                UseMnemonic = false
+            };
+            livenessBox.Controls.Add(lblLivenessPrompt);
+            host.Controls.Add(livenessBox);
+            y += 94;
+        }
+
+        private string BuildLivenessBoxInstructionText()
+        {
+            string arrow = LivenessChallenges.GetDirectionArrow(_livenessChallenge);
+            string instr = LivenessChallenges.GetInstruction(_livenessChallenge);
+            return $"{arrow} Thử thách: {instr}\n• Nhìn thẳng → bấm 'Quét Liveness (3 bước)' rồi thực hiện cử động trong ~2 giây (chặn ảnh in/màn hình).";
         }
 
         private void RefreshQueuedSamplesUi()
@@ -1271,6 +1350,50 @@ namespace CafeManagementSystem.Forms.Staff
             g.DrawLine(cornerPen, ovalRect.Left, ovalRect.Bottom, ovalRect.Left, ovalRect.Bottom - corner);
             g.DrawLine(cornerPen, ovalRect.Right, ovalRect.Bottom, ovalRect.Right - corner, ovalRect.Bottom);
             g.DrawLine(cornerPen, ovalRect.Right, ovalRect.Bottom, ovalRect.Right, ovalRect.Bottom - corner);
+
+            // Vẽ thanh hướng dẫn thử thách Active Liveness & chỉ báo 3 bước ngay trên khung webcam
+            if (_requireLivenessForWebcam && !IsAdminEnrollMode && _photoSource == "Webcam" && (!_isCaptured || _isCapturingLiveness))
+            {
+                string arrow = LivenessChallenges.GetDirectionArrow(_livenessChallenge);
+                string instr = LivenessChallenges.GetInstruction(_livenessChallenge);
+                string bannerText = !string.IsNullOrWhiteSpace(_livenessOverlayPrompt)
+                    ? _livenessOverlayPrompt
+                    : $"{arrow} Thử thách Liveness: {instr}";
+
+                var bannerRect = new Rectangle(12, 10, Math.Max(120, w - 24), 32);
+                using var bannerPath = CafeTheme.CreateRoundedPath(bannerRect, 10);
+                Color bannerBg = _isCapturingLiveness
+                    ? Color.FromArgb(220, 180, 92, 18)
+                    : Color.FromArgb(195, 34, 24, 18);
+                using var bannerBrush = new SolidBrush(bannerBg);
+                g.FillPath(bannerBrush, bannerPath);
+
+                using var bannerFont = CafeTheme.FontBodyBold(8.8f);
+                TextRenderer.DrawText(
+                    g,
+                    bannerText,
+                    bannerFont,
+                    bannerRect,
+                    Color.White,
+                    TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
+
+                // 3 chấm tiến độ thu khung hình Liveness (1: Chính diện, 2: Đang cử động, 3: Hoàn tất)
+                int dotSize = 10;
+                int dotGap = 14;
+                int totalDotW = (dotSize * 3) + (dotGap * 2);
+                int startX = (w - totalDotW) / 2;
+                int dotY = h - 22;
+                for (int step = 1; step <= 3; step++)
+                {
+                    Color dotColor = step <= _livenessCapturedStep
+                        ? CafeTheme.SuccessGreen
+                        : (_isCapturingLiveness && step == _livenessCapturedStep + 1
+                            ? CafeTheme.CaramelAccent
+                            : Color.FromArgb(150, 220, 210, 200));
+                    using var dotBr = new SolidBrush(dotColor);
+                    g.FillEllipse(dotBr, startX + (step - 1) * (dotSize + dotGap), dotY, dotSize, dotSize);
+                }
+            }
         }
 
         private Bitmap? PickSharpestLiveFrameCopy()
@@ -1281,6 +1404,136 @@ namespace CafeManagementSystem.Forms.Staff
             if (_liveFrame != null)
                 return new Bitmap(_liveFrame);
             return null;
+        }
+
+        private Bitmap? CopyCurrentLiveFrameOnly()
+        {
+            if (_liveFrame != null)
+                return new Bitmap(_liveFrame);
+            return null;
+        }
+
+        private async Task<bool> WaitCaptureIntervalAsync(int totalMs)
+        {
+            int elapsed = 0;
+            while (elapsed < totalMs)
+            {
+                if (_isClosing || IsDisposed) return false;
+                int step = Math.Min(100, totalMs - elapsed);
+                await Task.Delay(step);
+                elapsed += step;
+            }
+            return !_isClosing && !IsDisposed;
+        }
+
+        /// <summary>
+        /// Chụp chuỗi 3 khung hình Active Liveness liên tiếp từ FlashCap webcam:
+        /// Frame 1: Chính diện -> Frame 2 (~1.1s): Đang cử động -> Frame 3 (~2.0s): Hoàn tất cử động theo thử thách.
+        /// </summary>
+        private async Task<bool> CaptureLivenessSequenceAsync()
+        {
+            if (_isCapturingLiveness) return false;
+
+            using var frame1 = PickSharpestLiveFrameCopy();
+            if (frame1 == null)
+            {
+                lblInlineError.Text = "Chưa có khung hình từ camera để quét Active Liveness.";
+                return false;
+            }
+
+            _isCapturingLiveness = true;
+            _capturedLivenessFrames.Clear();
+            _livenessCapturedStep = 0;
+            _photoSource = "Webcam";
+            lblInlineError.Text = string.Empty;
+            btnCapture.Enabled = false;
+            btnSubmit.Enabled = false;
+            if (btnPickFile != null) btnPickFile.Enabled = false;
+
+            string arrow = LivenessChallenges.GetDirectionArrow(_livenessChallenge);
+            string instr = LivenessChallenges.GetInstruction(_livenessChallenge);
+
+            try
+            {
+                // Frame 1: Chính diện
+                string f1Base64 = CompressPhotoToBase64(frame1, maxW: 640, maxH: 480, quality: 86L);
+                _capturedLivenessFrames.Add(f1Base64);
+                _capturedFrame?.Dispose();
+                _capturedFrame = new Bitmap(frame1);
+                _capturedBase64 = f1Base64;
+                _livenessCapturedStep = 1;
+
+                _livenessOverlayPrompt = $"{arrow} Bước 1/3 OK! Hãy {instr} ngay...";
+                badgeFaceState.Text = $"● Bước 1/3 xong — Hãy {instr} ngay trong 1 giây!";
+                badgeFaceState.ApplyTone(CafeTheme.SemanticTone.Warning);
+                if (lblLivenessPrompt != null)
+                    lblLivenessPrompt.Text = $"{arrow} Đang quét (1/3): Đã chụp chính diện — Hãy {instr} ngay!";
+                picCamera.Invalidate();
+
+                if (!await WaitCaptureIntervalAsync(1100))
+                    return false;
+
+                // Frame 2: Đang thực hiện cử động (lấy trực tiếp _liveFrame mới nhất, KHÔNG dùng _bestRecentFrame cũ)
+                using (var frame2 = CopyCurrentLiveFrameOnly())
+                {
+                    if (frame2 != null)
+                    {
+                        _capturedLivenessFrames.Add(CompressPhotoToBase64(frame2, maxW: 640, maxH: 480, quality: 84L));
+                        _livenessCapturedStep = 2;
+                    }
+                }
+
+                _livenessOverlayPrompt = $"{arrow} Bước 2/3 OK! Giữ tư thế {instr}...";
+                badgeFaceState.Text = "● Bước 2/3 xong — Giữ thêm 1 giây để chốt 5 điểm landmark...";
+                badgeFaceState.ApplyTone(CafeTheme.SemanticTone.Info);
+                if (lblLivenessPrompt != null)
+                    lblLivenessPrompt.Text = $"{arrow} Đang quét (2/3): Giữ tư thế {instr}...";
+                picCamera.Invalidate();
+
+                if (!await WaitCaptureIntervalAsync(900))
+                    return false;
+
+                // Frame 3: Hoàn tất cử động
+                using (var frame3 = CopyCurrentLiveFrameOnly())
+                {
+                    if (frame3 != null)
+                    {
+                        _capturedLivenessFrames.Add(CompressPhotoToBase64(frame3, maxW: 640, maxH: 480, quality: 84L));
+                        _livenessCapturedStep = 3;
+                    }
+                }
+
+                if (_capturedLivenessFrames.Count < 2)
+                {
+                    lblInlineError.Text = "Camera không trả về đủ khung hình liên tiếp. Vui lòng thử lại.";
+                    return false;
+                }
+
+                _isCaptured = true;
+                _livenessOverlayPrompt = string.Empty;
+                picCamera.Image = _capturedFrame;
+                picCamera.Invalidate();
+
+                btnCapture.Visible = false;
+                btnRetake.Visible = true;
+                badgeFaceState.Text = $"✓ Đã thu {_capturedLivenessFrames.Count}/3 khung hình Active Liveness — Sẵn sàng xác thực AI";
+                badgeFaceState.ApplyTone(CafeTheme.SemanticTone.Success);
+                if (lblLivenessPrompt != null)
+                    lblLivenessPrompt.Text = $"✓ Đã thu {_capturedLivenessFrames.Count}/3 khung hình ({instr}). Bấm nút xác nhận bên dưới để gửi AI kiểm chứng!";
+
+                return true;
+            }
+            finally
+            {
+                _isCapturingLiveness = false;
+                if (!_isClosing && !IsDisposed)
+                {
+                    if (!btnCapture.IsDisposed) btnCapture.Enabled = _cameras.Count > 0 && _device != null;
+                    if (!btnSubmit.IsDisposed) btnSubmit.Enabled = true;
+                    if (btnPickFile != null && !btnPickFile.IsDisposed) btnPickFile.Enabled = _canUploadPhoto;
+                    picCamera.Invalidate();
+                }
+            }
         }
 
         private void CaptureCurrentFrame()
@@ -1333,6 +1586,9 @@ namespace CafeManagementSystem.Forms.Staff
         {
             _isCaptured = false;
             _capturedBase64 = null;
+            _capturedLivenessFrames.Clear();
+            _livenessCapturedStep = 0;
+            _livenessOverlayPrompt = string.Empty;
             _photoSource = "Webcam";
             picCamera.Image = null;
             _capturedFrame?.Dispose();
@@ -1345,6 +1601,23 @@ namespace CafeManagementSystem.Forms.Staff
             btnCapture.Visible = true;
             lblInlineError.Text = string.Empty;
             _toolTip.SetToolTip(lblInlineError, string.Empty);
+
+            // Với chế độ chấm công ca: lấy thử thách Active Liveness ngẫu nhiên mới từ Server khi chụp lại
+            if (!IsLoginMode && !IsAdminEnrollMode && _requireLivenessForWebcam)
+            {
+                try
+                {
+                    var chRes = await ApiService.GetAsync<LivenessChallengeDto>("api/shifts/liveness-challenge");
+                    if (!_isClosing && !IsDisposed && chRes.Success && chRes.Data != null && LivenessChallenges.IsValid(chRes.Data.Challenge))
+                    {
+                        _livenessChallenge = LivenessChallenges.Normalize(chRes.Data.Challenge);
+                    }
+                }
+                catch { }
+            }
+
+            if (lblLivenessPrompt != null && !lblLivenessPrompt.IsDisposed)
+                lblLivenessPrompt.Text = BuildLivenessBoxInstructionText();
 
             if (_cameras.Count == 0)
             {
@@ -1448,6 +1721,9 @@ namespace CafeManagementSystem.Forms.Staff
 
                 _isCaptured = true;
                 _photoSource = "Upload";
+                _capturedLivenessFrames.Clear();
+                _livenessCapturedStep = 0;
+                _livenessOverlayPrompt = string.Empty;
                 picCamera.Image = null;
                 _capturedFrame?.Dispose();
                 _capturedFrame = bmp;
@@ -1460,6 +1736,8 @@ namespace CafeManagementSystem.Forms.Staff
                 lblInlineError.Text = string.Empty;
                 badgeFaceState.Text = "Đã tải ảnh lên thành công — Sẵn sàng xác thực AI";
                 badgeFaceState.ApplyTone(CafeTheme.SemanticTone.Success);
+                if (lblLivenessPrompt != null)
+                    lblLivenessPrompt.Text = "Chế độ tải ảnh (Quản lý / Dự phòng) — Không yêu cầu cử động webcam.";
             }
             catch (Exception ex)
             {
@@ -1517,29 +1795,54 @@ namespace CafeManagementSystem.Forms.Staff
                 return;
             }
 
-            // Nếu camera đang chạy mà người dùng bấm luôn Xác nhận -> tự động chọn khung hình sắc nét nhất!
+            // Nếu camera đang chạy mà người dùng bấm luôn Xác nhận -> tự động quét Liveness 3 bước hoặc chụp khung hình sắc nét nhất!
             if (string.IsNullOrEmpty(_capturedBase64) && _liveFrame != null)
             {
-                CaptureCurrentFrame();
+                if (_requireLivenessForWebcam)
+                {
+                    bool ok = await CaptureLivenessSequenceAsync();
+                    if (!ok || _isClosing || IsDisposed) return;
+                }
+                else
+                {
+                    CaptureCurrentFrame();
+                }
             }
 
-            if (string.IsNullOrEmpty(_capturedBase64))
+            if (_faceVerificationEnabled && string.IsNullOrEmpty(_capturedBase64))
             {
                 lblInlineError.Text = _canUploadPhoto
-                    ? "Vui lòng chụp ảnh khuôn mặt (hoặc chọn ảnh từ máy nếu không có webcam) để xác thực."
-                    : "Vui lòng chụp ảnh khuôn mặt từ webcam để xác thực.";
+                    ? "Vui lòng quét khuôn mặt từ webcam (hoặc chọn ảnh từ máy nếu được phép) để xác thực."
+                    : "Vui lòng quét khuôn mặt trực tiếp từ webcam để xác thực.";
+                return;
+            }
+
+            if (_faceVerificationEnabled && _requireLivenessForWebcam && _photoSource == "Webcam" && _capturedLivenessFrames.Count < 2)
+            {
+                lblInlineError.Text = "Vui lòng bấm 'Quét Liveness (3 bước)' để thu đủ chuỗi khung hình cử động chống giả mạo.";
                 return;
             }
 
             btnSubmit.Enabled = false;
-            btnSubmit.Text = "Đang xác thực khuôn mặt AI...";
+            btnSubmit.Text = _faceVerificationEnabled ? "Đang xác thực AI & Liveness..." : "Đang xác nhận ca làm...";
             lblInlineError.Text = string.Empty;
             _toolTip.SetToolTip(lblInlineError, string.Empty);
-            badgeFaceState.Text = "● AI đang phân tích đa góc & chuẩn hóa ánh sáng...";
+            badgeFaceState.Text = _faceVerificationEnabled
+                ? (_photoSource == "Webcam" && _requireLivenessForWebcam
+                    ? "● AI đang kiểm tra 5 landmark Liveness & đối chiếu khuôn mặt..."
+                    : "● AI đang phân tích đa góc & chuẩn hóa ánh sáng...")
+                : "● Đang gửi xác nhận ca (chế độ dự phòng tắt Face AI)...";
             badgeFaceState.ApplyTone(CafeTheme.SemanticTone.Info);
 
             try
             {
+                List<string>? livenessFramesToSend = (_photoSource == "Webcam" && _capturedLivenessFrames.Count >= 2)
+                    ? new List<string>(_capturedLivenessFrames)
+                    : null;
+                string? livenessChallengeToSend = (_photoSource == "Webcam" && _requireLivenessForWebcam)
+                    ? _livenessChallenge
+                    : null;
+
                 if (IsLoginMode)
                 {
                     string? chosenShift = null;
@@ -1552,6 +1855,8 @@ namespace CafeManagementSystem.Forms.Staff
                         {
                             FaceChallengeToken = _pendingLogin!.FaceChallengeToken ?? string.Empty,
                             AnhKhuonMatBase64 = _capturedBase64,
+                            LivenessFramesBase64 = livenessFramesToSend,
+                            LivenessChallenge = livenessChallengeToSend,
                             PhotoSource = _photoSource,
                             TenCa = chosenShift
                         });
@@ -1562,7 +1867,7 @@ namespace CafeManagementSystem.Forms.Staff
                     {
                         lblInlineError.Text = loginRes.Message;
                         _toolTip.SetToolTip(lblInlineError, loginRes.Message);
-                        badgeFaceState.Text = "✗ Xác thực khuôn mặt không đạt — Bấm 'Chụp lại'";
+                        badgeFaceState.Text = "✗ Xác thực AI / Liveness không đạt — Bấm 'Chụp lại'";
                         badgeFaceState.ApplyTone(CafeTheme.SemanticTone.Danger);
                         return;
                     }
@@ -1586,6 +1891,8 @@ namespace CafeManagementSystem.Forms.Staff
                     {
                         MaChamCong = _shiftState!.ActiveShift?.MaChamCong,
                         AnhKhuonMatBase64 = _capturedBase64,
+                        LivenessFramesBase64 = livenessFramesToSend,
+                        LivenessChallenge = livenessChallengeToSend,
                         PhotoSource = _photoSource,
                         GhiChu = noteText
                     });
@@ -1598,6 +1905,8 @@ namespace CafeManagementSystem.Forms.Staff
                     {
                         TenCa = shiftName,
                         AnhKhuonMatBase64 = _capturedBase64,
+                        LivenessFramesBase64 = livenessFramesToSend,
+                        LivenessChallenge = livenessChallengeToSend,
                         PhotoSource = _photoSource,
                         GhiChu = noteText
                     });

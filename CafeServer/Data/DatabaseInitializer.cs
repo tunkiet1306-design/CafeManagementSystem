@@ -40,7 +40,9 @@ BEGIN
         [TenNL] NVARCHAR(100) NOT NULL,
         [DonViTinh] NVARCHAR(30) NOT NULL,
         [SoLuongTon] DECIMAL(18,2) NOT NULL DEFAULT 0,
-        [MucToiThieu] DECIMAL(18,2) NOT NULL DEFAULT 0
+        [MucToiThieu] DECIMAL(18,2) NOT NULL DEFAULT 0,
+        [NhaCungCap] NVARCHAR(120) NULL,
+        [DonGiaNhap] DECIMAL(18,2) NOT NULL DEFAULT 0
     );
 END;
 
@@ -263,6 +265,8 @@ BEGIN
         [NgayLap] DATETIME NOT NULL DEFAULT GETDATE(),
         [LoaiPhieu] NVARCHAR(20) NOT NULL,
         [SoLuong] DECIMAL(18,2) NOT NULL,
+        [DonGiaNhap] DECIMAL(18,2) NOT NULL DEFAULT 0,
+        [ThanhTien] DECIMAL(18,2) NOT NULL DEFAULT 0,
         [GhiChu] NVARCHAR(300) NULL,
         [MaNV] INT NOT NULL,
         [MaNL] INT NOT NULL,
@@ -426,6 +430,82 @@ BEGIN
         [MaTB] INT NOT NULL,
         CONSTRAINT [PK_THONGBAO_DADOC] PRIMARY KEY CLUSTERED ([UserType] ASC, [UserId] ASC, [MaTB] ASC)
     );
+END;
+
+-- Chuẩn hóa TargetScope cũ từng lưu nhầm tên SignalR Group sang scope chuẩn của NotificationsController
+UPDATE [dbo].[THONGBAO] SET [TargetScope] = N'QuanLy' WHERE [TargetScope] = N'Group_QuanLy';
+UPDATE [dbo].[THONGBAO] SET [TargetScope] = N'KDS' WHERE [TargetScope] = N'Group_KDS';
+UPDATE [dbo].[THONGBAO] SET [TargetScope] = N'Customer' WHERE [TargetScope] = N'Group_KhachHang';
+
+IF OBJECT_ID(N'[dbo].[PHIEN_THANHTOAN_QR]', N'U') IS NULL
+BEGIN
+    CREATE TABLE [dbo].[PHIEN_THANHTOAN_QR](
+        [TxnRef] NVARCHAR(64) NOT NULL PRIMARY KEY,
+        [Provider] NVARCHAR(20) NOT NULL DEFAULT N'SePay',
+        [MaBan] INT NULL,
+        [TargetOrderId] INT NULL,
+        [MaNV] INT NULL,
+        [CreatedByCustomerId] INT NULL,
+        [MaKM] NVARCHAR(30) NULL,
+        [DiemSuDung] INT NOT NULL DEFAULT 0,
+        [ExpectedAmount] DECIMAL(18,2) NOT NULL DEFAULT 0,
+        [OrderIdsJson] NVARCHAR(MAX) NULL,
+        [SplitItemsJson] NVARCHAR(MAX) NULL,
+        [Status] NVARCHAR(20) NOT NULL DEFAULT N'Pending',
+        [RetryCount] INT NOT NULL DEFAULT 0,
+        [LastError] NVARCHAR(500) NULL,
+        [ReceiptJson] NVARCHAR(MAX) NULL,
+        [CreatedAt] DATETIME NOT NULL DEFAULT GETDATE(),
+        [UpdatedAt] DATETIME NOT NULL DEFAULT GETDATE()
+    );
+END;
+
+IF OBJECT_ID(N'[dbo].[GIAOCA_DOISOAT]', N'U') IS NULL
+BEGIN
+    CREATE TABLE [dbo].[GIAOCA_DOISOAT](
+        [MaGiaoCa] INT IDENTITY(1,1) NOT NULL PRIMARY KEY,
+        [MaChamCong] INT NULL,
+        [MaNV] INT NOT NULL,
+        [TenCa] NVARCHAR(50) NOT NULL DEFAULT N'Ca Sáng',
+        [ThoiGianMo] DATETIME NOT NULL DEFAULT GETDATE(),
+        [ThoiGianDong] DATETIME NULL,
+        [QuyDauCa] DECIMAL(18,2) NOT NULL DEFAULT 0,
+        [DoanhThuTienMat] DECIMAL(18,2) NOT NULL DEFAULT 0,
+        [DoanhThuVietQR] DECIMAL(18,2) NOT NULL DEFAULT 0,
+        [DoanhThuVnPay] DECIMAL(18,2) NOT NULL DEFAULT 0,
+        [TongDoanhThu] DECIMAL(18,2) NOT NULL DEFAULT 0,
+        [TongGiamGia] DECIMAL(18,2) NOT NULL DEFAULT 0,
+        [SoDonDaThanhToan] INT NOT NULL DEFAULT 0,
+        [SoDonHuy] INT NOT NULL DEFAULT 0,
+        [TienMatKyVong] DECIMAL(18,2) NOT NULL DEFAULT 0,
+        [TienMatThucTe] DECIMAL(18,2) NULL,
+        [ChenhLech] DECIMAL(18,2) NULL,
+        [TrangThai] NVARCHAR(20) NOT NULL DEFAULT N'DangMo',
+        [GhiChu] NVARCHAR(500) NULL,
+        [NguoiNhanCa] NVARCHAR(100) NULL,
+        CONSTRAINT [FK_GIAOCA_NHANVIEN] FOREIGN KEY ([MaNV]) REFERENCES [dbo].[NHANVIEN]([MaNV]),
+        CONSTRAINT [FK_GIAOCA_CHAMCONG] FOREIGN KEY ([MaChamCong]) REFERENCES [dbo].[CHAMCONG_CA]([MaChamCong]) ON DELETE SET NULL
+    );
+END;
+
+IF COL_LENGTH(N'dbo.NGUYENLIEU', N'NhaCungCap') IS NULL
+BEGIN
+    ALTER TABLE [dbo].[NGUYENLIEU] ADD [NhaCungCap] NVARCHAR(120) NULL;
+END;
+
+IF COL_LENGTH(N'dbo.NGUYENLIEU', N'DonGiaNhap') IS NULL
+BEGIN
+    ALTER TABLE [dbo].[NGUYENLIEU] ADD [DonGiaNhap] DECIMAL(18,2) NOT NULL CONSTRAINT [DF_NGUYENLIEU_DonGiaNhap] DEFAULT(0);
+END;
+
+IF COL_LENGTH(N'dbo.PHIEUKHO', N'DonGiaNhap') IS NULL
+BEGIN
+    ALTER TABLE [dbo].[PHIEUKHO] ADD [DonGiaNhap] DECIMAL(18,2) NOT NULL CONSTRAINT [DF_PHIEUKHO_DonGiaNhap] DEFAULT(0);
+END;
+
+IF COL_LENGTH(N'dbo.PHIEUKHO', N'ThanhTien') IS NULL
+BEGIN
+    ALTER TABLE [dbo].[PHIEUKHO] ADD [ThanhTien] DECIMAL(18,2) NOT NULL CONSTRAINT [DF_PHIEUKHO_ThanhTien] DEFAULT(0);
 END;";
 
             await db.Database.ExecuteSqlRawAsync(ddl);
@@ -467,6 +547,16 @@ END;
 IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = N'IX_NVKMM_MaNV' AND object_id = OBJECT_ID(N'[dbo].[NHANVIEN_KHUONMAT_MAU]'))
 BEGIN
     EXEC(N'CREATE NONCLUSTERED INDEX [IX_NVKMM_MaNV] ON [dbo].[NHANVIEN_KHUONMAT_MAU] ([MaNV] ASC, [NgayTao] ASC)');
+END;
+
+IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = N'IX_PHIEN_QR_Status_CreatedAt' AND object_id = OBJECT_ID(N'[dbo].[PHIEN_THANHTOAN_QR]'))
+BEGIN
+    EXEC(N'CREATE NONCLUSTERED INDEX [IX_PHIEN_QR_Status_CreatedAt] ON [dbo].[PHIEN_THANHTOAN_QR] ([Status] ASC, [CreatedAt] DESC)');
+END;
+
+IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = N'IX_GIAOCA_DOISOAT_TrangThai_ThoiGianMo' AND object_id = OBJECT_ID(N'[dbo].[GIAOCA_DOISOAT]'))
+BEGIN
+    EXEC(N'CREATE NONCLUSTERED INDEX [IX_GIAOCA_DOISOAT_TrangThai_ThoiGianMo] ON [dbo].[GIAOCA_DOISOAT] ([TrangThai] ASC, [ThoiGianMo] DESC)');
 END;";
 
             await db.Database.OpenConnectionAsync();
@@ -483,7 +573,7 @@ END;";
 
         private static async Task SeedDataAsync(CafeDbContext db)
         {
-            string defaultPassHash = PasswordHelper.HashSha256("123456");
+            string defaultPassHash = PasswordHelper.HashPassword("123456");
 
             // 1. Bàn (10 bàn)
             if (!await db.Bans.AnyAsync())
@@ -573,6 +663,57 @@ END;";
                 );
                 await db.SaveChangesAsync();
             }
+
+            // 6b. Tự động cập nhật đơn giá nhập (VNĐ/ĐVT) & Nhà cung cấp mặc định cho 25 nguyên liệu (idempotent — không ghi đè giá Admin đã tùy chỉnh)
+            var defaultCostCatalog = new Dictionary<string, (decimal UnitCost, string Supplier)>(StringComparer.OrdinalIgnoreCase)
+            {
+                ["Bột cà phê Robusta"] = (240m, "Cà phê Cầu Đất Farm"),
+                ["Sữa đặc"] = (62m, "Vinamilk Distribution"),
+                ["Sữa tươi không đường"] = (34m, "Dalatmilk / TH True Milk"),
+                ["Trà đen"] = (220m, "Trà Lộc Phát Bảo Lộc"),
+                ["Đường nước"] = (28m, "Đường Biên Hòa"),
+                ["Trân châu đen"] = (65m, "Nguyên liệu Pha chế Việt"),
+                ["Thạch dừa"] = (50m, "Nguyên liệu Pha chế Việt"),
+                ["Bánh Tiramisu"] = (19000m, "Tiệm Bánh Thủ Công UIT Bakery"),
+                ["Bột Matcha Nhật"] = (1400m, "Uji Matcha Import"),
+                ["Bột Cacao / Sô-cô-la"] = (280m, "Cacao Đắk Lắk"),
+                ["Trà Ô Long"] = (320m, "Trà Ô Long Bảo Lộc"),
+                ["Kem béo Rich / Whipping"] = (115m, "Rich's Vietnam"),
+                ["Bột phô mai (Cheese Foam)"] = (340m, "Nguyên liệu Pha chế Việt"),
+                ["Sốt Caramel"] = (140m, "Torani / Monin Vietnam"),
+                ["Sốt Sô-cô-la"] = (135m, "Torani / Monin Vietnam"),
+                ["Sữa yến mạch (Oat Milk)"] = (68m, "Oatside Vietnam"),
+                ["Trân châu trắng 3Q"] = (85m, "Nguyên liệu Pha chế Việt"),
+                ["Pudding trứng"] = (4500m, "Bếp nội bộ The UIT Coffee"),
+                ["Củ năng giòn"] = (110m, "Nông sản Miền Tây"),
+                ["Thạch đào / Nha đam"] = (60m, "Nguyên liệu Pha chế Việt"),
+                ["Bánh Oreo nghiền"] = (150m, "Mondelez Kinh Đô"),
+                ["Siro Đào / Vải / Dâu"] = (165m, "Monin Vietnam"),
+                ["Bánh Croissant Bơ Pháp"] = (15000m, "Tiệm Bánh Thủ Công UIT Bakery"),
+                ["Bánh Mousse Chanh Dây"] = (21000m, "Tiệm Bánh Thủ Công UIT Bakery"),
+                ["Bánh Phô Mai Cháy"] = (24000m, "Tiệm Bánh Thủ Công UIT Bakery")
+            };
+
+            var existingIngredients = await db.NguyenLieus.ToListAsync();
+            bool anyCostSeeded = false;
+            foreach (var nl in existingIngredients)
+            {
+                if (defaultCostCatalog.TryGetValue(nl.TenNL, out var info))
+                {
+                    if (nl.DonGiaNhap <= 0m)
+                    {
+                        nl.DonGiaNhap = info.UnitCost;
+                        anyCostSeeded = true;
+                    }
+                    if (string.IsNullOrWhiteSpace(nl.NhaCungCap))
+                    {
+                        nl.NhaCungCap = info.Supplier;
+                        anyCostSeeded = true;
+                    }
+                }
+            }
+            if (anyCostSeeded)
+                await db.SaveChangesAsync();
 
             // 7. Thực đơn (27 món chuẩn quán cafe Việt Nam)
             if (!await db.MonAns.AnyAsync())

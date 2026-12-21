@@ -19,12 +19,14 @@ namespace CafeManagementSystem.Forms.Auth
         private RoundedButton btnLogin = null!;
         private Label lblConnDot = null!;
         private Label lblConnText = null!;
+        private readonly ToolTip _connTooltip = new();
 
         public FrmLogin()
         {
             DoubleBuffered = true;
             BuildUI();
             Load += async (s, e) => await CheckServerSilentAsync();
+            FormClosed += (s, e) => _connTooltip.Dispose();
         }
 
         private void BuildUI()
@@ -613,18 +615,20 @@ namespace CafeManagementSystem.Forms.Auth
             lblConnDot.ForeColor = CafeTheme.CaramelAccent;
             lblConnText.Text = "Đang kết nối máy chủ...";
 
-            var res = await ApiService.GetAsync<object>("api/systemtest/ping-db");
+            var (healthy, message, rttMs) = await ApiService.CheckHealthWithLatencyAsync();
             if (IsDisposed || !IsHandleCreated) return;
 
-            if (res.Success)
+            if (healthy)
             {
                 lblConnDot.ForeColor = Color.FromArgb(110, 231, 183);
-                lblConnText.Text = "Hệ thống sẵn sàng (Trực tuyến)";
+                lblConnText.Text = $"Trực tuyến  •  {rttMs:0.#} ms";
+                _connTooltip.SetToolTip(lblConnText, $"{AppSession.ServerUrl}\n{message}");
             }
             else
             {
                 lblConnDot.ForeColor = Color.FromArgb(252, 165, 165);
                 lblConnText.Text = "Chưa kết nối được máy chủ";
+                _connTooltip.SetToolTip(lblConnText, $"{AppSession.ServerUrl}\n{message}");
             }
         }
 
@@ -638,13 +642,16 @@ namespace CafeManagementSystem.Forms.Auth
             }
         }
 
-        // Hộp thoại Cài đặt máy chủ gọn gàng (chỉ mở khi cần cấu hình kết nối)
+        // Hộp thoại Cài đặt máy chủ + Quét UDP LAN Auto-Discovery & đo độ trễ RTT (NT106)
         private sealed class FrmServerSettingsDialog : Form
         {
             private readonly ModernTextBox _txtUrl;
             private readonly Label _lblStatus;
+            private readonly RoundedButton _btnScanLan;
+            private readonly ListView _lvServers;
             private readonly RoundedButton _btnTest;
             private readonly RoundedButton _btnSave;
+            private CancellationTokenSource? _scanCts;
 
             public string? SelectedUrl { get; private set; }
 
@@ -653,8 +660,8 @@ namespace CafeManagementSystem.Forms.Auth
                 DoubleBuffered = true;
                 SuspendLayout();
 
-                Text = "Cài đặt kết nối máy chủ";
-                ClientSize = new Size(460, 240);
+                Text = "Cài đặt kết nối máy chủ & Quét mạng LAN (UDP)";
+                ClientSize = new Size(580, 466);
                 StartPosition = FormStartPosition.CenterParent;
                 FormBorderStyle = FormBorderStyle.FixedDialog;
                 MaximizeBox = false;
@@ -665,8 +672,8 @@ namespace CafeManagementSystem.Forms.Auth
                 var header = new Panel { Dock = DockStyle.Top, Height = 58, BackColor = CafeTheme.EspressoDark };
                 header.Controls.Add(new Label
                 {
-                    Text = "Cài đặt máy chủ kết nối",
-                    Font = CafeTheme.FontHeading(13f),
+                    Text = "Cài đặt máy chủ kết nối  •  UDP LAN Discovery",
+                    Font = CafeTheme.FontHeading(12.5f),
                     ForeColor = Color.White,
                     Location = new Point(22, 16),
                     AutoSize = true
@@ -674,36 +681,107 @@ namespace CafeManagementSystem.Forms.Auth
 
                 var lblCap = new Label
                 {
-                    Text = "Địa chỉ máy chủ (HTTPS Cloud hoặc mạng nội bộ):",
+                    Text = "Địa chỉ máy chủ (HTTPS Cloud hoặc IP mạng nội bộ):",
                     Font = CafeTheme.FontBodyBold(9.2f),
                     ForeColor = CafeTheme.TextPrimary,
-                    Location = new Point(22, 74),
-                    Size = new Size(416, 22)
+                    Location = new Point(22, 72),
+                    Size = new Size(536, 20)
                 };
 
                 _txtUrl = new ModernTextBox
                 {
-                    Location = new Point(22, 100),
-                    Size = new Size(416, 42),
-                    Placeholder = "VD: https://the-uit-coffee-server.onrender.com"
+                    Location = new Point(22, 96),
+                    Size = new Size(536, 40),
+                    Placeholder = "VD: http://192.168.1.10:5000 hoặc https://the-uit-coffee-server.onrender.com"
                 };
                 _txtUrl.Value = currentUrl;
 
                 _lblStatus = new Label
                 {
-                    Text = "Nhập địa chỉ máy chủ rồi bấm Kiểm tra hoặc Lưu.",
+                    Text = "Nhập địa chỉ máy chủ hoặc bấm Quét LAN (UDP) để tự động tìm CafeServer.",
                     Font = CafeTheme.FontSmall(8.6f),
                     ForeColor = CafeTheme.TextSecondary,
-                    Location = new Point(22, 148),
-                    Size = new Size(416, 20),
+                    Location = new Point(22, 142),
+                    Size = new Size(536, 20),
+                    UseMnemonic = false
+                };
+
+                var lblLanHeader = new Label
+                {
+                    Text = $"Máy chủ trong mạng LAN (UDP cổng {UdpDiscoveryConstants.DefaultPort}):",
+                    Font = CafeTheme.FontBodyBold(9.0f),
+                    ForeColor = CafeTheme.EspressoDark,
+                    Location = new Point(22, 174),
+                    Size = new Size(282, 22),
+                    UseMnemonic = false
+                };
+
+                _btnScanLan = new RoundedButton
+                {
+                    Text = "Quét Server trong mạng LAN (UDP)",
+                    Location = new Point(308, 168),
+                    Size = new Size(250, 34),
+                    BorderRadius = 9,
+                    NormalColor = CafeTheme.InfoBlue,
+                    HoverColor = Color.FromArgb(30, 88, 148),
+                    Font = CafeTheme.FontBodyBold(8.9f),
+                    IconKind = CafeTheme.CafeIconKind.Network
+                };
+                _btnScanLan.Click += async (s, e) => await ScanLanAsync();
+
+                _lvServers = new ListView
+                {
+                    Location = new Point(22, 210),
+                    Size = new Size(536, 168),
+                    View = View.Details,
+                    FullRowSelect = true,
+                    GridLines = true,
+                    MultiSelect = false,
+                    HideSelection = false,
+                    BorderStyle = BorderStyle.FixedSingle,
+                    BackColor = Color.White,
+                    Font = CafeTheme.FontSmall(9.0f)
+                };
+                _lvServers.Columns.Add("Dịch vụ / Máy chủ", 174);
+                _lvServers.Columns.Add("Địa chỉ IP:Port", 156);
+                _lvServers.Columns.Add("Độ trễ (RTT)", 86);
+                _lvServers.Columns.Add("Trạng thái", 112);
+
+                _lvServers.SelectedIndexChanged += (s, e) =>
+                {
+                    if (_lvServers.SelectedItems.Count > 0 && _lvServers.SelectedItems[0].Tag is DiscoveredCafeServer srv)
+                    {
+                        _txtUrl.Value = srv.BaseUrl;
+                        _lblStatus.Text = $"Đã chọn {srv.ServiceName} ({srv.BaseUrl}) • RTT {srv.RttMs:0.#} ms • DB: {srv.DatabaseStatus}";
+                        _lblStatus.ForeColor = CafeTheme.EspressoMid;
+                    }
+                };
+
+                _lvServers.DoubleClick += (s, e) =>
+                {
+                    if (_lvServers.SelectedItems.Count > 0 && _lvServers.SelectedItems[0].Tag is DiscoveredCafeServer srv)
+                    {
+                        SelectedUrl = ClientConfigService.NormalizeUrl(srv.BaseUrl);
+                        DialogResult = DialogResult.OK;
+                        Close();
+                    }
+                };
+
+                var lblLanHint = new Label
+                {
+                    Text = "Chọn một máy chủ để điền địa chỉ • Nhấp đúp để kết nối 1 chạm không cần gõ tay IP.",
+                    Font = CafeTheme.FontSmall(8.2f),
+                    ForeColor = CafeTheme.TextSecondary,
+                    Location = new Point(22, 384),
+                    Size = new Size(536, 18),
                     UseMnemonic = false
                 };
 
                 _btnTest = new RoundedButton
                 {
                     Text = "Kiểm tra kết nối",
-                    Location = new Point(22, 180),
-                    Size = new Size(156, 40),
+                    Location = new Point(22, 412),
+                    Size = new Size(158, 40),
                     NormalColor = CafeTheme.EspressoMid,
                     HoverColor = CafeTheme.CoffeePrimary
                 };
@@ -711,9 +789,9 @@ namespace CafeManagementSystem.Forms.Auth
 
                 _btnSave = new RoundedButton
                 {
-                    Text = "Lưu cấu hình",
-                    Location = new Point(190, 180),
-                    Size = new Size(134, 40),
+                    Text = "Lưu & Kết nối máy chủ",
+                    Location = new Point(192, 412),
+                    Size = new Size(244, 40),
                     NormalColor = CafeTheme.SuccessGreen,
                     HoverColor = CafeTheme.SuccessHover
                 };
@@ -727,14 +805,25 @@ namespace CafeManagementSystem.Forms.Auth
                 var btnCancel = new RoundedButton
                 {
                     Text = "Đóng",
-                    Location = new Point(334, 180),
-                    Size = new Size(104, 40),
+                    Location = new Point(448, 412),
+                    Size = new Size(110, 40),
                     NormalColor = Color.FromArgb(140, 128, 120),
                     HoverColor = Color.FromArgb(115, 104, 96)
                 };
                 btnCancel.Click += (s, e) => Close();
 
-                Controls.AddRange(new Control[] { header, lblCap, _txtUrl, _lblStatus, _btnTest, _btnSave, btnCancel });
+                Controls.AddRange(new Control[]
+                {
+                    header, lblCap, _txtUrl, _lblStatus,
+                    lblLanHeader, _btnScanLan, _lvServers, lblLanHint,
+                    _btnTest, _btnSave, btnCancel
+                });
+
+                FormClosed += (s, e) =>
+                {
+                    _scanCts?.Cancel();
+                    _scanCts?.Dispose();
+                };
 
                 AutoScaleDimensions = new SizeF(96F, 96F);
                 AutoScaleMode = AutoScaleMode.Dpi;
@@ -742,35 +831,111 @@ namespace CafeManagementSystem.Forms.Auth
                 PerformLayout();
             }
 
-            private async Task TestUrlAsync()
+            private async Task ScanLanAsync()
             {
-                _btnTest.Enabled = false;
-                _lblStatus.Text = "Đang kiểm tra kết nối tới máy chủ...";
+                _scanCts?.Cancel();
+                _scanCts?.Dispose();
+                _scanCts = new CancellationTokenSource();
+
+                _btnScanLan.Enabled = false;
+                _btnScanLan.Text = "Đang quét mạng LAN...";
+                _lvServers.Items.Clear();
+                _lblStatus.Text = $"Đang phát gói tin UDP Broadcast tới cổng {UdpDiscoveryConstants.DefaultPort}...";
                 _lblStatus.ForeColor = CafeTheme.InfoBlue;
 
-                string prevUrl = AppSession.ServerUrl;
                 try
                 {
-                    string testUrl = ClientConfigService.NormalizeUrl(_txtUrl.Value);
-                    _txtUrl.Value = testUrl;
-                    AppSession.ServerUrl = testUrl;
-                    var res = await ApiService.GetAsync<object>("api/systemtest/ping-db");
+                    var servers = await UdpDiscoveryClient.DiscoverServersAsync(
+                        UdpDiscoveryConstants.DefaultPort,
+                        timeoutMs: 1800,
+                        cancellationToken: _scanCts.Token);
+
                     if (IsDisposed) return;
 
-                    if (res.Success)
+                    _lvServers.BeginUpdate();
+                    try
                     {
-                        _lblStatus.Text = "✓ Kết nối máy chủ & cơ sở dữ liệu thành công!";
+                        foreach (var srv in servers)
+                        {
+                            string displayName = string.IsNullOrWhiteSpace(srv.MachineName)
+                                ? srv.ServiceName
+                                : $"{srv.ServiceName} ({srv.MachineName})";
+                            string statusText = string.Equals(srv.HealthStatus, "Healthy", StringComparison.OrdinalIgnoreCase)
+                                ? "● Sẵn sàng"
+                                : "▲ DB gián đoạn";
+
+                            var item = new ListViewItem(displayName) { Tag = srv };
+                            item.SubItems.Add($"{srv.IpAddress}:{srv.HttpPort}");
+                            item.SubItems.Add($"{srv.RttMs:0.#} ms");
+                            item.SubItems.Add(statusText);
+                            item.ForeColor = string.Equals(srv.HealthStatus, "Healthy", StringComparison.OrdinalIgnoreCase)
+                                ? CafeTheme.TextPrimary
+                                : CafeTheme.WarningAmber;
+                            _lvServers.Items.Add(item);
+                        }
+                    }
+                    finally
+                    {
+                        _lvServers.EndUpdate();
+                    }
+
+                    if (servers.Count > 0)
+                    {
+                        _lvServers.Items[0].Selected = true;
+                        _lblStatus.Text = $"✓ Tìm thấy {servers.Count} máy chủ CafeServer trong mạng LAN (nhấp đúp để kết nối 1 chạm).";
                         _lblStatus.ForeColor = CafeTheme.SuccessGreen;
                     }
                     else
                     {
-                        _lblStatus.Text = "✕ Không kết nối được máy chủ này. Vui lòng kiểm tra lại địa chỉ.";
+                        _lblStatus.Text = "Không tìm thấy CafeServer nào qua UDP Broadcast (kiểm tra Server đã chạy hoặc Firewall cổng UDP 5001).";
+                        _lblStatus.ForeColor = CafeTheme.WarningAmber;
+                    }
+                }
+                catch (OperationCanceledException) { }
+                catch (Exception ex)
+                {
+                    if (!IsDisposed)
+                    {
+                        _lblStatus.Text = $"✕ Lỗi quét UDP LAN: {ex.Message}";
                         _lblStatus.ForeColor = CafeTheme.DangerRed;
                     }
                 }
                 finally
                 {
-                    AppSession.ServerUrl = prevUrl;
+                    if (!_btnScanLan.IsDisposed)
+                    {
+                        _btnScanLan.Enabled = true;
+                        _btnScanLan.Text = "Quét Server trong mạng LAN (UDP)";
+                    }
+                }
+            }
+
+            private async Task TestUrlAsync()
+            {
+                _btnTest.Enabled = false;
+                _lblStatus.Text = "Đang kiểm tra kết nối HTTP tới máy chủ...";
+                _lblStatus.ForeColor = CafeTheme.InfoBlue;
+
+                try
+                {
+                    string testUrl = ClientConfigService.NormalizeUrl(_txtUrl.Value);
+                    _txtUrl.Value = testUrl;
+                    var (healthy, message, _) = await ApiService.CheckHealthWithLatencyAsync(testUrl);
+                    if (IsDisposed) return;
+
+                    if (healthy)
+                    {
+                        _lblStatus.Text = $"✓ {message}";
+                        _lblStatus.ForeColor = CafeTheme.SuccessGreen;
+                    }
+                    else
+                    {
+                        _lblStatus.Text = $"✕ {message}";
+                        _lblStatus.ForeColor = CafeTheme.DangerRed;
+                    }
+                }
+                finally
+                {
                     if (!_btnTest.IsDisposed) _btnTest.Enabled = true;
                 }
             }

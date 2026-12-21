@@ -55,3 +55,13 @@ services:
         generateValue: true
       - key: SePaySettings__PollIntervalSeconds
         value: "3"
+      # Tối ưu RAM cho Render Free (512MB): tắt Server GC và mặc định tắt nạp ONNX Face AI (SCRFD + ArcFace)
+      # Khi chạy local hoặc nâng cấp gói >= 1GB RAM, đổi FaceVerificationSettings__Enabled thành "true"
+      - key: DOTNET_gcServer
+        value: "0"
+      - key: FaceVerificationSettings__Enabled
+        value: "false"
+      - key: FaceVerificationSettings__AllowUploadForAllStaff
+        value: "false"
+      - key: UdpDiscoverySettings__Enabled
+        value: "false"

@@ -3,7 +3,8 @@
 Hệ thống đã được chuẩn hóa đầy đủ cho môi trường Internet thực tế:
 - **Bảo mật API & SignalR**: Xác thực **JWT Bearer Token** + phân quyền **RBAC theo Role** (`0`: Khách hàng, `1`: Quản lý/Admin, `2`: Thu ngân, `3`: Pha chế KDS). Chặn giả mạo nhóm SignalR, chống brute-force đăng nhập/OTP bằng **Rate Limiting** (`20 req/phút/IP`), ẩn stack trace ở Production.
 - **Tương thích Reverse Proxy HTTPS**: Cấu hình `ForwardedHeaders` (`X-Forwarded-For`, `X-Forwarded-Proto`), lắng nghe động biến `PORT`, endpoint `GET /health` kiểm tra kết nối SQL Server, SignalR keep-alive 15s/timeout 60s cho mạng 4G/Internet.
-- **Tự động khởi tạo Cloud SQL Server**: `DatabaseInitializer` tự động tạo đủ 17 bảng + seed 10 bàn, 3 nhân viên, 2 khách mẫu, 5 danh mục, 27 món, 15 topping, 25 nguyên liệu & công thức ngay lần chạy đầu tiên trên DB Cloud rỗng.
+- **Tự động khởi tạo Cloud SQL Server**: `DatabaseInitializer` tự động tạo đủ **25 bảng** + 7 Index + seed 10 bàn, 3 nhân viên, 2 khách mẫu, 2 voucher, 5 danh mục, 27 món, 15 topping, 25 nguyên liệu (kèm đơn giá nhập COGS & nhà cung cấp) và công thức định lượng ngay lần chạy đầu tiên trên DB Cloud rỗng.
+- **Tối ưu RAM cho Cloud Free Tier (512MB) & LAN UDP**: Bật Workstation GC (`DOTNET_gcServer=0`), mặc định tắt nạp model ONNX Face AI (`FaceVerificationSettings__Enabled=false`) và tự động tắt dịch vụ LAN UDP Broadcast (`UdpDiscoverySettings__Enabled=false`) trên Render Free để tránh OOM; hỗ trợ bật lại Face AI khi chạy Local hoặc gói Cloud >= 1GB RAM.
 - **Bảo mật Secret**: Toàn bộ thông tin nhạy cảm (`ConnectionStrings`, `JwtSettings__SecretKey`, `SmtpSettings__AppPassword`, `SePaySettings__ApiToken`, `SePaySettings__WebhookApiKey`) đọc từ **Environment Variables** trên Cloud; file `CafeServer/appsettings.Local.json` chỉ dùng khi dev trên máy cá nhân và đã được đưa vào `.gitignore`.
 - **Thanh toán VietQR + SePay tức thì qua Internet**: Hỗ trợ cả **SePay Webhook** (có kiểm tra `Authorization: Apikey <key>`) lẫn **Background Polling** dự phòng.
 
@@ -48,7 +49,7 @@ Chọn **1 trong 2** dịch vụ SQL Server Cloud miễn phí bên dưới:
 3. Trong mục **Networking**, bật **Allow Azure services and resources to access this server = Yes** và thêm Firewall Rule `0.0.0.0` – `255.255.255.255` (để Render/Railway kết nối được).
 4. Copy chuỗi **ADO.NET Connection String** và thay `{your_password}` bằng mật khẩu bạn đặt.
 
-> **Lưu ý:** Bạn **không cần** chạy tay file `.sql` nào trên Cloud SQL Server! Khi `CafeServer` khởi động lần đầu với `DatabaseSettings__AutoInitialize=true`, hệ thống sẽ tự tạo đủ 17 bảng và nạp toàn bộ thực đơn/topping/tài khoản mẫu.
+> **Lưu ý:** Bạn **không cần** chạy tay file `.sql` nào trên Cloud SQL Server! Khi `CafeServer` khởi động lần đầu với `DatabaseSettings__AutoInitialize=true`, hệ thống sẽ tự tạo đủ **25 bảng**, 7 Index và nạp toàn bộ thực đơn/topping/nguyên liệu (kèm đơn giá nhập COGS)/tài khoản mẫu. (Trường hợp muốn tạo DB thủ công bằng SSMS/`sqlcmd`, sử dụng file `CafeManagementDB.sql` đã đồng bộ 1–1.)
 
 ---
 
@@ -70,7 +71,7 @@ Repo đã có sẵn `Dockerfile` và `render.yaml` (chọn khu vực **Singapore
 | `SePaySettings__AccountName` | Tên chủ tài khoản không dấu (VD: `VU TUAN KIET`) |
 | `SePaySettings__ApiToken` | API Token lấy trên `my.sepay.vn` |
 
-*(Các biến `JwtSettings__SecretKey` và `SePaySettings__WebhookApiKey` sẽ được Render tự sinh ngẫu nhiên an toàn!)*
+*(Các biến `JwtSettings__SecretKey` và `SePaySettings__WebhookApiKey` sẽ được Render tự sinh ngẫu nhiên an toàn! Đồng thời `render.yaml` đã cấu hình sẵn `DOTNET_gcServer=0`, `FaceVerificationSettings__Enabled=false`, `FaceVerificationSettings__AllowUploadForAllStaff=false` và `UdpDiscoverySettings__Enabled=false` để vận hành ổn định trong giới hạn 512MB RAM của gói Render Free. Lưu ý: nếu Render Free chặn cổng SMTP `587`/`465`, hãy dùng `SmtpSettings__BrevoApiKey` hoặc `SmtpSettings__WebhookUrl` + `SmtpSettings__WebhookSecret` qua HTTPS cổng 443 như hướng dẫn trong `.env.example`.)*
 
 4. Bấm **Apply** và chờ ~3–5 phút để Docker build và khởi chạy.
 5. Khi trạng thái chuyển sang **Live**, mở trình duyệt vào:

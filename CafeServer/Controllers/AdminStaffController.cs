@@ -146,9 +146,10 @@ namespace CafeServer.Controllers
                 .ThenBy(nv => nv.MaNV)
                 .ToListAsync();
 
+            DateTime today = DateTime.Today;
             var openShifts = await _db.ChamCongCas
                 .AsNoTracking()
-                .Where(c => c.ThoiGianCheckOut == null)
+                .Where(c => c.ThoiGianCheckOut == null && c.NgayLam >= today)
                 .OrderByDescending(c => c.ThoiGianCheckIn)
                 .ToListAsync();
 
@@ -198,7 +199,7 @@ namespace CafeServer.Controllers
                 RoleID = req.RoleID,
                 ChucVu = chucVu,
                 Username = username,
-                Password = PasswordHelper.HashSha256(password),
+                Password = PasswordHelper.HashPassword(password),
                 CaLamViec = caLamViec,
                 LuongTheoCa = shiftSalary,
                 LuongTheoGio = hourlyRate,
@@ -221,8 +222,11 @@ namespace CafeServer.Controllers
             if (ValidateStaffFields(req, out string hoTen, out string sdt, out string username, out string chucVu, out string? caLamViec) is { } validationError)
                 return BadRequest(ApiResponse<StaffDto>.Fail(validationError));
 
-            int? callerAdminId = CallerClaimsHelper.GetUserId(User) ?? currentAdminId;
-            if (callerAdminId.HasValue && maNV == callerAdminId.Value)
+            int? callerAdminId = CallerClaimsHelper.GetUserId(User);
+            if (!callerAdminId.HasValue)
+                return Unauthorized(ApiResponse<StaffDto>.Fail("Phiên đăng nhập không hợp lệ."));
+
+            if (maNV == callerAdminId.Value)
             {
                 if (!req.TrangThai)
                     return BadRequest(ApiResponse<StaffDto>.Fail("Không thể tự khóa tài khoản Quản lý đang đăng nhập!"));
@@ -239,6 +243,7 @@ namespace CafeServer.Controllers
                 return Conflict(ApiResponse<StaffDto>.Fail($"Số điện thoại '{sdt}' đã được sử dụng cho nhân viên khác."));
 
             bool statusChanged = entity.TrangThai != req.TrangThai;
+            bool roleChanged = entity.RoleID != req.RoleID;
 
             var (hourlyRate, shiftSalary) = ResolveSalaryRates(req, caLamViec);
             entity.HoTen = hoTen;
@@ -255,16 +260,23 @@ namespace CafeServer.Controllers
             {
                 if (req.Password.Length < 4)
                     return BadRequest(ApiResponse<StaffDto>.Fail("Mật khẩu mới phải có ít nhất 4 ký tự."));
-                entity.Password = PasswordHelper.HashSha256(req.Password);
+                entity.Password = PasswordHelper.HashPassword(req.Password);
             }
 
             await _db.SaveChangesAsync();
 
             if (!entity.TrangThai)
-                _presence.MarkLoggedOut(entity.MaNV, forceAll: true);
+            {
+                await RevokeStaffSessionsAsync(entity, "Tài khoản của bạn đã bị Quản lý khóa hoặc ngừng hoạt động.", isLocked: true, newRoleId: entity.RoleID);
+            }
+            else if (roleChanged)
+            {
+                await RevokeStaffSessionsAsync(entity, $"Quyền truy cập của bạn đã được đổi sang '{entity.ChucVu}'. Vui lòng đăng nhập lại để áp dụng quyền mới.", isLocked: false, newRoleId: entity.RoleID);
+            }
 
+            DateTime today = DateTime.Today;
             var openShift = await _db.ChamCongCas.AsNoTracking()
-                .Where(c => c.MaNV == entity.MaNV && c.ThoiGianCheckOut == null)
+                .Where(c => c.MaNV == entity.MaNV && c.ThoiGianCheckOut == null && c.NgayLam >= today)
                 .OrderByDescending(c => c.ThoiGianCheckIn)
                 .FirstOrDefaultAsync();
 
@@ -274,12 +286,14 @@ namespace CafeServer.Controllers
                 .FirstOrDefaultAsync();
 
             var dto = ToDto(entity, openShift, faceInfo?.NgayDangKy, faceInfo != null ? Math.Max(1, faceInfo.SoAnhMau) : 0);
-            if (statusChanged || !entity.TrangThai)
+            if (statusChanged || roleChanged || !entity.TrangThai)
             {
                 await _hub.Clients.Group(SignalREvents.GroupQuanLy).SendAsync(SignalREvents.StaffStatusChanged, new StaffStatusChangedEvent
                 {
                     MaNV = dto.MaNV,
                     HoTen = dto.HoTen,
+                    RoleID = dto.RoleID,
+                    ChucVu = dto.ChucVu,
                     TrangThai = dto.TrangThai,
                     IsOnline = dto.IsOnline,
                     IsInShift = dto.IsInShift,
@@ -297,8 +311,10 @@ namespace CafeServer.Controllers
         [HttpPost("{maNV}/toggle-status")]
         public async Task<IActionResult> ToggleStatus(int maNV, [FromBody] ToggleStaffStatusRequest req)
         {
-            int callerAdminId = CallerClaimsHelper.GetUserId(User) ?? req.CurrentAdminId;
-            if (maNV == callerAdminId && !req.TrangThai)
+            int? callerAdminId = CallerClaimsHelper.GetUserId(User);
+            if (!callerAdminId.HasValue)
+                return Unauthorized(ApiResponse<StaffDto>.Fail("Phiên đăng nhập không hợp lệ."));
+            if (maNV == callerAdminId.Value && !req.TrangThai)
                 return BadRequest(ApiResponse<StaffDto>.Fail("Không thể tự khóa tài khoản Quản lý đang đăng nhập!"));
 
             var entity = await _db.NhanViens.FindAsync(maNV);
@@ -309,10 +325,13 @@ namespace CafeServer.Controllers
             await _db.SaveChangesAsync();
 
             if (!entity.TrangThai)
-                _presence.MarkLoggedOut(entity.MaNV, forceAll: true);
+            {
+                await RevokeStaffSessionsAsync(entity, "Tài khoản của bạn đã bị Quản lý khóa.", isLocked: true, newRoleId: entity.RoleID);
+            }
 
+            DateTime today = DateTime.Today;
             var openShift = await _db.ChamCongCas.AsNoTracking()
-                .Where(c => c.MaNV == entity.MaNV && c.ThoiGianCheckOut == null)
+                .Where(c => c.MaNV == entity.MaNV && c.ThoiGianCheckOut == null && c.NgayLam >= today)
                 .OrderByDescending(c => c.ThoiGianCheckIn)
                 .FirstOrDefaultAsync();
 
@@ -326,6 +345,8 @@ namespace CafeServer.Controllers
             {
                 MaNV = dto.MaNV,
                 HoTen = dto.HoTen,
+                RoleID = dto.RoleID,
+                ChucVu = dto.ChucVu,
                 TrangThai = dto.TrangThai,
                 IsOnline = dto.IsOnline,
                 IsInShift = dto.IsInShift,
@@ -349,8 +370,10 @@ namespace CafeServer.Controllers
             if (req.RoleID is < 1 or > 3)
                 return BadRequest(ApiResponse<StaffDto>.Fail("RoleID phải là 1, 2 hoặc 3."));
 
-            int callerAdminId = CallerClaimsHelper.GetUserId(User) ?? req.CurrentAdminId;
-            if (maNV == callerAdminId && req.RoleID != 1)
+            int? callerAdminId = CallerClaimsHelper.GetUserId(User);
+            if (!callerAdminId.HasValue)
+                return Unauthorized(ApiResponse<StaffDto>.Fail("Phiên đăng nhập không hợp lệ."));
+            if (maNV == callerAdminId.Value && req.RoleID != 1)
                 return BadRequest(ApiResponse<StaffDto>.Fail("Không thể tự thay đổi quyền của tài khoản Quản lý đang đăng nhập!"));
 
             var entity = await _db.NhanViens.FindAsync(maNV);
@@ -361,12 +384,19 @@ namespace CafeServer.Controllers
             if (chucVu.Length > 50)
                 return BadRequest(ApiResponse<StaffDto>.Fail("Chức vụ không được vượt quá 50 ký tự."));
 
+            bool roleChanged = entity.RoleID != req.RoleID;
             entity.RoleID = req.RoleID;
             entity.ChucVu = chucVu;
             await _db.SaveChangesAsync();
 
+            if (roleChanged)
+            {
+                await RevokeStaffSessionsAsync(entity, $"Quyền truy cập của bạn đã được Quản lý đổi sang '{entity.ChucVu}'. Vui lòng đăng nhập lại.", isLocked: false, newRoleId: entity.RoleID);
+            }
+
+            DateTime today = DateTime.Today;
             var openShift = await _db.ChamCongCas.AsNoTracking()
-                .Where(c => c.MaNV == entity.MaNV && c.ThoiGianCheckOut == null)
+                .Where(c => c.MaNV == entity.MaNV && c.ThoiGianCheckOut == null && c.NgayLam >= today)
                 .OrderByDescending(c => c.ThoiGianCheckIn)
                 .FirstOrDefaultAsync();
 
@@ -375,9 +405,54 @@ namespace CafeServer.Controllers
                 .Select(f => new { f.NgayDangKy, f.SoAnhMau })
                 .FirstOrDefaultAsync();
 
-            return Ok(ApiResponse<StaffDto>.Ok(
-                ToDto(entity, openShift, faceInfo?.NgayDangKy, faceInfo != null ? Math.Max(1, faceInfo.SoAnhMau) : 0),
-                $"Đã cập nhật phân quyền cho '{entity.HoTen}'."));
+            var dto = ToDto(entity, openShift, faceInfo?.NgayDangKy, faceInfo != null ? Math.Max(1, faceInfo.SoAnhMau) : 0);
+            await _hub.Clients.Group(SignalREvents.GroupQuanLy).SendAsync(SignalREvents.StaffStatusChanged, new StaffStatusChangedEvent
+            {
+                MaNV = dto.MaNV,
+                HoTen = dto.HoTen,
+                RoleID = dto.RoleID,
+                ChucVu = dto.ChucVu,
+                TrangThai = dto.TrangThai,
+                IsOnline = dto.IsOnline,
+                IsInShift = dto.IsInShift,
+                ActivityStatusText = dto.ActivityStatusText,
+                HasRegisteredFace = dto.HasRegisteredFace,
+                RegisteredFaceCount = dto.RegisteredFaceCount,
+                EventMessage = $"Quản lý đã cập nhật phân quyền của {dto.HoTen} thành '{dto.ChucVu}'.",
+                Timestamp = DateTime.Now
+            });
+
+            return Ok(ApiResponse<StaffDto>.Ok(dto, $"Đã cập nhật phân quyền cho '{entity.HoTen}'."));
+        }
+
+        private async Task RevokeStaffSessionsAsync(NhanVien entity, string reason, bool isLocked, int? newRoleId)
+        {
+            var connectionIds = _presence.RevokeAllConnections(entity.MaNV);
+            if (connectionIds.Count == 0)
+                return;
+
+            var evt = new SessionRevokedEvent
+            {
+                MaNV = entity.MaNV,
+                Reason = reason,
+                IsLocked = isLocked,
+                NewRoleId = newRoleId,
+                Timestamp = DateTime.Now
+            };
+
+            foreach (string cid in connectionIds)
+            {
+                try { await _hub.Groups.RemoveFromGroupAsync(cid, SignalREvents.GroupQuanLy); } catch { }
+                try { await _hub.Groups.RemoveFromGroupAsync(cid, SignalREvents.GroupKDS); } catch { }
+                try { await _hub.Clients.Client(cid).SendAsync(SignalREvents.ForceLogout, evt); } catch { }
+            }
+
+            // Cho client một khoảng ngắn để nhận thông báo ForceLogout rồi ngắt cưỡng bức kết nối ở phía server
+            _ = Task.Run(async () =>
+            {
+                await Task.Delay(350);
+                CafeHub.AbortConnections(connectionIds);
+            });
         }
 
         private async Task<StaffFaceProfileDto> BuildFaceProfileDtoAsync(NhanVien nv, CancellationToken ct)
@@ -836,11 +911,36 @@ namespace CafeServer.Controllers
                 $"Đã xóa toàn bộ khuôn mặt mẫu của '{nv.HoTen}'. Quản lý cần đăng ký lại khuôn mặt mới trước khi nhân viên đăng nhập."));
         }
 
+        [HttpGet("face-policy")]
+        public IActionResult GetFacePolicy()
+        {
+            return Ok(ApiResponse<object>.Ok(new
+            {
+                Enabled = _faceService.IsEnabled,
+                AllowUploadForAllStaff = _faceService.AllowUploadForAllStaff,
+                RequireLiveness = _faceService.RequireLiveness
+            }));
+        }
+
+        [HttpPost("face-policy")]
+        public IActionResult UpdateFacePolicy([FromBody] UpdateFacePolicyRequest req)
+        {
+            _faceService.SetRuntimePolicy(req.Enabled, req.AllowUploadForAllStaff, req.RequireLiveness);
+            return Ok(ApiResponse<object>.Ok(new
+            {
+                Enabled = _faceService.IsEnabled,
+                AllowUploadForAllStaff = _faceService.AllowUploadForAllStaff,
+                RequireLiveness = _faceService.RequireLiveness
+            }, $"Đã cập nhật chế độ Face AI: Enabled={_faceService.IsEnabled}, AllowUploadForAllStaff={_faceService.AllowUploadForAllStaff}, RequireLiveness={_faceService.RequireLiveness}."));
+        }
+
         [HttpDelete("{maNV}")]
         public async Task<IActionResult> DeleteStaff(int maNV, [FromQuery] int? currentAdminId)
         {
-            int? callerAdminId = CallerClaimsHelper.GetUserId(User) ?? currentAdminId;
-            if (callerAdminId.HasValue && maNV == callerAdminId.Value)
+            int? callerAdminId = CallerClaimsHelper.GetUserId(User);
+            if (!callerAdminId.HasValue)
+                return Unauthorized(ApiResponse<bool>.Fail("Phiên đăng nhập không hợp lệ."));
+            if (maNV == callerAdminId.Value)
                 return BadRequest(ApiResponse<bool>.Fail("Không thể tự xóa tài khoản Quản lý đang đăng nhập!"));
 
             var entity = await _db.NhanViens.FindAsync(maNV);

@@ -113,6 +113,188 @@ namespace CafeServer.Controllers
             TrangThaiXacThucCheckOut = c.TrangThaiXacThucCheckOut
         };
 
+        private async Task<IActionResult> BuildStaffDirectLoginWithoutFaceAsync(
+            NhanVien staff,
+            string mode,
+            string group,
+            string roleDisplay,
+            CancellationToken ct)
+        {
+            DateTime now = DateTime.Now;
+            DateTime today = now.Date;
+            ChamCongCa? activeShiftRecord = null;
+            bool autoCheckedIn = false;
+            bool isAlreadyInShift = false;
+            string autoCheckInMessage = string.Empty;
+
+            var strategy = _db.Database.CreateExecutionStrategy();
+            try
+            {
+                await strategy.ExecuteAsync(async () =>
+                {
+                    _db.ChangeTracker.Clear();
+                    activeShiftRecord = null;
+                    autoCheckedIn = false;
+                    isAlreadyInShift = false;
+                    autoCheckInMessage = string.Empty;
+
+                    await using var tx = await _db.Database.BeginTransactionAsync(IsolationLevel.ReadCommitted, ct);
+                    try
+                    {
+                        var openShifts = await _db.ChamCongCas
+                            .Where(c => c.MaNV == staff.MaNV && c.ThoiGianCheckOut == null)
+                            .ToListAsync(ct);
+
+                        foreach (var stale in openShifts.Where(c => c.NgayLam < today))
+                        {
+                            var staleDef = ShiftSchedules.Resolve(stale.TenCa, stale.ThoiGianCheckIn);
+                            DateTime autoOut = stale.NgayLam.Date.Add(staleDef.EndTime);
+                            if (autoOut < stale.ThoiGianCheckIn) autoOut = stale.ThoiGianCheckIn;
+                            if (autoOut > now) autoOut = now;
+                            decimal staleRate = stale.DonGiaGio > 0 ? stale.DonGiaGio : staff.LuongTheoGio;
+                            var (staleMins, stalePay) = ShiftSchedules.CalculateWorkedPayroll(staleDef, stale.NgayLam, stale.ThoiGianCheckIn, autoOut, staleRate);
+                            stale.DonGiaGio = staleRate;
+                            stale.SoPhutLamThucTe = staleMins;
+                            stale.LuongCa = stalePay;
+                            stale.ThoiGianCheckOut = autoOut;
+                            stale.TrangThaiCheckOut = "Quên check-out (Tự đóng qua ngày)";
+                        }
+
+                        var openToday = openShifts
+                            .Where(c => c.NgayLam >= today)
+                            .OrderByDescending(c => c.ThoiGianCheckIn)
+                            .FirstOrDefault();
+
+                        if (openToday != null)
+                        {
+                            isAlreadyInShift = true;
+                            activeShiftRecord = openToday;
+                            autoCheckInMessage = $"Đăng nhập thành công (chế độ dự phòng không Face AI). Tiếp tục {openToday.TenCa} (đã vào lúc {openToday.ThoiGianCheckIn:HH:mm}).";
+                        }
+                        else
+                        {
+                            var shiftDef = ShiftSchedules.ResolveBestActiveShift(staff.CaLamViec, now);
+                            if (!ShiftSchedules.TryValidateCheckInWindow(shiftDef, now, out string? windowErr))
+                            {
+                                autoCheckInMessage = $"Đăng nhập thành công (chế độ dự phòng không Face AI). Chưa tự động vô {shiftDef.Name}: {windowErr}";
+                            }
+                            else
+                            {
+                                var todayShiftNames = await _db.ChamCongCas
+                                    .AsNoTracking()
+                                    .Where(c => c.MaNV == staff.MaNV && c.NgayLam == today)
+                                    .Select(c => c.TenCa)
+                                    .ToListAsync(ct);
+
+                                bool duplicateOrOverlap = todayShiftNames.Any(existing =>
+                                    string.Equals(existing, shiftDef.Name, StringComparison.OrdinalIgnoreCase) ||
+                                    (ShiftSchedules.TryResolveKnownShift(existing, out var existingDef) && ShiftSchedules.HasTimeOverlap(shiftDef, existingDef)));
+
+                                if (duplicateOrOverlap)
+                                {
+                                    autoCheckInMessage = $"Đăng nhập thành công (chế độ dự phòng). Bạn đã chấm công khung giờ {shiftDef.Name} hôm nay.";
+                                }
+                                else
+                                {
+                                    DateTime scheduledStart = today.Add(shiftDef.StartTime);
+                                    int lateMinutes = (int)Math.Round((now - scheduledStart).TotalMinutes);
+                                    string eval = lateMinutes switch
+                                    {
+                                        <= -5 => $"Đi sớm {Math.Abs(lateMinutes)} phút",
+                                        <= 5 => "Đúng giờ",
+                                        _ => $"Đi trễ {lateMinutes} phút"
+                                    };
+
+                                    var newRecord = new ChamCongCa
+                                    {
+                                        MaNV = staff.MaNV,
+                                        NgayLam = today,
+                                        TenCa = shiftDef.Name,
+                                        GioBatDauCa = $"{shiftDef.StartTime.Hours:00}:{shiftDef.StartTime.Minutes:00}",
+                                        GioKetThucCa = $"{shiftDef.EndTime.Hours:00}:{shiftDef.EndTime.Minutes:00}",
+                                        ThoiGianCheckIn = now,
+                                        TrangThaiCheckIn = eval,
+                                        SoPhutTre = lateMinutes,
+                                        SoPhutLamThucTe = 0,
+                                        DonGiaGio = staff.LuongTheoGio,
+                                        LuongCa = 0m,
+                                        TienThuong = 0m,
+                                        GhiChuQuanLy = "Tự động vô ca (chế độ dự phòng tắt Face AI)",
+                                        TrangThaiXacThucCheckIn = "Chế độ dự phòng (tắt Face AI)"
+                                    };
+
+                                    _db.ChamCongCas.Add(newRecord);
+                                    autoCheckedIn = true;
+                                    activeShiftRecord = newRecord;
+                                    autoCheckInMessage = $"Đăng nhập thành công (chế độ dự phòng không webcam) • Đã tự động vô {shiftDef.Name} lúc {now:HH:mm} ({eval}).";
+                                }
+                            }
+                        }
+
+                        await _db.SaveChangesAsync(ct);
+                        await tx.CommitAsync(ct);
+                    }
+                    catch
+                    {
+                        await tx.RollbackAsync(ct);
+                        throw;
+                    }
+                });
+            }
+            catch (DbUpdateException ex) when (IsUniqueConstraintViolation(ex))
+            {
+                autoCheckInMessage = "Đăng nhập thành công (chế độ dự phòng).";
+            }
+
+            var (sessionToken, sessionExp) = _jwt.GenerateToken(staff.MaNV, staff.HoTen, staff.RoleID, mode);
+            bool hasFace = await _db.NhanVienKhuonMatMaus.AsNoTracking().AnyAsync(m => m.MaNV == staff.MaNV, ct)
+                        || await _db.NhanVienKhuonMats.AsNoTracking().AnyAsync(f => f.MaNV == staff.MaNV, ct);
+
+            if (autoCheckedIn && activeShiftRecord != null)
+            {
+                bool isOnline = _staffPresence.IsOnline(staff.MaNV);
+                string checkInMsg = $"{staff.HoTen} đăng nhập & tự động vô {activeShiftRecord.TenCa} lúc {activeShiftRecord.ThoiGianCheckIn:HH:mm} (chế độ dự phòng tắt Face AI).";
+                await _notifications.SaveAsync("Admin", "Đăng nhập & Vô ca (Dự phòng)", checkInMsg, "Info", "staff");
+                await _hub.Clients.Group(SignalREvents.GroupQuanLy).SendAsync(SignalREvents.StaffStatusChanged, new StaffStatusChangedEvent
+                {
+                    MaNV = staff.MaNV,
+                    HoTen = staff.HoTen,
+                    RoleID = staff.RoleID,
+                    ChucVu = staff.ChucVu,
+                    TrangThai = staff.TrangThai,
+                    IsOnline = isOnline,
+                    IsInShift = true,
+                    ActivityStatusText = StaffPresenceRegistry.ComputeActivityStatus(staff.TrangThai, isOnline, isInShift: true),
+                    HasRegisteredFace = hasFace,
+                    EventMessage = checkInMsg,
+                    Timestamp = activeShiftRecord.ThoiGianCheckIn
+                }, ct);
+            }
+
+            return Ok(ApiResponse<LoginResponse>.Ok(new LoginResponse
+            {
+                UserId = staff.MaNV,
+                FullName = staff.HoTen,
+                RoleId = staff.RoleID,
+                RoleName = roleDisplay,
+                SDT = staff.SDT,
+                SignalRGroup = group,
+                AccessToken = sessionToken,
+                TokenExpiresAt = sessionExp,
+                CaLamViec = staff.CaLamViec,
+                LuongTheoCa = staff.LuongTheoCa,
+                LuongTheoGio = staff.LuongTheoGio,
+                RequiresFaceVerification = false,
+                HasRegisteredFace = hasFace,
+                AllowPhotoUploadFallback = true,
+                IsAlreadyInShift = autoCheckedIn || isAlreadyInShift,
+                SuggestedShiftName = activeShiftRecord?.TenCa,
+                AutoCheckedIn = autoCheckedIn,
+                AutoCheckInMessage = autoCheckInMessage,
+                ActiveShift = activeShiftRecord != null ? MapShiftDto(activeShiftRecord, staff) : null
+            }, autoCheckInMessage));
+        }
+
         private async Task<IActionResult> BuildStaffFaceChallengeResultAsync(
             NhanVien staff,
             string mode,
@@ -120,6 +302,10 @@ namespace CafeServer.Controllers
             string roleDisplay,
             CancellationToken ct)
         {
+            // Chế độ dự phòng khi không có webcam hoặc deploy RAM thấp (FaceVerificationSettings:Enabled = false)
+            if (!_faceService.IsEnabled)
+                return await BuildStaffDirectLoginWithoutFaceAsync(staff, mode, group, roleDisplay, ct);
+
             bool hasFace = await _db.NhanVienKhuonMatMaus.AsNoTracking().AnyAsync(m => m.MaNV == staff.MaNV, ct)
                         || await _db.NhanVienKhuonMats.AsNoTracking().AnyAsync(f => f.MaNV == staff.MaNV, ct);
 
@@ -139,12 +325,15 @@ namespace CafeServer.Controllers
                 .FirstOrDefaultAsync(ct);
 
             var suggestedShift = ShiftSchedules.ResolveBestActiveShift(staff.CaLamViec, DateTime.Now);
-            var (challengeToken, challengeExp) = _jwt.GenerateFaceChallengeToken(staff.MaNV, staff.HoTen, staff.RoleID, mode);
+            string? livenessChallenge = _faceService.RequireLiveness ? LivenessChallenges.PickRandom() : null;
+            string? livenessInstruction = livenessChallenge != null ? LivenessChallenges.GetInstruction(livenessChallenge) : null;
+            var (challengeToken, challengeExp) = _jwt.GenerateFaceChallengeToken(
+                staff.MaNV, staff.HoTen, staff.RoleID, mode, livenessChallenge);
 
             bool isFirstAdminEnroll = !hasFace && staff.RoleID == 1;
             string promptMsg = isFirstAdminEnroll
                 ? "Tài khoản Quản lý chưa đăng ký khuôn mặt gốc. Vui lòng quét khuôn mặt (hoặc chọn ảnh chân dung) để khóa danh tính và hoàn tất đăng nhập."
-                : "Mật khẩu chính xác! Vui lòng quét khuôn mặt để xác thực danh tính và tự động vào ca làm việc.";
+                : "Mật khẩu chính xác! Vui lòng quét khuôn mặt kèm cử động Active Liveness để xác thực danh tính và tự động vào ca làm việc.";
 
             return Ok(ApiResponse<LoginResponse>.Ok(new LoginResponse
             {
@@ -162,11 +351,61 @@ namespace CafeServer.Controllers
                 RequiresFaceVerification = true,
                 HasRegisteredFace = hasFace,
                 IsFirstTimeAdminEnroll = isFirstAdminEnroll,
+                AllowPhotoUploadFallback = staff.RoleID == 1 || _faceService.AllowUploadForAllStaff,
+                RequireLivenessForWebcam = _faceService.RequireLiveness,
+                LivenessChallenge = livenessChallenge,
+                LivenessInstruction = livenessInstruction,
                 FaceChallengeToken = challengeToken,
                 IsAlreadyInShift = openToday != null,
                 SuggestedShiftName = openToday?.TenCa ?? suggestedShift.Name,
                 ActiveShift = openToday != null ? MapShiftDto(openToday, staff) : null
             }, promptMsg));
+        }
+
+        private async Task<NhanVien?> AuthenticateStaffAsync(string identifier, string rawPassword, CancellationToken ct)
+        {
+            var candidates = await _db.NhanViens
+                .Where(x => x.Username == identifier || x.SDT == identifier)
+                .ToListAsync(ct);
+
+            foreach (var candidate in candidates)
+            {
+                if (PasswordHelper.VerifyPassword(rawPassword, candidate.Password, out bool needsRehash))
+                {
+                    if (needsRehash)
+                    {
+                        candidate.Password = PasswordHelper.HashPassword(rawPassword);
+                        try { await _db.SaveChangesAsync(ct); }
+                        catch { }
+                    }
+                    return candidate;
+                }
+            }
+
+            return null;
+        }
+
+        private async Task<KhachHang?> AuthenticateCustomerAsync(string identifier, string rawPassword, CancellationToken ct)
+        {
+            var candidates = await _db.KhachHangs
+                .Where(x => x.SDT == identifier || x.Email == identifier)
+                .ToListAsync(ct);
+
+            foreach (var candidate in candidates)
+            {
+                if (PasswordHelper.VerifyPassword(rawPassword, candidate.MatKhau, out bool needsRehash))
+                {
+                    if (needsRehash)
+                    {
+                        candidate.MatKhau = PasswordHelper.HashPassword(rawPassword);
+                        try { await _db.SaveChangesAsync(ct); }
+                        catch { }
+                    }
+                    return candidate;
+                }
+            }
+
+            return null;
         }
 
         [HttpPost("login")]
@@ -177,14 +416,12 @@ namespace CafeServer.Controllers
             if (string.IsNullOrWhiteSpace(req.Identifier) || string.IsNullOrWhiteSpace(req.Password))
                 return BadRequest(ApiResponse<LoginResponse>.Fail("Vui lòng nhập đầy đủ tài khoản và mật khẩu."));
 
-            string hashed = PasswordHelper.HashSha256(req.Password);
             string id = req.Identifier.Trim();
 
             // 0. Chế độ đăng nhập thống nhất (Auto): tự động nhận diện Nhân viên / Khách hàng theo tài khoản
             if (string.IsNullOrWhiteSpace(req.DeviceMode) || req.DeviceMode.Equals(DeviceModes.Auto, StringComparison.OrdinalIgnoreCase))
             {
-                var staff = await _db.NhanViens
-                    .FirstOrDefaultAsync(x => (x.Username == id || x.SDT == id) && x.Password == hashed, ct);
+                var staff = await AuthenticateStaffAsync(id, req.Password, ct);
 
                 if (staff != null)
                 {
@@ -204,8 +441,7 @@ namespace CafeServer.Controllers
                     return await BuildStaffFaceChallengeResultAsync(staff, mode, group, roleDisplay, ct);
                 }
 
-                var customer = await _db.KhachHangs
-                    .FirstOrDefaultAsync(x => (x.SDT == id || x.Email == id) && x.MatKhau == hashed, ct);
+                var customer = await AuthenticateCustomerAsync(id, req.Password, ct);
 
                 if (customer != null)
                 {
@@ -232,8 +468,7 @@ namespace CafeServer.Controllers
             // 1. Thiết bị Client 1 - Khách hàng
             if (req.DeviceMode == DeviceModes.ClientKhachHang)
             {
-                var kh = await _db.KhachHangs
-                    .FirstOrDefaultAsync(x => (x.SDT == id || x.Email == id) && x.MatKhau == hashed, ct);
+                var kh = await AuthenticateCustomerAsync(id, req.Password, ct);
 
                 if (kh != null)
                 {
@@ -255,7 +490,7 @@ namespace CafeServer.Controllers
                 }
 
                 // Kiểm tra ngoại lệ UC02: nhân viên đăng nhập nhầm trên máy khách
-                bool isStaff = await _db.NhanViens.AnyAsync(x => (x.Username == id || x.SDT == id) && x.Password == hashed, ct);
+                bool isStaff = await AuthenticateStaffAsync(id, req.Password, ct) != null;
                 if (isStaff)
                     return BadRequest(ApiResponse<LoginResponse>.Fail("Tài khoản nhân viên không có quyền truy cập trên thiết bị Khách hàng!"));
 
@@ -263,12 +498,11 @@ namespace CafeServer.Controllers
             }
 
             // 2. Thiết bị nội bộ: Client 2 (Quản lý/Thu ngân) hoặc Client KDS (Pha chế)
-            var nv = await _db.NhanViens
-                .FirstOrDefaultAsync(x => (x.Username == id || x.SDT == id) && x.Password == hashed, ct);
+            var nv = await AuthenticateStaffAsync(id, req.Password, ct);
 
             if (nv == null)
             {
-                bool isCustomer = await _db.KhachHangs.AnyAsync(x => (x.SDT == id || x.Email == id) && x.MatKhau == hashed, ct);
+                bool isCustomer = await AuthenticateCustomerAsync(id, req.Password, ct) != null;
                 if (isCustomer)
                     return BadRequest(ApiResponse<LoginResponse>.Fail("Tài khoản Khách hàng không có quyền truy cập trên thiết bị nội bộ!"));
 
@@ -328,20 +562,63 @@ namespace CafeServer.Controllers
             if (_faceChallengeFails.TryGetValue(challenge.ChallengeId, out var failState) && failState.Fails >= MaxFaceLoginAttempts)
                 return StatusCode(429, ApiResponse<LoginResponse>.Fail("Bạn đã xác thực khuôn mặt sai quá 5 lần. Vui lòng đăng nhập lại từ đầu."));
 
-            if (!FaceRecognitionService.ValidatePhotoBase64(req.AnhKhuonMatBase64, out string normalizedPhoto, out byte[] photoBytes, out string? photoError))
-                return BadRequest(ApiResponse<LoginResponse>.Fail(photoError!));
-
             if (!FaceRecognitionService.ValidatePhotoSource(req.PhotoSource, out bool isUpload, out string? sourceError))
                 return BadRequest(ApiResponse<LoginResponse>.Fail(sourceError!));
 
-            if (isUpload && challenge.RoleId != 1)
+            if (isUpload && challenge.RoleId != 1 && !_faceService.AllowUploadForAllStaff)
             {
                 return StatusCode(403, ApiResponse<LoginResponse>.Fail(
                     "Chỉ Quản lý mới được phép tải ảnh từ máy tính; Thu ngân và Pha chế bắt buộc quét khuôn mặt trực tiếp qua webcam."));
             }
 
-            // Trích xuất khuôn mặt AI (Dual-View TTA) TRƯỚC khi mở transaction SQL
-            var extraction = await _faceService.ExtractSingleFaceAsync(photoBytes, isUploadPhoto: isUpload, ct);
+            // Trích xuất khuôn mặt AI (Dual-View TTA + Active Liveness cho Webcam) TRƯỚC khi mở transaction SQL
+            string normalizedPhoto;
+            FaceExtractionResult extraction;
+            bool livenessVerified = false;
+
+            if (!isUpload && _faceService.RequireLiveness)
+            {
+                if (!FaceRecognitionService.ValidateLivenessFrameSet(
+                        req.AnhKhuonMatBase64,
+                        req.LivenessFramesBase64,
+                        out normalizedPhoto,
+                        out var frameBytesList,
+                        out string? livenessFrameErr))
+                {
+                    return BadRequest(ApiResponse<LoginResponse>.Fail(livenessFrameErr!));
+                }
+
+                string expectedChallenge = LivenessChallenges.IsValid(challenge.LivenessChallenge)
+                    ? LivenessChallenges.Normalize(challenge.LivenessChallenge)
+                    : LivenessChallenges.Normalize(req.LivenessChallenge);
+
+                var livenessResult = await _faceService.VerifyActiveLivenessAndExtractAsync(frameBytesList, expectedChallenge, ct);
+                if (!livenessResult.Success || livenessResult.PrimaryExtraction == null)
+                {
+                    var updated = _faceChallengeFails.AddOrUpdate(
+                        challenge.ChallengeId,
+                        _ => (1, DateTime.UtcNow.AddMinutes(6)),
+                        (_, old) => (old.Fails + 1, DateTime.UtcNow.AddMinutes(6)));
+
+                    int remain = Math.Max(0, MaxFaceLoginAttempts - updated.Fails);
+                    string remainNote = remain > 0
+                        ? $" (Còn {remain} lần thử)"
+                        : " (Đã hết 5 lần thử — vui lòng đăng nhập lại)";
+
+                    return StatusCode(403, ApiResponse<LoginResponse>.Fail($"{livenessResult.ErrorMessage}{remainNote}"));
+                }
+
+                extraction = livenessResult.PrimaryExtraction;
+                livenessVerified = true;
+            }
+            else
+            {
+                if (!FaceRecognitionService.ValidatePhotoBase64(req.AnhKhuonMatBase64, out normalizedPhoto, out byte[] photoBytes, out string? photoError))
+                    return BadRequest(ApiResponse<LoginResponse>.Fail(photoError!));
+
+                extraction = await _faceService.ExtractSingleFaceAsync(photoBytes, isUploadPhoto: isUpload, ct);
+            }
+
             if (!extraction.Success || extraction.Embedding == null || extraction.EmbeddingBytes == null)
                 return BadRequest(ApiResponse<LoginResponse>.Fail(extraction.ErrorMessage!));
 
@@ -583,7 +860,7 @@ namespace CafeServer.Controllers
                                         _ => $"Đi trễ {lateMinutes} phút"
                                     };
 
-                                    string checkInNote = isUpload && nv.RoleID == 1
+                                    string checkInNote = isUpload
                                         ? "[Ảnh tải lên] | Tự động vô ca khi đăng nhập"
                                         : "Tự động vô ca khi đăng nhập";
 
@@ -605,8 +882,8 @@ namespace CafeServer.Controllers
                                         GhiChuQuanLy = checkInNote,
                                         DoTuongDongCheckIn = verifiedScore,
                                         TrangThaiXacThucCheckIn = enrolledAdminBootstrap
-                                            ? "Đăng ký gốc & Đăng nhập AI"
-                                            : $"Đăng nhập AI ({verifiedPercent}%)"
+                                            ? (livenessVerified ? "Đăng ký gốc & Liveness OK" : "Đăng ký gốc & Đăng nhập AI")
+                                            : (livenessVerified ? $"Đăng nhập AI ({verifiedPercent}%) • Liveness OK" : $"Đăng nhập AI ({verifiedPercent}%)")
                                     };
 
                                     _db.ChamCongCas.Add(newRecord);
@@ -719,6 +996,7 @@ namespace CafeServer.Controllers
                 AutoCheckedIn = autoCheckedIn,
                 AutoCheckInMessage = autoCheckInMessage,
                 FaceSimilarityScore = verifiedScore,
+                LivenessVerified = livenessVerified,
                 ActiveShift = activeShiftRecord != null ? MapShiftDto(activeShiftRecord, lockedNv) : null
             }, autoCheckInMessage));
         }
@@ -737,8 +1015,9 @@ namespace CafeServer.Controllers
                     var nv = await _db.NhanViens.AsNoTracking().FirstOrDefaultAsync(x => x.MaNV == maNV);
                     if (nv != null)
                     {
+                        DateTime today = DateTime.Today;
                         bool isInShift = await _db.ChamCongCas.AsNoTracking()
-                            .AnyAsync(c => c.MaNV == maNV && c.ThoiGianCheckOut == null);
+                            .AnyAsync(c => c.MaNV == maNV && c.ThoiGianCheckOut == null && c.NgayLam >= today);
 
                         await _hub.Clients.Group(SignalREvents.GroupQuanLy).SendAsync(SignalREvents.StaffStatusChanged, new StaffStatusChangedEvent
                         {
@@ -842,7 +1121,7 @@ namespace CafeServer.Controllers
                 TenKH = req.TenKH.Trim(),
                 SDT = sdt,
                 Email = email,
-                MatKhau = PasswordHelper.HashSha256(req.MatKhau),
+                MatKhau = PasswordHelper.HashPassword(req.MatKhau),
                 DiemTichLuy = 0,
                 HangThanhVien = "Thành viên"
             };
@@ -873,7 +1152,7 @@ namespace CafeServer.Controllers
             if (otpError != null)
                 return BadRequest(ApiResponse<string>.Fail(otpError));
 
-            kh.MatKhau = PasswordHelper.HashSha256(req.MatKhauMoi);
+            kh.MatKhau = PasswordHelper.HashPassword(req.MatKhauMoi);
             await _db.SaveChangesAsync();
 
             return Ok(ApiResponse<string>.Ok("OK", "Đổi mật khẩu thành công! Vui lòng đăng nhập lại."));

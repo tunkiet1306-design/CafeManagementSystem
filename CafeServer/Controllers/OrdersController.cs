@@ -155,10 +155,11 @@ namespace CafeServer.Controllers
                         var allToppingIds = req.Items.SelectMany(i => i.ToppingIds).Distinct().ToList();
                         var toppingMap = await _db.Toppings.Where(t => allToppingIds.Contains(t.MaTopping)).ToDictionaryAsync(t => t.MaTopping);
 
-                        // 1. Tính tổng nguyên liệu cần dùng tạm tính (Món + Topping) để kiểm tra tồn kho
+                        // 1. Tính tổng nguyên liệu cần dùng tạm tính (Món + hệ số Size L + Topping) để kiểm tra tồn kho
                         var neededIngredients = new Dictionary<int, decimal>();
 
                         var recipes = await _db.CongThucDinhLuongs
+                            .Include(r => r.NguyenLieu)
                             .Where(r => monIds.Contains(r.MaMon))
                             .ToListAsync();
 
@@ -181,9 +182,11 @@ namespace CafeServer.Controllers
                                 return;
                             }
 
+                            decimal sizeMult = OrderIngredientHelper.GetSizeMultiplier(item.Size);
                             foreach (var r in recipes.Where(x => x.MaMon == item.MaMon))
                             {
-                                neededIngredients[r.MaNL] = neededIngredients.GetValueOrDefault(r.MaNL) + (r.SoLuongCan * item.SoLuong);
+                                decimal perUnit = OrderIngredientHelper.ScaleRecipeQuantity(r.SoLuongCan, sizeMult, r.NguyenLieu?.DonViTinh);
+                                neededIngredients[r.MaNL] = neededIngredients.GetValueOrDefault(r.MaNL) + (perUnit * item.SoLuong);
                             }
 
                             foreach (var tid in item.ToppingIds)
@@ -276,6 +279,12 @@ namespace CafeServer.Controllers
                             (h.TrangThaiDon == OrderStatus.DaThanhToan && !h.DaPhaCheXong));
                         newOrder.ThoiGianDuKienPhut = PrepTimeEstimator.EstimateWithQueue(newOrder.ChiTietHoaDons, brewingAhead);
                         newOrder.TongTien = tongTien;
+
+                        if (!isTakeaway && table != null && (table.TrangThai == TableStatus.ChoThanhToan || table.TrangThai == TableStatus.DatTruoc))
+                        {
+                            table.TrangThai = TableStatus.DangPhucVu;
+                            tableStatusChanged = true;
+                        }
 
                         _db.HoaDons.Add(newOrder);
                         await _db.SaveChangesAsync();
@@ -516,8 +525,9 @@ namespace CafeServer.Controllers
                         hd.TrangThaiDon = OrderStatus.DangPhaChe;
                         hd.DaPhaCheXong = false;
                         hd.ThoiGianDuKienPhut = PrepTimeEstimator.EstimateWithQueue(hd.ChiTietHoaDons, brewingAhead);
-                        if (req?.MaNV.HasValue == true)
-                            hd.MaNV = req.MaNV.Value;
+                        int? callerStaffId = CallerClaimsHelper.GetUserId(User);
+                        if (callerStaffId.HasValue)
+                            hd.MaNV = callerStaffId.Value;
 
                         await _db.SaveChangesAsync();
                         await tx.CommitAsync();
@@ -620,8 +630,9 @@ namespace CafeServer.Controllers
 
                         hd.TrangThaiDon = OrderStatus.DaHuy;
                         hd.DaPhaCheXong = true;
-                        if (req?.MaNV.HasValue == true)
-                            hd.MaNV = req.MaNV.Value;
+                        int? callerStaffId = CallerClaimsHelper.GetUserId(User);
+                        if (callerStaffId.HasValue)
+                            hd.MaNV = callerStaffId.Value;
                         await _db.SaveChangesAsync();
                         await tx.CommitAsync();
                         rejectedOrder = hd;
@@ -713,8 +724,9 @@ namespace CafeServer.Controllers
 
                         hd.TrangThaiDon = OrderStatus.DaHuy;
                         hd.DaPhaCheXong = true;
-                        if (req?.MaNV.HasValue == true)
-                            hd.MaNV = req.MaNV.Value;
+                        int? callerStaffId = CallerClaimsHelper.GetUserId(User);
+                        if (callerStaffId.HasValue)
+                            hd.MaNV = callerStaffId.Value;
 
                         await _db.SaveChangesAsync();
                         await tx.CommitAsync();
