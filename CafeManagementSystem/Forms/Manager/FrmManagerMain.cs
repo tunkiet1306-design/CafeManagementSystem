@@ -1,83 +1,63 @@
-﻿using System;
-using System.Collections.Generic;
-using System.Drawing;
-using System.Drawing.Drawing2D;
-using System.Linq;
-using System.Media;
-using System.Text.Json;
-using System.Threading.Tasks;
-using System.Windows.Forms;
+using CafeManagementSystem.Forms.Admin;
+using CafeManagementSystem.Forms.Kds;
+using CafeManagementSystem.Forms.Staff;
 using CafeManagementSystem.Services;
 using CafeManagementSystem.UI;
 using CafeShared.Constants;
 using CafeShared.DTOs;
+using System.Drawing.Drawing2D;
 
 namespace CafeManagementSystem.Forms.Manager
 {
     public class FrmManagerMain : Form
     {
         private Panel pnlSidebar = null!;
-        private Panel pnlMain = null!;
-        private Panel pnlHeader = null!;
-        private Panel pnlToastBanner = null!;
-        private Panel pnlContent = null!;
+        private Panel pnlContentHost = null!;
+        private Panel pnlRightRoot = null!;
+        private PillBadge badgeSignalR = null!;
+        private Label lblClock = null!;
+        private RoundedButton btnShiftAction = null!;
+        private NotificationBellButton btnNotif = null!;
+        private NotificationListDrawer pnlNotifDrawer = null!;
 
-        private Label lblPageTitle = null!;
-        private Label lblPageSubtitle = null!;
-        private NotificationBellButton btnBell = null!;
+        private readonly Dictionary<string, NavButton> _navButtons = new();
+        private readonly Dictionary<string, UserControl> _views = new();
+        private string _activeKey = string.Empty;
 
-        // Toast Banner controls
-        private Label lblToastIcon = null!;
-        private Label lblToastMessage = null!;
-        private RoundedButton btnToastAction = null!;
-        private Label btnToastClose = null!;
-        private string? _toastTargetModule;
-        private readonly System.Windows.Forms.Timer _toastAutoHideTimer = new();
+        private UcManagerTables _ucTables = null!;
+        private UcManagerOrders _ucOrders = null!;
+        private UcManagerSupport _ucSupport = null!;
 
-        // Notification Drawer
-        private RoundedPanel pnlNotifDrawer = null!;
-        private FlowLayoutPanel flpNotifItems = null!;
-        private Label lblNotifEmpty = null!;
-        private readonly List<ManagerNotificationItem> _notifications = new();
-        private int _unreadNotifCount = 0;
-
-        // Navigation & Module Cache
-        private readonly Dictionary<string, SidebarNavItem> _navItems = new();
-        private readonly Dictionary<string, UserControl> _moduleCache = new();
-        private readonly Dictionary<string, (string Title, string Subtitle)> _moduleMeta = new()
-        {
-            ["tables"] = ("Sơ đồ bàn thời gian thực", "Quản lý trạng thái bàn, chuyển bàn, gộp bàn, tách bàn và gọi thanh toán"),
-            ["orders"] = ("Tiếp nhận & Duyệt đơn hàng", "Kiểm duyệt đơn từ bàn, tự động trừ định lượng kho và đẩy xuống quầy pha chế KDS"),
-            ["support"] = ("Yêu cầu hỗ trợ tại bàn", "Theo dõi và xử lý kịp thời các yêu cầu gọi phục vụ / thanh toán từ khách hàng"),
-            ["admin_menu"] = ("Quản trị Thực đơn & Công thức", "Danh mục món, sản phẩm, topping và định lượng nguyên liệu (Module Bước 7)"),
-            ["admin_inventory"] = ("Quản lý Kho & Định lượng", "Theo dõi tồn kho nguyên liệu, cảnh báo mức tối thiểu và phiếu nhập/xuất (Module Bước 7)"),
-            ["admin_staff"] = ("Quản lý Nhân sự", "Tài khoản Quản lý, Thu ngân, Pha chế và phân quyền ca làm việc (Module Bước 7)"),
-            ["admin_promo"] = ("Quản lý Khuyến mãi & Voucher", "Thiết lập mã giảm giá, điều kiện đơn tối thiểu và thời hạn áp dụng (Module Bước 7)"),
-            ["admin_reports"] = ("Thống kê & Báo cáo Doanh thu", "KPI vận hành, biểu đồ doanh thu theo ngày và Top món bán chạy (Module Bước 7)")
-        };
-
-        private string _activeModuleKey = string.Empty;
-        private bool _isAdmin;
+        private System.Windows.Forms.Timer _clockTimer = null!;
+        private StaffCurrentShiftDto? _shiftState;
 
         public FrmManagerMain()
         {
-            _isAdmin = AppSession.CurrentUser?.RoleId == 1;
             DoubleBuffered = true;
-
-            _toastAutoHideTimer.Interval = 8000;
-            _toastAutoHideTimer.Tick += (s, e) =>
-            {
-                _toastAutoHideTimer.Stop();
-                if (!IsDisposed) pnlToastBanner.Visible = false;
-            };
-
             BuildUI();
-            SubscribeSignalR();
 
             Load += async (s, e) =>
             {
-                SwitchModule("tables");
-                await RefreshBadgesAsync();
+                SelectNav("tables");
+                await Task.WhenAll(RefreshBadgesAsync(), RefreshShiftStateAsync(), NotificationService.LoadHistoryAsync());
+            };
+            Shown += (s, e) =>
+            {
+                if (!IsDisposed)
+                {
+                    Activate();
+                    BringToFront();
+                }
+            };
+
+            SubscribeSignalR();
+            NotificationService.OnNotificationsChanged += HandleNotificationsChanged;
+            FormClosed += (s, e) =>
+            {
+                UnsubscribeSignalR();
+                NotificationService.OnNotificationsChanged -= HandleNotificationsChanged;
+                _clockTimer?.Stop();
+                _clockTimer?.Dispose();
             };
         }
 
@@ -85,933 +65,640 @@ namespace CafeManagementSystem.Forms.Manager
         {
             SuspendLayout();
 
-            string roleLabel = _isAdmin ? "Quản lý (Admin)" : "Thu ngân (POS)";
-            Text = $"CAFE POS — {roleLabel} • {AppSession.CurrentUser?.FullName ?? "Nhân viên"}";
-            ClientSize = new Size(1360, 780);
-            MinimumSize = new Size(1180, 680);
+            var user = AppSession.CurrentUser!;
+            bool isAdmin = user.RoleId == 1;
+
+            Text = $"The UIT Coffee POS — {user.RoleName} ({user.FullName})";
+            ClientSize = new Size(1380, 820);
+            MinimumSize = new Size(1160, 700);
             StartPosition = FormStartPosition.CenterScreen;
             BackColor = CafeTheme.CreamBg;
             Font = CafeTheme.FontBody(10f);
 
-            BuildSidebar();
-            BuildMainArea();
-            BuildNotificationDrawer();
-
-            Controls.Add(pnlMain);
-            Controls.Add(pnlSidebar);
-            Controls.Add(pnlNotifDrawer);
-            pnlNotifDrawer.BringToFront();
-
-            Resize += (s, e) => PositionNotificationDrawer();
-
-            AutoScaleDimensions = new SizeF(96F, 96F);
-            AutoScaleMode = AutoScaleMode.Dpi;
-            ResumeLayout(false);
-            PerformLayout();
-            PositionNotificationDrawer();
-        }
-
-        private void BuildSidebar()
-        {
+            // ================= LEFT SIDEBAR =================
             pnlSidebar = new Panel
             {
                 Dock = DockStyle.Left,
-                Width = 258,
+                Width = 248,
                 BackColor = CafeTheme.EspressoDark
             };
+            pnlSidebar.Paint += PnlSidebar_Paint;
 
-            // 1. Header Logo Branding
+            // Brand top area + Shift Check-In button + Notification Bell button
             var pnlBrand = new Panel
             {
                 Dock = DockStyle.Top,
-                Height = 86,
+                Height = 196,
                 BackColor = Color.Transparent
             };
             pnlBrand.Paint += (s, e) =>
             {
-                e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
-                CafeTheme.DrawCoffeeLogo(e.Graphics, 18, 18, 46);
-                using var divider = new Pen(Color.FromArgb(66, 47, 38), 1f);
-                e.Graphics.DrawLine(divider, 16, pnlBrand.Height - 1, pnlBrand.Width - 16, pnlBrand.Height - 1);
+                if (pnlBrand.ClientRectangle.Width <= 36 || pnlBrand.ClientRectangle.Height <= 2) return;
+                CafeTheme.DrawCoffeeLogo(e.Graphics, 18, 12, 44);
+                using var pen = new Pen(Color.FromArgb(65, 255, 255, 255), 1f);
+                e.Graphics.DrawLine(pen, 18, pnlBrand.Height - 1, pnlBrand.Width - 18, pnlBrand.Height - 1);
             };
 
-            var lblBrandTitle = new Label
+            pnlBrand.Controls.Add(new Label
             {
-                Text = "CAFE POS",
-                Font = new Font("Segoe UI", 14.5f, FontStyle.Bold),
+                Text = "THE UIT COFFEE",
+                Font = new Font("Segoe UI", 12.5f, FontStyle.Bold),
                 ForeColor = Color.White,
                 BackColor = Color.Transparent,
-                Location = new Point(74, 18),
-                Size = new Size(172, 26)
-            };
-
-            var lblBrandSub = new Label
+                Location = new Point(70, 13),
+                AutoSize = true
+            });
+            pnlBrand.Controls.Add(new Label
             {
-                Text = _isAdmin ? "QUẢN TRỊ & VẬN HÀNH" : "QUẦY THU NGÂN",
-                Font = new Font("Segoe UI Semibold", 8.2f, FontStyle.Bold),
+                Text = "Quản lý quán cà phê",
+                Font = CafeTheme.FontSmall(8.5f),
                 ForeColor = CafeTheme.CaramelAccent,
                 BackColor = Color.Transparent,
-                Location = new Point(75, 45),
-                Size = new Size(170, 20)
-            };
-            pnlBrand.Controls.AddRange(new Control[] { lblBrandTitle, lblBrandSub });
+                Location = new Point(71, 36),
+                AutoSize = true
+            });
 
-            // 2. Footer nút Đăng xuất
-            var pnlSidebarFooter = new Panel
+            // User profile mini-card
+            var pnlUser = new RoundedPanel
+            {
+                Location = new Point(16, 64),
+                Size = new Size(216, 48),
+                BorderRadius = 10,
+                FillColor = Color.FromArgb(58, 39, 30),
+                BorderColor = Color.FromArgb(95, 68, 55)
+            };
+            pnlUser.Controls.Add(new Label
+            {
+                Text = user.FullName,
+                UseMnemonic = false,
+                Font = CafeTheme.FontBodyBold(9.3f),
+                ForeColor = Color.White,
+                BackColor = Color.Transparent,
+                Location = new Point(12, 5),
+                Size = new Size(192, 19),
+                AutoEllipsis = true
+            });
+            pnlUser.Controls.Add(new Label
+            {
+                Text = isAdmin ? "Quản lý cửa hàng" : "Thu ngân ca trực",
+                UseMnemonic = false,
+                Font = CafeTheme.FontSmall(8.1f),
+                ForeColor = CafeTheme.CaramelAccent,
+                BackColor = Color.Transparent,
+                Location = new Point(12, 24),
+                Size = new Size(192, 17),
+                AutoEllipsis = true
+            });
+            pnlBrand.Controls.Add(pnlUser);
+
+            // Nút Xác nhận vô ca / Tan ca (Check-in / Check-out nhận diện khuôn mặt)
+            btnShiftAction = new RoundedButton
+            {
+                Text = "✓ Xác nhận vô ca",
+                Location = new Point(16, 116),
+                Size = new Size(216, 33),
+                BorderRadius = 9,
+                NormalColor = CafeTheme.SuccessGreen,
+                HoverColor = CafeTheme.SuccessHover,
+                Font = CafeTheme.FontBodyBold(9f)
+            };
+            btnShiftAction.Click += async (s, e) => await OpenShiftDialogAsync();
+            pnlBrand.Controls.Add(btnShiftAction);
+
+            // Nút mở Danh sách thông báo (thay cho popup/toast)
+            btnNotif = new NotificationBellButton("Danh sách thông báo")
+            {
+                Location = new Point(16, 154),
+                Size = new Size(216, 33),
+                UnreadCount = NotificationService.UnreadCount
+            };
+            btnNotif.Click += (s, e) => ToggleNotificationDrawer();
+            pnlBrand.Controls.Add(btnNotif);
+
+            // Sidebar bottom: Trạng thái kết nối + Đồng hồ + Đăng xuất
+            var pnlBottom = new Panel
             {
                 Dock = DockStyle.Bottom,
-                Height = 76,
+                Height = 104,
                 BackColor = Color.Transparent,
-                Padding = new Padding(16, 14, 16, 16)
+                Padding = new Padding(16, 6, 16, 10)
             };
-            pnlSidebarFooter.Paint += (s, e) =>
+            pnlBottom.Paint += (s, e) =>
             {
-                using var divider = new Pen(Color.FromArgb(66, 47, 38), 1f);
-                e.Graphics.DrawLine(divider, 16, 0, pnlSidebarFooter.Width - 16, 0);
+                if (pnlBottom.Width <= 36 || pnlBottom.Height <= 2) return;
+                using var pen = new Pen(Color.FromArgb(55, 255, 255, 255), 1f);
+                e.Graphics.DrawLine(pen, 18, 1, pnlBottom.Width - 18, 1);
+            };
+
+            badgeSignalR = new PillBadge
+            {
+                Text = SignalRService.IsConnected ? "● Đang trực tuyến" : "● Mất kết nối",
+                Location = new Point(16, 10),
+                Size = new Size(216, 24),
+                Font = CafeTheme.FontSmall(8.4f)
+            };
+            badgeSignalR.ApplyTone(SignalRService.IsConnected ? CafeTheme.SemanticTone.Success : CafeTheme.SemanticTone.Danger);
+
+            lblClock = new Label
+            {
+                Text = DateTime.Now.ToString("HH:mm:ss  •  dd/MM/yyyy"),
+                Font = CafeTheme.FontSmall(8.6f),
+                ForeColor = Color.FromArgb(215, 200, 188),
+                BackColor = Color.Transparent,
+                TextAlign = ContentAlignment.MiddleCenter,
+                Location = new Point(16, 38),
+                Size = new Size(216, 18)
             };
 
             var btnLogout = new RoundedButton
             {
-                Text = "ĐĂNG XUẤT",
-                Dock = DockStyle.Fill,
+                Text = "Đăng xuất ca làm",
+                Location = new Point(16, 60),
+                Size = new Size(216, 35),
                 BorderRadius = 9,
-                NormalColor = Color.FromArgb(88, 52, 42),
-                HoverColor = CafeTheme.DangerRed,
-                Font = new Font("Segoe UI", 9.5f, FontStyle.Bold),
-                ForeColor = Color.White
+                Font = CafeTheme.FontBodyBold(9.2f)
             };
-            btnLogout.Click += (s, e) =>
-            {
-                var confirm = MessageBox.Show(
-                    "Bạn có chắc muốn đăng xuất khỏi phiên làm việc hiện tại?",
-                    "Xác nhận đăng xuất",
-                    MessageBoxButtons.YesNo,
-                    MessageBoxIcon.Question);
-                if (confirm == DialogResult.Yes)
-                {
-                    Close();
-                }
-            };
-            pnlSidebarFooter.Controls.Add(btnLogout);
+            btnLogout.ApplyHeaderGhostStyle(isDanger: true);
+            btnLogout.Click += (s, e) => Close();
 
-            // 3. Danh sách điều hướng phân quyền
-            var pnlNavScroll = new Panel
+            pnlBottom.Controls.AddRange(new Control[] { badgeSignalR, lblClock, btnLogout });
+
+            // Sidebar Navigation List
+            var flpNav = new FlowLayoutPanel
             {
                 Dock = DockStyle.Fill,
                 AutoScroll = true,
+                FlowDirection = FlowDirection.TopDown,
+                WrapContents = false,
+                Padding = new Padding(14, 8, 14, 6),
                 BackColor = Color.Transparent
             };
 
-            int y = 14;
-            y = AddSidebarSectionHeader(pnlNavScroll, "VẬN HÀNH TẠI QUẦY", y);
-            y = AddSidebarButton(pnlNavScroll, "tables", "Sơ đồ bàn", "●", y);
-            y = AddSidebarButton(pnlNavScroll, "orders", "Tiếp nhận & Duyệt đơn", "▤", y);
-            y = AddSidebarButton(pnlNavScroll, "support", "Yêu cầu hỗ trợ", "☎", y);
+            flpNav.Controls.Add(CreateNavSectionLabel("VẬN HÀNH QUẦY"));
+            flpNav.Controls.Add(CreateNavItem("tables", "Sơ đồ bàn & Điều phối", CafeTheme.CafeIconKind.Table));
+            flpNav.Controls.Add(CreateNavItem("orders", "Duyệt đơn hàng", CafeTheme.CafeIconKind.Receipt));
+            flpNav.Controls.Add(CreateNavItem("support", "Yêu cầu hỗ trợ", CafeTheme.CafeIconKind.Support));
+            flpNav.Controls.Add(CreateNavItem("reconciliation", "Đối soát & Giao ca", CafeTheme.CafeIconKind.Wallet));
 
-            // CHỈ RoleId == 1 (Quản lý / Admin) mới hiển thị nhóm QUẢN TRỊ
-            if (_isAdmin)
+            if (isAdmin)
             {
-                y += 10;
-                var sep = new Panel
-                {
-                    Location = new Point(18, y),
-                    Size = new Size(222, 1),
-                    BackColor = Color.FromArgb(66, 47, 38)
-                };
-                pnlNavScroll.Controls.Add(sep);
-                y += 14;
+                flpNav.Controls.Add(CreateNavSectionLabel("QUẢN TRỊ CỬA HÀNG"));
+                flpNav.Controls.Add(CreateNavItem("menu", "Thực đơn & Công thức", CafeTheme.CafeIconKind.Menu));
+                flpNav.Controls.Add(CreateNavItem("inventory", "Kho nguyên liệu", CafeTheme.CafeIconKind.Box));
+                flpNav.Controls.Add(CreateNavItem("promo", "Khuyến mãi & Voucher", CafeTheme.CafeIconKind.Tag));
+                flpNav.Controls.Add(CreateNavItem("staff", "Nhân sự & Phân quyền", CafeTheme.CafeIconKind.Users));
+                flpNav.Controls.Add(CreateNavItem("reports", "Doanh thu & Báo cáo", CafeTheme.CafeIconKind.Chart));
 
-                y = AddSidebarSectionHeader(pnlNavScroll, "QUẢN TRỊ HỆ THỐNG", y);
-                y = AddSidebarButton(pnlNavScroll, "admin_menu", "Thực đơn & Công thức", "☕", y);
-                y = AddSidebarButton(pnlNavScroll, "admin_inventory", "Quản lý Kho", "◫", y);
-                y = AddSidebarButton(pnlNavScroll, "admin_staff", "Nhân sự", "♟", y);
-                y = AddSidebarButton(pnlNavScroll, "admin_promo", "Khuyến mãi", "★", y);
-                y = AddSidebarButton(pnlNavScroll, "admin_reports", "Thống kê & Báo cáo", "▲", y);
+                flpNav.Controls.Add(CreateNavSectionLabel("KHU VỰC BAR"));
+                var btnOpenKds = new RoundedButton
+                {
+                    Text = "Mở màn hình Quầy pha chế",
+                    Size = new Size(216, 34),
+                    Margin = new Padding(0, 3, 0, 4),
+                    BorderRadius = 9,
+                    NormalColor = Color.FromArgb(74, 49, 36),
+                    HoverColor = CafeTheme.CoffeePrimary,
+                    BorderColor = CafeTheme.CaramelAccent,
+                    BorderThickness = 1f,
+                    Font = CafeTheme.FontBodyBold(9f)
+                };
+                btnOpenKds.Click += async (s, e) =>
+                {
+                    await SignalRService.JoinAdditionalGroupAsync(SignalREvents.GroupKDS);
+                    try
+                    {
+                        using var kds = new FrmKdsMain(openedFromManager: true);
+                        kds.ShowDialog(this);
+                    }
+                    finally
+                    {
+                        await SignalRService.LeaveAdditionalGroupAsync(SignalREvents.GroupKDS);
+                    }
+                    await Task.WhenAll(RefreshBadgesAsync(), RefreshShiftStateAsync());
+                    if (_views.TryGetValue("staff", out var staffView) && staffView is UcAdminStaff ucStaff)
+                        await ucStaff.RefreshAllAsync();
+                };
+                flpNav.Controls.Add(btnOpenKds);
+            }
+            else
+            {
+                flpNav.Controls.Add(CreateNavSectionLabel("CA LÀM VIỆC THU NGÂN"));
+                flpNav.Controls.Add(new Label
+                {
+                    Text = "Bạn đang đăng nhập với quyền Thu ngân (Sơ đồ bàn, duyệt đơn, hỗ trợ khách và thanh toán).",
+                    UseMnemonic = false,
+                    Font = CafeTheme.FontSmall(8.2f),
+                    ForeColor = Color.FromArgb(175, 160, 150),
+                    BackColor = Color.Transparent,
+                    Size = new Size(212, 54),
+                    Margin = new Padding(4, 4, 4, 4)
+                });
             }
 
-            pnlSidebar.Controls.Add(pnlNavScroll);
-            pnlSidebar.Controls.Add(pnlSidebarFooter);
+            pnlSidebar.Controls.Add(flpNav);
+            pnlSidebar.Controls.Add(pnlBottom);
             pnlSidebar.Controls.Add(pnlBrand);
-        }
 
-        private int AddSidebarSectionHeader(Panel container, string text, int y)
-        {
-            var lbl = new Label
-            {
-                Text = text,
-                Font = new Font("Segoe UI", 8.2f, FontStyle.Bold),
-                ForeColor = Color.FromArgb(182, 160, 144),
-                BackColor = Color.Transparent,
-                Location = new Point(18, y),
-                Size = new Size(222, 20)
-            };
-            container.Controls.Add(lbl);
-            return y + 26;
-        }
+            // ================= RIGHT MAIN AREA =================
+            pnlRightRoot = new Panel { Dock = DockStyle.Fill, BackColor = CafeTheme.CreamBg };
 
-        private int AddSidebarButton(Panel container, string key, string text, string glyph, int y)
-        {
-            var item = new SidebarNavItem(key, text, glyph)
-            {
-                Location = new Point(12, y),
-                Size = new Size(234, 44)
-            };
-            item.Click += (s, e) => SwitchModule(key);
-            _navItems[key] = item;
-            container.Controls.Add(item);
-            return y + 50;
-        }
-
-        private void BuildMainArea()
-        {
-            pnlMain = new Panel
+            pnlContentHost = new Panel
             {
                 Dock = DockStyle.Fill,
                 BackColor = CafeTheme.CreamBg
             };
 
-            // 1. Top Header Bar
-            pnlHeader = new Panel
-            {
-                Dock = DockStyle.Top,
-                Height = 72,
-                BackColor = CafeTheme.SurfaceWhite
-            };
-            pnlHeader.Paint += (s, e) =>
-            {
-                using var pen = new Pen(CafeTheme.BorderNormal, 1f);
-                e.Graphics.DrawLine(pen, 0, pnlHeader.Height - 1, pnlHeader.Width, pnlHeader.Height - 1);
-            };
+            // Khởi tạo sẵn 3 view vận hành cốt lõi
+            _ucTables = new UcManagerTables();
+            _ucOrders = new UcManagerOrders();
+            _ucSupport = new UcManagerSupport();
 
-            lblPageTitle = new Label
+            _ucTables.DataMutated += async () => await RefreshOperationalViewsAsync();
+            _ucOrders.DataMutated += async () => await RefreshOperationalViewsAsync();
+            _ucSupport.DataMutated += async () => await RefreshOperationalViewsAsync();
+
+            _views["tables"] = _ucTables;
+            _views["orders"] = _ucOrders;
+            _views["support"] = _ucSupport;
+
+            pnlNotifDrawer = new NotificationListDrawer(targetTab =>
             {
-                Text = "Sơ đồ bàn thời gian thực",
-                Font = new Font("Segoe UI", 15f, FontStyle.Bold),
-                ForeColor = CafeTheme.TextPrimary,
-                Location = new Point(22, 11),
-                AutoSize = true
+                if (!string.IsNullOrEmpty(targetTab) && _navButtons.ContainsKey(targetTab))
+                    SelectNav(targetTab);
+            }, anchorToggle: btnNotif);
+            pnlNotifDrawer.Anchor = AnchorStyles.Top | AnchorStyles.Bottom | AnchorStyles.Left;
+
+            pnlRightRoot.Controls.Add(pnlContentHost);
+            pnlRightRoot.Controls.Add(pnlNotifDrawer);
+            pnlNotifDrawer.BringToFront();
+            pnlRightRoot.Resize += (s, e) => PositionNotifDrawer();
+
+            Controls.Add(pnlRightRoot);
+            Controls.Add(pnlSidebar);
+
+            _clockTimer = new System.Windows.Forms.Timer { Interval = 1000 };
+            _clockTimer.Tick += (s, e) => lblClock.Text = DateTime.Now.ToString("HH:mm:ss  •  dd/MM/yyyy");
+            _clockTimer.Start();
+
+            AutoScaleDimensions = new SizeF(96F, 96F);
+            AutoScaleMode = AutoScaleMode.Dpi;
+            ResumeLayout(false);
+            PerformLayout();
+            PositionNotifDrawer();
+        }
+
+        private void PnlSidebar_Paint(object? sender, PaintEventArgs e)
+        {
+            if (pnlSidebar.ClientRectangle.Width <= 0 || pnlSidebar.ClientRectangle.Height <= 0)
+                return;
+
+            using var grad = new LinearGradientBrush(
+                pnlSidebar.ClientRectangle,
+                CafeTheme.EspressoDark,
+                Color.FromArgb(52, 34, 26),
+                LinearGradientMode.Vertical);
+            e.Graphics.FillRectangle(grad, pnlSidebar.ClientRectangle);
+        }
+
+        private static Label CreateNavSectionLabel(string text) => new()
+        {
+            Text = text,
+            Font = new Font("Segoe UI", 7.8f, FontStyle.Bold),
+            ForeColor = CafeTheme.CaramelAccent,
+            BackColor = Color.Transparent,
+            Size = new Size(216, 18),
+            Margin = new Padding(4, 5, 0, 1)
+        };
+
+        private NavButton CreateNavItem(string key, string label, CafeTheme.CafeIconKind iconKind)
+        {
+            var btn = new NavButton(label, iconKind)
+            {
+                Size = new Size(216, 33),
+                Margin = new Padding(0, 0, 0, 2)
             };
+            btn.Click += (s, e) => SelectNav(key);
+            _navButtons[key] = btn;
+            return btn;
+        }
 
-            lblPageSubtitle = new Label
+        private void SelectNav(string key)
+        {
+            if (!_navButtons.ContainsKey(key)) return;
+            _activeKey = key;
+
+            foreach (var kv in _navButtons)
+                kv.Value.IsActive = kv.Key == key;
+
+            if (!_views.TryGetValue(key, out var view))
             {
-                Text = "Quản lý vận hành quầy thời gian thực qua SignalR",
-                Font = CafeTheme.FontSmall(8.8f),
-                ForeColor = CafeTheme.TextSecondary,
-                Location = new Point(23, 41),
-                AutoSize = true
-            };
-
-            var pnlHeaderRight = new Panel
-            {
-                Dock = DockStyle.Right,
-                Width = 460,
-                BackColor = Color.Transparent
-            };
-
-            btnBell = new NotificationBellButton
-            {
-                Location = new Point(12, 15),
-                Size = new Size(146, 42)
-            };
-            btnBell.Click += (s, e) => ToggleNotificationDrawer();
-
-            var userCard = new RoundedPanel
-            {
-                Location = new Point(170, 12),
-                Size = new Size(272, 48),
-                BorderRadius = 10,
-                FillColor = CafeTheme.CreamBg,
-                BorderColor = CafeTheme.BorderNormal,
-                BorderThickness = 1f
-            };
-
-            string fullName = AppSession.CurrentUser?.FullName ?? "Nhân viên Quầy";
-            string roleName = !string.IsNullOrWhiteSpace(AppSession.CurrentUser?.RoleName)
-                ? AppSession.CurrentUser.RoleName
-                : (_isAdmin ? "Quản lý" : "Thu ngân");
-
-            var lblUserName = new Label
-            {
-                Text = fullName,
-                Font = CafeTheme.FontBodyBold(9.8f),
-                ForeColor = CafeTheme.TextPrimary,
-                BackColor = Color.Transparent,
-                Location = new Point(14, 6),
-                Size = new Size(165, 20),
-                AutoEllipsis = true
-            };
-
-            var lblSignalStatus = new Label
-            {
-                Text = "● Real-time SignalR",
-                Font = CafeTheme.FontSmall(8f),
-                ForeColor = CafeTheme.SuccessGreen,
-                BackColor = Color.Transparent,
-                Location = new Point(14, 26),
-                Size = new Size(155, 16)
-            };
-
-            var lblRolePill = new Label
-            {
-                Text = roleName.ToUpperInvariant(),
-                Font = new Font("Segoe UI", 7.8f, FontStyle.Bold),
-                ForeColor = Color.White,
-                BackColor = _isAdmin ? CafeTheme.CaramelAccent : CafeTheme.InfoBlue,
-                TextAlign = ContentAlignment.MiddleCenter,
-                Location = new Point(182, 12),
-                Size = new Size(78, 24)
-            };
-
-            userCard.Controls.AddRange(new Control[] { lblUserName, lblSignalStatus, lblRolePill });
-            pnlHeaderRight.Controls.AddRange(new Control[] { btnBell, userCard });
-
-            pnlHeader.Controls.Add(lblPageTitle);
-            pnlHeader.Controls.Add(lblPageSubtitle);
-            pnlHeader.Controls.Add(pnlHeaderRight);
-
-            // 2. Live Toast Notification Banner (ẩn mặc định)
-            pnlToastBanner = new Panel
-            {
-                Dock = DockStyle.Top,
-                Height = 46,
-                BackColor = CafeTheme.WarningAmber,
-                Visible = false,
-                Padding = new Padding(18, 0, 14, 0)
-            };
-
-            lblToastIcon = new Label
-            {
-                Text = "!",
-                Font = new Font("Segoe UI", 12f, FontStyle.Bold),
-                ForeColor = Color.White,
-                BackColor = Color.Transparent,
-                Location = new Point(18, 9),
-                Size = new Size(24, 28),
-                TextAlign = ContentAlignment.MiddleCenter
-            };
-
-            lblToastMessage = new Label
-            {
-                Text = string.Empty,
-                Font = CafeTheme.FontBodyBold(9.5f),
-                ForeColor = Color.White,
-                BackColor = Color.Transparent,
-                Location = new Point(46, 11),
-                AutoSize = true
-            };
-
-            btnToastClose = new Label
-            {
-                Text = "✕",
-                Font = new Font("Segoe UI", 11f, FontStyle.Bold),
-                ForeColor = Color.White,
-                BackColor = Color.Transparent,
-                Dock = DockStyle.Right,
-                Width = 34,
-                TextAlign = ContentAlignment.MiddleCenter,
-                Cursor = Cursors.Hand
-            };
-            btnToastClose.Click += (s, e) =>
-            {
-                _toastAutoHideTimer.Stop();
-                pnlToastBanner.Visible = false;
-            };
-
-            btnToastAction = new RoundedButton
-            {
-                Text = "Xem ngay",
-                Dock = DockStyle.Right,
-                Width = 104,
-                BorderRadius = 7,
-                NormalColor = Color.FromArgb(45, 0, 0, 0),
-                HoverColor = Color.FromArgb(85, 0, 0, 0),
-                Font = new Font("Segoe UI", 8.8f, FontStyle.Bold),
-                ForeColor = Color.White,
-                Margin = new Padding(0, 7, 10, 7)
-            };
-            btnToastAction.Click += (s, e) =>
-            {
-                _toastAutoHideTimer.Stop();
-                pnlToastBanner.Visible = false;
-                if (!string.IsNullOrWhiteSpace(_toastTargetModule))
+                view = key switch
                 {
-                    SwitchModule(_toastTargetModule);
-                }
-            };
+                    "reconciliation" => new UcShiftReconciliation(),
+                    "menu" => new UcAdminMenu(),
+                    "inventory" => new UcAdminInventory(),
+                    "promo" => new UcAdminPromo(),
+                    "staff" => new UcAdminStaff(),
+                    "reports" => new UcAdminReports(),
+                    _ => _ucTables
+                };
+                _views[key] = view;
+            }
 
-            var pnlToastActionHost = new Panel
+            pnlContentHost.SuspendLayout();
+            pnlContentHost.Controls.Clear();
+            view.Dock = DockStyle.Fill;
+            pnlContentHost.Controls.Add(view);
+            pnlContentHost.ResumeLayout();
+
+            // Tự động làm mới dữ liệu khi chuyển tab vận hành
+            _ = key switch
             {
-                Dock = DockStyle.Right,
-                Width = 114,
-                BackColor = Color.Transparent,
-                Padding = new Padding(0, 7, 10, 7)
+                "tables" => _ucTables.RefreshAsync(),
+                "orders" => _ucOrders.RefreshAsync(),
+                "support" => _ucSupport.RefreshAsync(),
+                "reconciliation" when view is UcShiftReconciliation ucRec => ucRec.RefreshAsync(),
+                _ => Task.CompletedTask
             };
-            pnlToastActionHost.Controls.Add(btnToastAction);
-
-            pnlToastBanner.Controls.Add(lblToastMessage);
-            pnlToastBanner.Controls.Add(lblToastIcon);
-            pnlToastBanner.Controls.Add(pnlToastActionHost);
-            pnlToastBanner.Controls.Add(btnToastClose);
-
-            // 3. Content Workspace
-            pnlContent = new Panel
-            {
-                Dock = DockStyle.Fill,
-                BackColor = CafeTheme.CreamBg,
-                Padding = new Padding(16)
-            };
-
-            // Thứ tự Add chuẩn để Dock đúng z-order: Fill -> Top (Banner) -> Top (Header)
-            pnlMain.Controls.Add(pnlContent);
-            pnlMain.Controls.Add(pnlToastBanner);
-            pnlMain.Controls.Add(pnlHeader);
         }
 
-        private void BuildNotificationDrawer()
+        private void PositionNotifDrawer()
         {
-            pnlNotifDrawer = new RoundedPanel
-            {
-                Size = new Size(390, 440),
-                BorderRadius = 12,
-                FillColor = CafeTheme.SurfaceWhite,
-                BorderColor = CafeTheme.BorderNormal,
-                BorderThickness = 1.5f,
-                Visible = false
-            };
-
-            var pnlTop = new Panel
-            {
-                Dock = DockStyle.Top,
-                Height = 48,
-                BackColor = Color.Transparent,
-                Padding = new Padding(14, 10, 12, 6)
-            };
-            pnlTop.Paint += (s, e) =>
-            {
-                using var pen = new Pen(CafeTheme.BorderNormal, 1f);
-                e.Graphics.DrawLine(pen, 12, pnlTop.Height - 1, pnlTop.Width - 12, pnlTop.Height - 1);
-            };
-
-            var lblTitle = new Label
-            {
-                Text = "Thông báo vận hành & Kho",
-                Font = CafeTheme.FontBodyBold(10.5f),
-                ForeColor = CafeTheme.TextPrimary,
-                Location = new Point(14, 12),
-                AutoSize = true
-            };
-
-            var lnkClear = new LinkLabel
-            {
-                Text = "Đánh dấu đã đọc",
-                Font = CafeTheme.FontSmall(8.5f),
-                LinkColor = CafeTheme.CoffeePrimary,
-                ActiveLinkColor = CafeTheme.CaramelAccent,
-                LinkBehavior = LinkBehavior.HoverUnderline,
-                Location = new Point(236, 15),
-                AutoSize = true
-            };
-            lnkClear.Click += (s, e) =>
-            {
-                _unreadNotifCount = 0;
-                btnBell.BadgeCount = 0;
-                foreach (var n in _notifications) n.IsRead = true;
-                RenderNotificationList();
-            };
-
-            var lblClose = new Label
-            {
-                Text = "✕",
-                Font = new Font("Segoe UI", 10.5f, FontStyle.Bold),
-                ForeColor = CafeTheme.TextSecondary,
-                Location = new Point(352, 11),
-                Size = new Size(26, 26),
-                TextAlign = ContentAlignment.MiddleCenter,
-                Cursor = Cursors.Hand
-            };
-            lblClose.Click += (s, e) => pnlNotifDrawer.Visible = false;
-
-            pnlTop.Controls.AddRange(new Control[] { lblTitle, lnkClear, lblClose });
-
-            flpNotifItems = new FlowLayoutPanel
-            {
-                Dock = DockStyle.Fill,
-                FlowDirection = FlowDirection.TopDown,
-                WrapContents = false,
-                AutoScroll = true,
-                BackColor = Color.Transparent,
-                Padding = new Padding(10, 8, 10, 10)
-            };
-
-            lblNotifEmpty = new Label
-            {
-                Text = "Chưa có thông báo mới.\nCác cảnh báo đơn mới, gọi hỗ trợ và tồn kho thấp sẽ hiện tại đây.",
-                Font = CafeTheme.FontSmall(9f),
-                ForeColor = CafeTheme.TextSecondary,
-                TextAlign = ContentAlignment.MiddleCenter,
-                Size = new Size(356, 120),
-                Margin = new Padding(4, 40, 4, 0)
-            };
-            flpNotifItems.Controls.Add(lblNotifEmpty);
-
-            pnlNotifDrawer.Controls.Add(flpNotifItems);
-            pnlNotifDrawer.Controls.Add(pnlTop);
-        }
-
-        private void PositionNotificationDrawer()
-        {
-            if (pnlNotifDrawer == null) return;
-            pnlNotifDrawer.Location = new Point(
-                Math.Max(270, ClientSize.Width - pnlNotifDrawer.Width - 22),
-                74);
+            if (pnlNotifDrawer == null || pnlRightRoot == null || IsDisposed) return;
+            int w = Math.Min(420, Math.Max(320, pnlRightRoot.ClientSize.Width - 28));
+            int h = Math.Max(280, pnlRightRoot.ClientSize.Height - 24);
+            pnlNotifDrawer.Location = new Point(12, 12);
+            pnlNotifDrawer.Size = new Size(w, h);
         }
 
         private void ToggleNotificationDrawer()
         {
-            PositionNotificationDrawer();
-            pnlNotifDrawer.Visible = !pnlNotifDrawer.Visible;
-            if (pnlNotifDrawer.Visible)
-            {
-                pnlNotifDrawer.BringToFront();
-                _unreadNotifCount = 0;
-                btnBell.BadgeCount = 0;
-                RenderNotificationList();
-            }
+            PositionNotifDrawer();
+            pnlNotifDrawer.Toggle();
+            btnNotif.UnreadCount = NotificationService.UnreadCount;
         }
 
-        // =====================================================================
-        // ĐIỀU HƯỚNG MODULE & CƠ CHẾ CACHE USERCONTROL
-        // =====================================================================
-
-        public void SwitchModule(string key)
+        private void HandleNotificationsChanged()
         {
-            if (!_navItems.ContainsKey(key)) return;
-
-            pnlNotifDrawer.Visible = false;
-            _activeModuleKey = key;
-
-            foreach (var kvp in _navItems)
+            if (IsDisposed || !IsHandleCreated) return;
+            BeginInvoke(() =>
             {
-                kvp.Value.IsActive = kvp.Key == key;
-            }
-
-            if (_moduleMeta.TryGetValue(key, out var meta))
-            {
-                lblPageTitle.Text = meta.Title;
-                lblPageSubtitle.Text = meta.Subtitle;
-            }
-
-            if (!_moduleCache.TryGetValue(key, out var control))
-            {
-                control = CreateModuleControl(key);
-                control.Dock = DockStyle.Fill;
-                _moduleCache[key] = control;
-            }
-
-            pnlContent.SuspendLayout();
-            pnlContent.Controls.Clear();
-            pnlContent.Controls.Add(control);
-            pnlContent.ResumeLayout();
+                if (IsDisposed) return;
+                btnNotif.UnreadCount = NotificationService.UnreadCount;
+                if (pnlNotifDrawer.Visible)
+                    pnlNotifDrawer.RenderItems();
+            });
         }
 
-        private UserControl CreateModuleControl(string key)
+        private async Task RefreshShiftStateAsync()
         {
-            return key switch
+            var res = await ApiService.GetAsync<StaffCurrentShiftDto>("api/shifts/current");
+            if (IsDisposed || !IsHandleCreated) return;
+            if (!res.Success || res.Data == null) return;
+
+            _shiftState = res.Data;
+            if (_shiftState.IsInShift && _shiftState.ActiveShift != null)
             {
-                // =============================================================
-                // NHÓM VẬN HÀNH (Bước 5 — Đã hoàn thiện 3 màn hình)
-                // =============================================================
-                "tables" => new UcTableMap(),
-                "orders" => new UcOrderQueue(),
-                "support" => new UcSupportRequests(),
-
-                // =============================================================
-                // NHÓM QUẢN TRỊ (Bước 7 — Lưu Kiện Hào gắn 5 module thật tại đây)
-                // =============================================================
-                "admin_menu" => new UcModulePlaceholder(
-                    "Quản trị Thực đơn & Công thức (UC14)",
-                    "Không gian giữ chỗ cho module Quản lý Danh mục, Món ăn, Topping và Công thức định lượng. Thành viên Lưu Kiện Hào sẽ thay bằng new UcAdminMenu().",
-                    "Bước 7 — Thành viên Lưu Kiện Hào"),
-
-                "admin_inventory" => new UcModulePlaceholder(
-                    "Quản lý Kho & Định lượng (UC15)",
-                    "Không gian giữ chỗ cho module Quản lý Nguyên liệu tồn kho, cảnh báo mức tối thiểu và Phiếu Nhập/Xuất kho. Thành viên Lưu Kiện Hào sẽ thay bằng new UcAdminInventory().",
-                    "Bước 7 — Thành viên Lưu Kiện Hào"),
-
-                "admin_staff" => new UcModulePlaceholder(
-                    "Quản lý Nhân sự & Phân quyền (UC16)",
-                    "Không gian giữ chỗ cho module Quản lý hồ sơ nhân viên, ca làm việc và khóa/mở tài khoản. Thành viên Lưu Kiện Hào sẽ thay bằng new UcAdminStaff().",
-                    "Bước 7 — Thành viên Lưu Kiện Hào"),
-
-                "admin_promo" => new UcModulePlaceholder(
-                    "Quản lý Khuyến mãi & Voucher (UC17)",
-                    "Không gian giữ chỗ cho module Thiết lập mã khuyến mãi, phần trăm giảm giá và số lượt sử dụng. Thành viên Lưu Kiện Hào sẽ thay bằng new UcAdminPromo().",
-                    "Bước 7 — Thành viên Lưu Kiện Hào"),
-
-                "admin_reports" => new UcModulePlaceholder(
-                    "Thống kê & Báo cáo Doanh thu (UC18)",
-                    "Không gian giữ chỗ cho module KPI doanh thu, biểu đồ cột doanh thu theo ngày và Top món bán chạy (GDI+). Thành viên Lưu Kiện Hào sẽ thay bằng new UcAdminReports().",
-                    "Bước 7 — Thành viên Lưu Kiện Hào"),
-
-                _ => new UcModulePlaceholder("Module", "Chức năng đang được khởi tạo.", "Cafe POS")
-            };
+                btnShiftAction.Text = $"● Tan ca ({_shiftState.ActiveShift.ThoiGianCheckIn:HH:mm})";
+                btnShiftAction.NormalColor = CafeTheme.WarningAmber;
+                btnShiftAction.HoverColor = Color.FromArgb(185, 108, 32);
+            }
+            else
+            {
+                btnShiftAction.Text = "✓ Xác nhận vô ca";
+                btnShiftAction.NormalColor = CafeTheme.SuccessGreen;
+                btnShiftAction.HoverColor = CafeTheme.SuccessHover;
+            }
+            btnShiftAction.Invalidate();
         }
 
-        // =====================================================================
-        // ĐỒNG BỘ BADGE & LẮNG NGHE SỰ KIỆN SIGNALR REAL-TIME
-        // =====================================================================
+        private async Task OpenShiftDialogAsync()
+        {
+            await RefreshShiftStateAsync();
+            if (_shiftState == null || IsDisposed) return;
 
-        public async Task RefreshBadgesAsync()
+            using var dlg = new FrmShiftCheckInDialog(_shiftState, isCheckOut: _shiftState.IsInShift);
+            if (dlg.ShowDialog(this) == DialogResult.OK)
+            {
+                await RefreshShiftStateAsync();
+                if (_views.TryGetValue("staff", out var staffView) && staffView is UcAdminStaff ucStaff)
+                    await ucStaff.RefreshAllAsync();
+            }
+        }
+
+        private async Task RefreshOperationalViewsAsync()
+        {
+            await RefreshBadgesAsync();
+            if (_activeKey == "tables") await _ucTables.RefreshAsync();
+            else if (_activeKey == "orders") await _ucOrders.RefreshAsync();
+            else if (_activeKey == "support") await _ucSupport.RefreshAsync();
+        }
+
+        private async Task RefreshBadgesAsync()
         {
             try
             {
-                var pendingOrdersTask = ApiService.GetAsync<List<OrderDto>>(
-                    $"api/pos/orders?status={OrderStatus.ChoXacNhan}");
-                var pendingSupportsTask = ApiService.GetAsync<List<SupportRequestDto>>(
-                    "api/pos/support-requests?status=ChoXuLy");
+                var ordersTask = ApiService.GetAsync<List<OrderDto>>("api/orders/active?status=ChoXacNhan");
+                var supportTask = ApiService.GetAsync<List<SupportRequestDto>>("api/support/list?onlyPending=true");
+                var invTask = _navButtons.ContainsKey("inventory")
+                    ? ApiService.GetAsync<List<IngredientDto>>("api/admin/inventory/ingredients?onlyLowStock=true")
+                    : Task.FromResult(ApiResponse<List<IngredientDto>>.Ok(new List<IngredientDto>()));
 
-                await Task.WhenAll(pendingOrdersTask, pendingSupportsTask);
-
+                await Task.WhenAll(ordersTask, supportTask, invTask);
                 if (IsDisposed || !IsHandleCreated) return;
 
-                BeginInvoke(() =>
-                {
-                    if (IsDisposed) return;
+                if (ordersTask.Result.Success && ordersTask.Result.Data != null && _navButtons.TryGetValue("orders", out var btnOrd))
+                    btnOrd.BadgeCount = ordersTask.Result.Data.Count;
 
-                    if (pendingOrdersTask.Result.Success && pendingOrdersTask.Result.Data != null &&
-                        _navItems.TryGetValue("orders", out var navOrders))
-                    {
-                        navOrders.BadgeCount = pendingOrdersTask.Result.Data.Count;
-                    }
+                if (supportTask.Result.Success && supportTask.Result.Data != null && _navButtons.TryGetValue("support", out var btnSup))
+                    btnSup.BadgeCount = supportTask.Result.Data.Count;
 
-                    if (pendingSupportsTask.Result.Success && pendingSupportsTask.Result.Data != null &&
-                        _navItems.TryGetValue("support", out var navSupport))
-                    {
-                        navSupport.BadgeCount = pendingSupportsTask.Result.Data.Count;
-                    }
-                });
+                if (invTask.Result.Success && invTask.Result.Data != null && _navButtons.TryGetValue("inventory", out var btnInv))
+                    btnInv.BadgeCount = invTask.Result.Data.Count;
             }
-            catch
-            {
-                // Bỏ qua lỗi mạng thoáng qua khi cập nhật badge nền
-            }
+            catch { }
         }
 
         private void SubscribeSignalR()
         {
-            SignalRService.OnNewOrderReceived += HandleNewOrderReceived;
+            SignalRService.OnConnectionStateChanged += HandleConnectionState;
+            SignalRService.OnTableStatusChanged += HandleTableChanged;
+            SignalRService.OnNewOrderReceived += HandleNewOrder;
             SignalRService.OnOrderStatusChanged += HandleOrderStatusChanged;
-            SignalRService.OnSupportRequestReceived += HandleSupportRequestReceived;
-            SignalRService.OnLowStockWarning += HandleLowStockWarning;
-            SignalRService.OnItemOutOfStock += HandleItemOutOfStock;
+            SignalRService.OnSupportRequestReceived += HandleSupportReceived;
+            SignalRService.OnSupportRequestResolved += HandleSupportResolved;
             SignalRService.OnPaymentSuccess += HandlePaymentSuccess;
+            SignalRService.OnItemOutOfStock += HandleItemOutOfStock;
+            SignalRService.OnLowStockWarning += HandleLowStock;
+            SignalRService.OnStaffStatusChanged += HandleStaffStatusChanged;
+            SignalRService.OnSessionRevoked += HandleSessionRevoked;
         }
 
         private void UnsubscribeSignalR()
         {
-            SignalRService.OnNewOrderReceived -= HandleNewOrderReceived;
+            SignalRService.OnConnectionStateChanged -= HandleConnectionState;
+            SignalRService.OnTableStatusChanged -= HandleTableChanged;
+            SignalRService.OnNewOrderReceived -= HandleNewOrder;
             SignalRService.OnOrderStatusChanged -= HandleOrderStatusChanged;
-            SignalRService.OnSupportRequestReceived -= HandleSupportRequestReceived;
-            SignalRService.OnLowStockWarning -= HandleLowStockWarning;
-            SignalRService.OnItemOutOfStock -= HandleItemOutOfStock;
+            SignalRService.OnSupportRequestReceived -= HandleSupportReceived;
+            SignalRService.OnSupportRequestResolved -= HandleSupportResolved;
             SignalRService.OnPaymentSuccess -= HandlePaymentSuccess;
+            SignalRService.OnItemOutOfStock -= HandleItemOutOfStock;
+            SignalRService.OnLowStockWarning -= HandleLowStock;
+            SignalRService.OnStaffStatusChanged -= HandleStaffStatusChanged;
+            SignalRService.OnSessionRevoked -= HandleSessionRevoked;
         }
 
-        protected override void OnFormClosed(FormClosedEventArgs e)
+        private void HandleConnectionState(bool connected, string text)
         {
-            _toastAutoHideTimer.Stop();
-            _toastAutoHideTimer.Dispose();
-            UnsubscribeSignalR();
-            base.OnFormClosed(e);
+            if (IsDisposed || !IsHandleCreated) return;
+            BeginInvoke(() =>
+            {
+                badgeSignalR.Text = $"● {text}";
+                badgeSignalR.ApplyTone(connected ? CafeTheme.SemanticTone.Success : CafeTheme.SemanticTone.Warning);
+            });
         }
 
-        private void HandleNewOrderReceived(OrderDto order)
+        private void HandleTableChanged(TableStatusChangedEvent evt)
         {
-            if (!IsHandleCreated || IsDisposed) return;
+            if (IsDisposed || !IsHandleCreated) return;
+            BeginInvoke(async () => await _ucTables.RefreshAsync());
+        }
+
+        private void HandleNewOrder(OrderDto order)
+        {
+            if (IsDisposed || !IsHandleCreated) return;
             BeginInvoke(async () =>
             {
-                if (IsDisposed) return;
-                SystemSounds.Beep.Play();
-
-                string tenBan = string.IsNullOrWhiteSpace(order.TenBan) ? $"Bàn {order.MaBan}" : order.TenBan;
-                string msg = $"Đơn mới #{order.MaHD} từ {tenBan} — Tổng {order.TongTien:N0}đ ({order.Items.Count} món).";
-
-                AddNotification("Đơn hàng mới chờ duyệt", msg, CafeTheme.InfoBlue, "orders");
-                ShowToastBanner(msg, CafeTheme.InfoBlue, "orders", autoHide: true);
-                await RefreshBadgesAsync();
+                NotificationService.Push(
+                    $"Đơn mới #{order.MaHD} ({order.TenBan})",
+                    $"{order.Items.Sum(i => i.SoLuong)} món • {order.TongTien:N0} đ — Chờ xác nhận.",
+                    NotificationKind.Warning,
+                    "orders",
+                    playSound: true);
+                await RefreshOperationalViewsAsync();
             });
         }
 
         private void HandleOrderStatusChanged(OrderStatusChangedEvent evt)
         {
-            if (!IsHandleCreated || IsDisposed) return;
+            if (IsDisposed || !IsHandleCreated) return;
             BeginInvoke(async () =>
             {
-                if (IsDisposed) return;
-
                 if (evt.TrangThaiDon == OrderStatus.DaHoanThanh)
                 {
-                    SystemSounds.Asterisk.Play();
-                    string msg = string.IsNullOrWhiteSpace(evt.Message)
-                        ? $"Đơn #{evt.MaHD} (Bàn {evt.MaBan}) đã pha chế hoàn tất, sẵn sàng phục vụ!"
-                        : evt.Message;
-                    AddNotification("KDS hoàn thành pha chế", msg, CafeTheme.SuccessGreen, "orders");
-                    ShowToastBanner(msg, CafeTheme.SuccessGreen, "orders", autoHide: true);
+                    NotificationService.Push("Pha chế hoàn tất", evt.Message, NotificationKind.Success, "tables");
                 }
-
-                await RefreshBadgesAsync();
+                else if (evt.TrangThaiDon == OrderStatus.DaHuy)
+                {
+                    NotificationService.Push("Đơn hàng đã hủy", evt.Message, NotificationKind.Warning, "orders");
+                }
+                await RefreshOperationalViewsAsync();
             });
         }
 
-        private void HandleSupportRequestReceived(SupportRequestDto req)
+        private void HandleSupportReceived(SupportRequestDto req)
         {
-            if (!IsHandleCreated || IsDisposed) return;
+            if (IsDisposed || !IsHandleCreated) return;
             BeginInvoke(async () =>
             {
-                if (IsDisposed) return;
-                SystemSounds.Exclamation.Play();
-
-                string tenBan = string.IsNullOrWhiteSpace(req.TenBan) ? $"Bàn {req.MaBan}" : req.TenBan;
-                string msg = $"{tenBan} yêu cầu hỗ trợ: {req.NoiDungYeuCau}";
-
-                AddNotification("Yêu cầu hỗ trợ tại bàn", msg, CafeTheme.WarningAmber, "support");
-                ShowToastBanner(msg, CafeTheme.WarningAmber, "support", autoHide: false);
-                await RefreshBadgesAsync();
+                NotificationService.Push(
+                    $"Gọi hỗ trợ — {req.TenBan}",
+                    req.NoiDungYeuCau,
+                    NotificationKind.Urgent,
+                    "support",
+                    playSound: true);
+                await RefreshOperationalViewsAsync();
             });
         }
 
-        private void HandleLowStockWarning(JsonElement payload)
+        private void HandleSupportResolved(SupportResolvedEvent evt)
         {
-            if (!IsHandleCreated || IsDisposed) return;
-            BeginInvoke(() =>
+            if (IsDisposed || !IsHandleCreated) return;
+            BeginInvoke(async () => await RefreshOperationalViewsAsync());
+        }
+
+        private void HandlePaymentSuccess(PaymentSuccessEvent evt)
+        {
+            if (IsDisposed || !IsHandleCreated) return;
+            BeginInvoke(async () =>
             {
-                if (IsDisposed) return;
-                SystemSounds.Exclamation.Play();
-
-                string? message = TryGetJsonString(payload, "message", "Message");
-                if (string.IsNullOrWhiteSpace(message))
-                {
-                    string tenNL = TryGetJsonString(payload, "tenNL", "TenNL") ?? "Nguyên liệu";
-                    string dvt = TryGetJsonString(payload, "donViTinh", "DonViTinh") ?? string.Empty;
-                    decimal? ton = TryGetJsonDecimal(payload, "soLuongTon", "SoLuongTon");
-                    decimal? min = TryGetJsonDecimal(payload, "mucToiThieu", "MucToiThieu");
-                    message = ton.HasValue
-                        ? $"{tenNL} chỉ còn {ton.Value:0.##} {dvt} (ngưỡng tối thiểu {(min ?? 0m):0.##} {dvt})."
-                        : $"Cảnh báo tồn kho thấp: {tenNL} đã chạm ngưỡng tối thiểu!";
-                }
-
-                string? target = _isAdmin ? "admin_inventory" : null;
-                AddNotification("Cảnh báo tồn kho thấp", message, CafeTheme.DangerRed, target);
-                ShowToastBanner(message, CafeTheme.DangerRed, target, autoHide: false);
+                NotificationService.Push("Thanh toán hoàn tất", evt.Message, NotificationKind.Success, "tables");
+                await RefreshOperationalViewsAsync();
             });
         }
 
         private void HandleItemOutOfStock(ItemOutOfStockEvent evt)
         {
-            if (!IsHandleCreated || IsDisposed) return;
+            if (IsDisposed || !IsHandleCreated) return;
             BeginInvoke(() =>
             {
-                if (IsDisposed) return;
-                SystemSounds.Exclamation.Play();
-
-                var el = JsonSerializer.SerializeToElement(evt);
-                string message = TryGetJsonString(el, "message", "Message")
-                    ?? $"Quầy pha chế vừa báo hết món: {TryGetJsonString(el, "tenMon", "TenMon") ?? "một món trong thực đơn"}.";
-
-                string? target = _isAdmin ? "admin_menu" : "orders";
-                AddNotification("KDS báo hết món", message, CafeTheme.DangerRed, target);
-                ShowToastBanner(message, CafeTheme.DangerRed, target, autoHide: false);
+                NotificationService.Push("Quầy bar báo hết món", evt.Message, NotificationKind.Urgent, "orders", playSound: true);
             });
         }
 
-        private void HandlePaymentSuccess(PaymentSuccessEvent evt)
+        private void HandleLowStock(LowStockAlertDto evt)
         {
-            if (!IsHandleCreated || IsDisposed) return;
+            if (IsDisposed || !IsHandleCreated) return;
+            // Theo vai trò: chỉ Quản lý (Role 1) mới cần nhận cảnh báo tồn kho quản trị
+            if (AppSession.CurrentUser?.RoleId != 1) return;
+
             BeginInvoke(async () =>
             {
-                if (IsDisposed) return;
-                SystemSounds.Asterisk.Play();
-
-                var el = JsonSerializer.SerializeToElement(evt);
-                string message = TryGetJsonString(el, "message", "Message")
-                    ?? "Thanh toán hóa đơn thành công, sơ đồ bàn đã được cập nhật.";
-
-                AddNotification("Thanh toán thành công", message, CafeTheme.SuccessGreen, "tables");
-                ShowToastBanner(message, CafeTheme.SuccessGreen, "tables", autoHide: true);
+                NotificationService.Push("Cảnh báo tồn kho thấp", evt.Message, NotificationKind.Urgent, "inventory");
                 await RefreshBadgesAsync();
             });
         }
 
-        private void ShowToastBanner(string message, Color bgColor, string? targetModule, bool autoHide)
-        {
-            _toastAutoHideTimer.Stop();
-            pnlToastBanner.BackColor = bgColor;
-            lblToastMessage.Text = message;
-            _toastTargetModule = targetModule;
-            btnToastAction.Visible = !string.IsNullOrWhiteSpace(targetModule) && _navItems.ContainsKey(targetModule);
-            pnlToastBanner.Visible = true;
+        private bool _sessionRevokedHandled;
 
-            if (autoHide)
-            {
-                _toastAutoHideTimer.Start();
-            }
-        }
-
-        private void AddNotification(string title, string message, Color accent, string? targetModule)
+        private void HandleSessionRevoked(SessionRevokedEvent evt)
         {
-            _notifications.Insert(0, new ManagerNotificationItem
+            if (IsDisposed || !IsHandleCreated || _sessionRevokedHandled) return;
+            if (AppSession.CurrentUser?.UserId != evt.MaNV) return;
+            _sessionRevokedHandled = true;
+
+            BeginInvoke(async () =>
             {
-                Title = title,
-                Message = message,
-                Time = DateTime.Now,
-                AccentColor = accent,
-                TargetModule = targetModule,
-                IsRead = pnlNotifDrawer.Visible
+                if (IsDisposed) return;
+                await SignalRService.DisconnectAsync();
+                string msg = string.IsNullOrWhiteSpace(evt.Reason)
+                    ? "Phiên làm việc của bạn đã bị thu hồi. Vui lòng đăng nhập lại."
+                    : evt.Reason;
+                MessageBox.Show(this, msg, "Phiên làm việc đã kết thúc", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                if (!IsDisposed) Close();
             });
-
-            if (_notifications.Count > 30)
-            {
-                _notifications.RemoveAt(_notifications.Count - 1);
-            }
-
-            if (!pnlNotifDrawer.Visible)
-            {
-                _unreadNotifCount++;
-                btnBell.BadgeCount = _unreadNotifCount;
-            }
-            else
-            {
-                RenderNotificationList();
-            }
         }
 
-        private void RenderNotificationList()
+        private void HandleStaffStatusChanged(StaffStatusChangedEvent evt)
         {
-            flpNotifItems.SuspendLayout();
-            flpNotifItems.Controls.Clear();
+            if (IsDisposed || !IsHandleCreated) return;
+            // Chỉ Quản lý (Role 1) quản lý nhân sự & chấm công
+            if (AppSession.CurrentUser?.RoleId != 1) return;
 
-            if (_notifications.Count == 0)
+            BeginInvoke(() =>
             {
-                flpNotifItems.Controls.Add(lblNotifEmpty);
-                flpNotifItems.ResumeLayout();
-                return;
-            }
-
-            foreach (var item in _notifications)
-            {
-                var card = new RoundedPanel
+                if (IsDisposed) return;
+                if (evt.MaNV == AppSession.CurrentUser?.UserId)
                 {
-                    Size = new Size(354, 72),
-                    BorderRadius = 8,
-                    FillColor = item.IsRead ? CafeTheme.SurfaceWhite : CafeTheme.CreamBg,
-                    BorderColor = item.IsRead ? CafeTheme.BorderNormal : item.AccentColor,
-                    BorderThickness = 1f,
-                    Margin = new Padding(2, 3, 2, 5),
-                    Cursor = !string.IsNullOrWhiteSpace(item.TargetModule) ? Cursors.Hand : Cursors.Default
-                };
-
-                var bar = new Panel
-                {
-                    Location = new Point(1, 10),
-                    Size = new Size(4, 52),
-                    BackColor = item.AccentColor
-                };
-
-                var lblT = new Label
-                {
-                    Text = item.Title,
-                    Font = CafeTheme.FontBodyBold(9f),
-                    ForeColor = CafeTheme.TextPrimary,
-                    BackColor = Color.Transparent,
-                    Location = new Point(14, 7),
-                    Size = new Size(255, 19),
-                    AutoEllipsis = true
-                };
-
-                var lblTime = new Label
-                {
-                    Text = item.Time.ToString("HH:mm:ss"),
-                    Font = CafeTheme.FontSmall(8f),
-                    ForeColor = CafeTheme.TextSecondary,
-                    BackColor = Color.Transparent,
-                    Location = new Point(272, 8),
-                    Size = new Size(72, 18),
-                    TextAlign = ContentAlignment.MiddleRight
-                };
-
-                var lblMsg = new Label
-                {
-                    Text = item.Message,
-                    Font = CafeTheme.FontSmall(8.5f),
-                    ForeColor = CafeTheme.TextSecondary,
-                    BackColor = Color.Transparent,
-                    Location = new Point(14, 28),
-                    Size = new Size(328, 36),
-                    AutoEllipsis = true
-                };
-
-                if (!string.IsNullOrWhiteSpace(item.TargetModule) && _navItems.ContainsKey(item.TargetModule))
-                {
-                    EventHandler click = (s, e) => SwitchModule(item.TargetModule);
-                    card.Click += click;
-                    lblT.Click += click;
-                    lblMsg.Click += click;
+                    _ = RefreshShiftStateAsync();
                 }
-
-                card.Controls.AddRange(new Control[] { bar, lblT, lblTime, lblMsg });
-                flpNotifItems.Controls.Add(card);
-            }
-
-            flpNotifItems.ResumeLayout();
-        }
-
-        private static string? TryGetJsonString(JsonElement el, params string[] propertyNames)
-        {
-            if (el.ValueKind != JsonValueKind.Object) return null;
-            foreach (var name in propertyNames)
-            {
-                if (el.TryGetProperty(name, out var prop) && prop.ValueKind == JsonValueKind.String)
+                else if (!string.IsNullOrWhiteSpace(evt.EventMessage))
                 {
-                    return prop.GetString();
+                    NotificationService.Push("Chấm công ca làm", evt.EventMessage, NotificationKind.Info, "staff");
                 }
-            }
-            return null;
-        }
-
-        private static decimal? TryGetJsonDecimal(JsonElement el, params string[] propertyNames)
-        {
-            if (el.ValueKind != JsonValueKind.Object) return null;
-            foreach (var name in propertyNames)
-            {
-                if (el.TryGetProperty(name, out var prop))
+                if (_views.TryGetValue("staff", out var staffView) && staffView is UcAdminStaff ucStaff)
                 {
-                    if (prop.ValueKind == JsonValueKind.Number && prop.TryGetDecimal(out var dec))
-                        return dec;
-                    if (prop.ValueKind == JsonValueKind.String && decimal.TryParse(prop.GetString(), out var parsed))
-                        return parsed;
+                    ucStaff.ApplyLiveStaffStatus(evt);
                 }
-            }
-            return null;
+            });
         }
 
-        // =====================================================================
-        // NESTED UI CONTROLS (KHÔNG TẠO .Designer.cs, DPI-SAFE)
-        // =====================================================================
-
-        private sealed class ManagerNotificationItem
+        // Sidebar navigation item with vector icon, crisp active pill, left caramel accent bar, focus ring, and red badge counter
+        private sealed class NavButton : Control
         {
-            public string Title { get; set; } = string.Empty;
-            public string Message { get; set; } = string.Empty;
-            public DateTime Time { get; set; }
-            public Color AccentColor { get; set; }
-            public string? TargetModule { get; set; }
-            public bool IsRead { get; set; }
-        }
-
-        private sealed class SidebarNavItem : Control
-        {
-            public string ModuleKey { get; }
-            private readonly string _glyph;
+            private static readonly Font BadgeFont = new("Segoe UI", 8f, FontStyle.Bold);
+            private readonly CafeTheme.CafeIconKind? _iconKind;
             private bool _isActive;
             private bool _isHovered;
             private int _badgeCount;
@@ -1025,33 +712,38 @@ namespace CafeManagementSystem.Forms.Manager
             public int BadgeCount
             {
                 get => _badgeCount;
-                set { _badgeCount = Math.Max(0, value); Invalidate(); }
+                set { _badgeCount = value; Invalidate(); }
             }
 
-            public SidebarNavItem(string key, string text, string glyph)
+            public NavButton(string text, CafeTheme.CafeIconKind? iconKind = null)
             {
-                ModuleKey = key;
+                SetStyle(
+                    ControlStyles.SupportsTransparentBackColor |
+                    ControlStyles.AllPaintingInWmPaint |
+                    ControlStyles.UserPaint |
+                    ControlStyles.OptimizedDoubleBuffer |
+                    ControlStyles.Selectable |
+                    ControlStyles.ResizeRedraw, true);
+                TabStop = true;
                 Text = text;
-                _glyph = glyph;
+                _iconKind = iconKind;
                 Cursor = Cursors.Hand;
-                SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint |
-                         ControlStyles.OptimizedDoubleBuffer | ControlStyles.SupportsTransparentBackColor, true);
                 BackColor = Color.Transparent;
                 Font = CafeTheme.FontBodyBold(9.5f);
             }
 
-            protected override void OnMouseEnter(EventArgs e)
+            protected override void OnMouseEnter(EventArgs e) { _isHovered = true; Invalidate(); base.OnMouseEnter(e); }
+            protected override void OnMouseLeave(EventArgs e) { _isHovered = false; Invalidate(); base.OnMouseLeave(e); }
+            protected override void OnGotFocus(EventArgs e) { Invalidate(); base.OnGotFocus(e); }
+            protected override void OnLostFocus(EventArgs e) { Invalidate(); base.OnLostFocus(e); }
+            protected override void OnKeyDown(KeyEventArgs e)
             {
-                _isHovered = true;
-                Invalidate();
-                base.OnMouseEnter(e);
-            }
-
-            protected override void OnMouseLeave(EventArgs e)
-            {
-                _isHovered = false;
-                Invalidate();
-                base.OnMouseLeave(e);
+                if (e.KeyCode == Keys.Enter || e.KeyCode == Keys.Space)
+                {
+                    OnClick(EventArgs.Empty);
+                    e.Handled = true;
+                }
+                base.OnKeyDown(e);
             }
 
             protected override void OnPaint(PaintEventArgs e)
@@ -1062,170 +754,67 @@ namespace CafeManagementSystem.Forms.Manager
                 var rect = new Rectangle(0, 0, Width - 1, Height - 1);
                 if (_isActive || _isHovered)
                 {
-                    using var path = CafeTheme.CreateRoundedPath(rect, 9);
-                    using var brush = new SolidBrush(_isActive
-                        ? Color.FromArgb(92, 60, 44)
-                        : Color.FromArgb(62, 42, 33));
-                    g.FillPath(brush, path);
+                    using var path = CafeTheme.CreateRoundedPath(rect, 10);
+                    using var fill = new SolidBrush(_isActive ? Color.FromArgb(95, 62, 46) : Color.FromArgb(62, 42, 33));
+                    g.FillPath(fill, path);
+
+                    if (_isActive)
+                    {
+                        using var accent = new SolidBrush(CafeTheme.CaramelAccent);
+                        g.FillRectangle(accent, 4, 9, 4, Height - 18);
+                    }
                 }
 
-                if (_isActive)
+                if (Focused && ShowFocusCues)
                 {
-                    using var accent = new SolidBrush(CafeTheme.CaramelAccent);
-                    g.FillRectangle(accent, 3, 10, 4, Height - 20);
+                    var focusRect = new Rectangle(1, 1, Math.Max(2, Width - 3), Math.Max(2, Height - 3));
+                    using var fPath = CafeTheme.CreateRoundedPath(focusRect, 9);
+                    using var fPen = new Pen(CafeTheme.CaramelAccent, 1.6f);
+                    g.DrawPath(fPen, fPath);
                 }
 
-                Color glyphColor = _isActive ? CafeTheme.CaramelAccent : Color.FromArgb(196, 178, 165);
-                var glyphRect = new Rectangle(14, 0, 22, Height);
-                TextRenderer.DrawText(g, _glyph, Font, glyphRect, glyphColor,
-                    TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
+                Color contentColor = _isActive ? Color.White : Color.FromArgb(228, 216, 206);
+                int textLeft = CafeTheme.Scale(this, 14);
+                if (_iconKind.HasValue)
+                {
+                    int iconSize = CafeTheme.Scale(this, 15);
+                    var iconRect = new Rectangle(textLeft, (Height - iconSize) / 2, iconSize, iconSize);
+                    CafeTheme.DrawVectorIcon(g, _iconKind.Value, iconRect, _isActive ? CafeTheme.CaramelAccent : contentColor, 1.7f);
+                    textLeft = iconRect.Right + CafeTheme.Scale(this, 8);
+                }
 
-                int rightReserve = _badgeCount > 0 ? 44 : 10;
-                var textRect = new Rectangle(40, 0, Width - 40 - rightReserve, Height);
-                Color textColor = _isActive ? Color.White : Color.FromArgb(228, 215, 204);
-                TextRenderer.DrawText(g, Text, Font, textRect, textColor,
+                int badgeW = _badgeCount > 0
+                    ? Math.Max(CafeTheme.Scale(this, 28), TextRenderer.MeasureText(_badgeCount > 99 ? "99+" : _badgeCount.ToString(), BadgeFont, Size, TextFormatFlags.NoPrefix).Width + CafeTheme.Scale(this, 10))
+                    : 0;
+                int badgeH = CafeTheme.Scale(this, 22);
+                int rightMargin = CafeTheme.Scale(this, 8);
+                int textRightPad = _badgeCount > 0 ? badgeW + rightMargin + CafeTheme.Scale(this, 6) : CafeTheme.Scale(this, 12);
+                var textRect = new Rectangle(textLeft, 0, Math.Max(20, Width - textLeft - textRightPad), Height);
+                TextRenderer.DrawText(
+                    g,
+                    Text,
+                    Font,
+                    textRect,
+                    contentColor,
                     TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
 
                 if (_badgeCount > 0)
                 {
                     string badgeText = _badgeCount > 99 ? "99+" : _badgeCount.ToString();
-                    var badgeRect = new Rectangle(Width - 36, (Height - 22) / 2, 28, 22);
-                    using var badgePath = CafeTheme.CreateRoundedPath(badgeRect, 11);
-                    using var badgeBrush = new SolidBrush(CafeTheme.DangerRed);
-                    g.FillPath(badgeBrush, badgePath);
-
-                    using var badgeFont = new Font("Segoe UI", 8f, FontStyle.Bold);
-                    TextRenderer.DrawText(g, badgeText, badgeFont, badgeRect, Color.White,
-                        TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
-                }
-            }
-        }
-
-        private sealed class NotificationBellButton : Control
-        {
-            private bool _isHovered;
-            private int _badgeCount;
-
-            public int BadgeCount
-            {
-                get => _badgeCount;
-                set { _badgeCount = Math.Max(0, value); Invalidate(); }
-            }
-
-            public NotificationBellButton()
-            {
-                Cursor = Cursors.Hand;
-                SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint |
-                         ControlStyles.OptimizedDoubleBuffer | ControlStyles.SupportsTransparentBackColor, true);
-                BackColor = Color.Transparent;
-                Font = CafeTheme.FontBodyBold(9.2f);
-            }
-
-            protected override void OnMouseEnter(EventArgs e)
-            {
-                _isHovered = true;
-                Invalidate();
-                base.OnMouseEnter(e);
-            }
-
-            protected override void OnMouseLeave(EventArgs e)
-            {
-                _isHovered = false;
-                Invalidate();
-                base.OnMouseLeave(e);
-            }
-
-            protected override void OnPaint(PaintEventArgs e)
-            {
-                var g = e.Graphics;
-                g.SmoothingMode = SmoothingMode.AntiAlias;
-
-                var rect = new Rectangle(0, 0, Width - 1, Height - 1);
-                using var path = CafeTheme.CreateRoundedPath(rect, 10);
-                using var fill = new SolidBrush(_isHovered ? CafeTheme.SoftInputBg : CafeTheme.CreamBg);
-                using var border = new Pen(_badgeCount > 0 ? CafeTheme.DangerRed : CafeTheme.BorderNormal, 1.2f);
-                g.FillPath(fill, path);
-                g.DrawPath(border, path);
-
-                var textRect = new Rectangle(12, 0, _badgeCount > 0 ? Width - 44 : Width - 24, Height);
-                TextRenderer.DrawText(g, "🔔 Thông báo", Font, textRect, CafeTheme.TextPrimary,
-                    TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
-
-                if (_badgeCount > 0)
-                {
-                    string txt = _badgeCount > 99 ? "99+" : _badgeCount.ToString();
-                    var badgeRect = new Rectangle(Width - 34, (Height - 22) / 2, 26, 22);
-                    using var bPath = CafeTheme.CreateRoundedPath(badgeRect, 11);
+                    var badgeRect = new Rectangle(Width - badgeW - rightMargin, (Height - badgeH) / 2, badgeW, badgeH);
+                    using var bPath = CafeTheme.CreateRoundedPath(badgeRect, badgeH / 2);
                     using var bBrush = new SolidBrush(CafeTheme.DangerRed);
                     g.FillPath(bBrush, bPath);
 
-                    using var bFont = new Font("Segoe UI", 8f, FontStyle.Bold);
-                    TextRenderer.DrawText(g, txt, bFont, badgeRect, Color.White,
+                    TextRenderer.DrawText(
+                        g,
+                        badgeText,
+                        BadgeFont,
+                        badgeRect,
+                        Color.White,
                         TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
                 }
             }
-        }
-    }
-
-    /// <summary>
-    /// UserControl giữ chỗ lịch sự theo CafeTheme dành cho các module đang chờ tích hợp (Bước 5 Chặng 5-6 và Bước 7 của Lưu Kiện Hào).
-    /// </summary>
-    public class UcModulePlaceholder : UserControl
-    {
-        public UcModulePlaceholder(string title, string description, string ownerBadge)
-        {
-            DoubleBuffered = true;
-            BackColor = CafeTheme.CreamBg;
-
-            var card = new RoundedPanel
-            {
-                Size = new Size(640, 260),
-                BorderRadius = 16,
-                FillColor = CafeTheme.SurfaceWhite,
-                BorderColor = CafeTheme.BorderNormal,
-                BorderThickness = 1.2f
-            };
-
-            var lblBadge = new Label
-            {
-                Text = ownerBadge.ToUpperInvariant(),
-                Font = new Font("Segoe UI", 8.5f, FontStyle.Bold),
-                ForeColor = CafeTheme.CoffeePrimary,
-                BackColor = Color.FromArgb(248, 238, 228),
-                TextAlign = ContentAlignment.MiddleCenter,
-                Location = new Point(36, 34),
-                Size = new Size(260, 28)
-            };
-
-            var lblTitle = new Label
-            {
-                Text = title,
-                Font = new Font("Segoe UI", 16f, FontStyle.Bold),
-                ForeColor = CafeTheme.TextPrimary,
-                BackColor = Color.Transparent,
-                Location = new Point(34, 76),
-                Size = new Size(570, 36)
-            };
-
-            var lblDesc = new Label
-            {
-                Text = description,
-                Font = CafeTheme.FontBody(10f),
-                ForeColor = CafeTheme.TextSecondary,
-                BackColor = Color.Transparent,
-                Location = new Point(36, 122),
-                Size = new Size(568, 96)
-            };
-
-            card.Controls.AddRange(new Control[] { lblBadge, lblTitle, lblDesc });
-            Controls.Add(card);
-
-            Resize += (s, e) =>
-            {
-                card.Location = new Point(
-                    Math.Max(12, (Width - card.Width) / 2),
-                    Math.Max(12, (Height - card.Height) / 2));
-            };
         }
     }
 }

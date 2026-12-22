@@ -32,8 +32,8 @@ namespace CafeManagementSystem.Forms.Admin
             Font = CafeTheme.FontBody(10f);
 
             var header = AdminUiHelper.CreatePageHeader(
-                "QUẢN LÝ CHƯƠNG TRÌNH KHUYẾN MÃI & VOUCHER",
-                "UC19 • Tạo, chỉnh sửa & theo dõi số lượt còn lại và thời hạn hiệu lực mã khuyến mãi (KHUYENMAI)");
+                "CHƯƠNG TRÌNH KHUYẾN MÃI & VOUCHER",
+                "Tạo và quản lý mã giảm giá, điều kiện áp dụng và lượt sử dụng");
 
             var host = new TableLayoutPanel
             {
@@ -64,7 +64,7 @@ namespace CafeManagementSystem.Forms.Admin
                 Size = new Size(310, 38),
                 Placeholder = "Tìm mã hoặc tên khuyến mãi..."
             };
-            txtSearch.ValueChanged += async (s, e) => await LoadPromosAsync();
+            AdminUiHelper.AttachSearchDebounce(this, txtSearch, LoadPromosAsync, 300);
 
             var btnRefresh = new RoundedButton
             {
@@ -284,26 +284,26 @@ namespace CafeManagementSystem.Forms.Admin
         {
             if (!isNew && string.IsNullOrEmpty(_editingCode))
             {
-                MessageBox.Show("Vui lòng chọn một mã khuyến mãi trong bảng để cập nhật.", "Chưa chọn Voucher", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                MessageBox.Show(FindForm(), "Vui lòng chọn một mã khuyến mãi trong bảng để cập nhật.", "Chưa chọn Voucher", MessageBoxButtons.OK, MessageBoxIcon.Warning);
                 return;
             }
 
             if (!int.TryParse(txtPercent.Value.Trim(), out int pct) || pct < 1 || pct > 100)
             {
-                MessageBox.Show("Phần trăm giảm phải là số nguyên từ 1 đến 100.", "Dữ liệu không hợp lệ", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                MessageBox.Show(FindForm(), "Phần trăm giảm phải là số nguyên từ 1 đến 100.", "Dữ liệu không hợp lệ", MessageBoxButtons.OK, MessageBoxIcon.Warning);
                 return;
             }
 
             if (!int.TryParse(txtQtyLeft.Value.Trim(), out int qty) || qty < 0)
             {
-                MessageBox.Show("Số lượt còn lại phải là số nguyên >= 0.", "Dữ liệu không hợp lệ", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                MessageBox.Show(FindForm(), "Số lượt còn lại phải là số nguyên >= 0.", "Dữ liệu không hợp lệ", MessageBoxButtons.OK, MessageBoxIcon.Warning);
                 return;
             }
 
             string minRaw = string.IsNullOrWhiteSpace(txtMinOrder.Value) ? "0" : txtMinOrder.Value.Trim().Replace(",", "");
             if (!decimal.TryParse(minRaw, NumberStyles.Any, CultureInfo.InvariantCulture, out decimal minOrder) || minOrder < 0)
             {
-                MessageBox.Show("Đơn tối thiểu không hợp lệ.", "Dữ liệu không hợp lệ", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                MessageBox.Show(FindForm(), "Đơn tối thiểu không hợp lệ.", "Dữ liệu không hợp lệ", MessageBoxButtons.OK, MessageBoxIcon.Warning);
                 return;
             }
 
@@ -324,11 +324,11 @@ namespace CafeManagementSystem.Forms.Admin
 
             if (!res.Success)
             {
-                MessageBox.Show(res.Message, "Thao tác thất bại", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                NotificationService.Push("Lưu voucher thất bại", res.Message, NotificationKind.Warning, "promo");
                 return;
             }
 
-            MessageBox.Show(res.Message, "Thành công", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            NotificationService.Push("Cập nhật voucher", res.Message, NotificationKind.Success, "promo");
             ClearForm();
             await LoadPromosAsync();
         }
@@ -337,21 +337,21 @@ namespace CafeManagementSystem.Forms.Admin
         {
             if (string.IsNullOrEmpty(_editingCode))
             {
-                MessageBox.Show("Vui lòng chọn mã khuyến mãi cần xóa.", "Chưa chọn Voucher", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                MessageBox.Show(FindForm(), "Vui lòng chọn mã khuyến mãi cần xóa.", "Chưa chọn Voucher", MessageBoxButtons.OK, MessageBoxIcon.Warning);
                 return;
             }
 
-            if (MessageBox.Show($"Xóa mã khuyến mãi '{_editingCode}'?", "Xác nhận", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes)
+            if (MessageBox.Show(FindForm(), $"Xóa mã khuyến mãi '{_editingCode}'?", "Xác nhận", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes)
                 return;
 
             var res = await ApiService.DeleteAsync<bool>($"api/admin/promos/{Uri.EscapeDataString(_editingCode)}");
             if (!res.Success)
             {
-                MessageBox.Show(res.Message, "Không thể xóa", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                NotificationService.Push("Không thể xóa voucher", res.Message, NotificationKind.Warning, "promo");
                 return;
             }
 
-            MessageBox.Show(res.Message, "Thành công", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            NotificationService.Push("Đã xóa voucher", res.Message, NotificationKind.Success, "promo");
             ClearForm();
             await LoadPromosAsync();
         }

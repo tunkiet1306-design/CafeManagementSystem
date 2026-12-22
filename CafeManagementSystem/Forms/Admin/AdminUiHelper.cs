@@ -1,4 +1,6 @@
 using CafeManagementSystem.UI;
+using System.Globalization;
+using System.Text.RegularExpressions;
 
 namespace CafeManagementSystem.Forms.Admin
 {
@@ -22,6 +24,7 @@ namespace CafeManagementSystem.Forms.Admin
             var lblTitle = new Label
             {
                 Text = title,
+                UseMnemonic = false,
                 Font = CafeTheme.FontHeading(14f),
                 ForeColor = CafeTheme.EspressoDark,
                 Location = new Point(22, 10),
@@ -31,6 +34,7 @@ namespace CafeManagementSystem.Forms.Admin
             var lblSub = new Label
             {
                 Text = subtitle,
+                UseMnemonic = false,
                 Font = CafeTheme.FontSmall(9f),
                 ForeColor = CafeTheme.TextSecondary,
                 Location = new Point(22, 38),
@@ -140,6 +144,62 @@ namespace CafeManagementSystem.Forms.Admin
             btn.ForeColor = active ? Color.White : CafeTheme.TextPrimary;
             btn.BorderColor = active ? CafeTheme.CoffeePrimary : CafeTheme.BorderNormal;
             btn.Invalidate();
+        }
+
+        /// <summary>
+        /// Gắn debounce cho ô tìm kiếm ModernTextBox để tránh bắn API liên tục trên từng phím gõ.
+        /// Timer tự động dọn dẹp khi Control chủ quản bị Dispose.
+        /// </summary>
+        public static System.Windows.Forms.Timer AttachSearchDebounce(
+            Control owner,
+            ModernTextBox textBox,
+            Func<Task> onDebounced,
+            int delayMs = 300)
+        {
+            var timer = new System.Windows.Forms.Timer { Interval = Math.Max(50, delayMs) };
+            timer.Tick += async (s, e) =>
+            {
+                timer.Stop();
+                if (owner.IsDisposed || !owner.IsHandleCreated) return;
+                await onDebounced();
+            };
+
+            textBox.ValueChanged += (s, e) =>
+            {
+                if (owner.IsDisposed) return;
+                timer.Stop();
+                timer.Start();
+            };
+
+            owner.Disposed += (s, e) =>
+            {
+                timer.Stop();
+                timer.Dispose();
+            };
+
+            return timer;
+        }
+
+        private static readonly Regex ThousandCommaNumberRegex = new(@"^[1-9]\d{0,2}(,\d{3})+(\.\d+)?$", RegexOptions.Compiled);
+
+        public static bool ParseQuantity(string? raw, out decimal value)
+        {
+            string trimmed = (raw ?? string.Empty).Trim();
+            if (string.IsNullOrEmpty(trimmed))
+            {
+                value = 0m;
+                return false;
+            }
+
+            string normalized = ThousandCommaNumberRegex.IsMatch(trimmed)
+                ? trimmed.Replace(",", string.Empty)
+                : trimmed.Replace(',', '.');
+
+            return decimal.TryParse(
+                normalized,
+                NumberStyles.AllowLeadingSign | NumberStyles.AllowDecimalPoint,
+                CultureInfo.InvariantCulture,
+                out value);
         }
     }
 }

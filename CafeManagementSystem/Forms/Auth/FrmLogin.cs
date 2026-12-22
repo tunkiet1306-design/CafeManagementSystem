@@ -1,10 +1,11 @@
-﻿using CafeManagementSystem.Services;
+﻿using CafeManagementSystem.Forms.Customer;
+using CafeManagementSystem.Forms.Kds;
+using CafeManagementSystem.Forms.Manager;
+using CafeManagementSystem.Forms.Staff;
+using CafeManagementSystem.Services;
 using CafeManagementSystem.UI;
 using CafeShared.DTOs;
 using System.Drawing.Drawing2D;
-using CafeManagementSystem.Forms.Customer;
-using CafeManagementSystem.Forms.Kds;
-using CafeManagementSystem.Forms.Manager;
 
 namespace CafeManagementSystem.Forms.Auth
 {
@@ -12,194 +13,211 @@ namespace CafeManagementSystem.Forms.Auth
     {
         private Panel pnlLeft = null!;
         private Panel pnlRight = null!;
-        private readonly List<Panel> _modeCards = new();
-        private int _selectedModeIndex = 0;
 
-        private Label lblRoleBadge = null!;
-        private Label lblSubTitle = null!;
-        private Label lblIdCaption = null!;
         private ModernTextBox txtIdentifier = null!;
         private ModernTextBox txtPassword = null!;
         private RoundedButton btnLogin = null!;
-        private LinkLabel lnkForgot = null!;
-        private Panel pnlRegisterRow = null!;
-        private Label lblQuickFill = null!;
-        private TextBox txtServerUrl = null!;
-
-        private readonly (string Code, string Title, string Desc, string SampleUser, string SampleHint)[] _modes =
-        {
-            (DeviceModes.ClientKhachHang, "Client 1 • Khách hàng", "Chọn bàn, xem thực đơn & đặt món tại bàn", "0912345678", "Khách mẫu: 0912345678 / 123456 (bấm để điền nhanh)"),
-            (DeviceModes.ClientQuanLy, "Client 2 • Quản lý & Thu ngân", "Sơ đồ bàn, duyệt đơn, thanh toán & quản trị", "admin", "Quầy mẫu: admin / 123456 hoặc thungan / 123456 (bấm để điền)"),
-            (DeviceModes.ClientKDS, "Client 3 • Pha chế (KDS)", "Hàng đợi pha chế FIFO & cập nhật hoàn thành", "barista", "Pha chế mẫu: barista / 123456 (bấm để điền nhanh)")
-        };
+        private Label lblConnDot = null!;
+        private Label lblConnText = null!;
+        private readonly ToolTip _connTooltip = new();
 
         public FrmLogin()
         {
             DoubleBuffered = true;
             BuildUI();
+            Load += async (s, e) => await CheckServerSilentAsync();
+            FormClosed += (s, e) => _connTooltip.Dispose();
         }
 
         private void BuildUI()
         {
             SuspendLayout();
 
-            Text = "Đăng nhập — Hệ thống Quản lý Quán Cà Phê";
-            ClientSize = new Size(920, 590);
+            Text = "The UIT Coffee — Đăng nhập";
+            ClientSize = new Size(940, 580);
             StartPosition = FormStartPosition.CenterScreen;
             FormBorderStyle = FormBorderStyle.FixedSingle;
             MaximizeBox = false;
             BackColor = Color.White;
             Font = CafeTheme.FontBody(10f);
 
-            // ================= CỘT TRÁI: HERO BRANDING & CHỌN CHẾ ĐỘ =================
+            // ================= CỘT TRÁI: THƯƠNG HIỆU QUÁN CÀ PHÊ HIỆN ĐẠI =================
             pnlLeft = new Panel
             {
                 Location = new Point(0, 0),
-                Size = new Size(400, 590),
+                Size = new Size(410, 580),
                 BackColor = CafeTheme.EspressoDark
             };
             pnlLeft.Paint += PnlLeft_Paint;
 
             var lblBrand = new Label
             {
-                Text = "CAFE POS SYSTEM",
-                Font = new Font("Segoe UI", 18f, FontStyle.Bold),
+                Text = "THE UIT COFFEE",
+                UseMnemonic = false,
+                Font = new Font("Segoe UI", 20f, FontStyle.Bold),
                 ForeColor = Color.White,
                 BackColor = Color.Transparent,
-                Location = new Point(32, 118),
-                Size = new Size(340, 34)
+                Location = new Point(34, 122),
+                Size = new Size(345, 38)
             };
 
             var lblTagline = new Label
             {
-                Text = "Kiến trúc Client–Server mạng LAN • Đồng bộ SignalR",
-                Font = CafeTheme.FontSmall(9f),
-                ForeColor = Color.FromArgb(215, 198, 185),
-                BackColor = Color.Transparent,
-                Location = new Point(32, 152),
-                Size = new Size(340, 22)
-            };
-
-            var lblChooseMode = new Label
-            {
-                Text = "CHỌN PHÂN HỆ MÁY TRẠM",
-                Font = new Font("Segoe UI", 8.5f, FontStyle.Bold),
+                Text = "Hương vị nguyên bản  •  Phục vụ thông minh",
+                UseMnemonic = false,
+                Font = CafeTheme.FontBody(9.6f),
                 ForeColor = CafeTheme.CaramelAccent,
                 BackColor = Color.Transparent,
-                Location = new Point(32, 198),
-                Size = new Size(336, 20)
+                Location = new Point(34, 162),
+                Size = new Size(345, 24)
             };
 
-            pnlLeft.Controls.AddRange(new Control[] { lblBrand, lblTagline, lblChooseMode });
+            pnlLeft.Controls.AddRange(new Control[] { lblBrand, lblTagline });
 
-            // 3 thẻ chọn chế độ máy trạm
-            int cardY = 226;
-            for (int i = 0; i < _modes.Length; i++)
+            // 3 điểm nổi bật của hệ thống quán cà phê (vector GDI+ đồng bộ, không dùng emoji)
+            var highlights = new (CafeTheme.CafeIconKind Icon, string Title, string Desc)[]
             {
-                int idx = i;
-                var card = CreateModeCard(idx, _modes[i].Title, _modes[i].Desc, new Point(32, cardY));
-                _modeCards.Add(card);
-                pnlLeft.Controls.Add(card);
-                cardY += 80;
+                (CafeTheme.CafeIconKind.Coffee, "Gọi món nhanh tại bàn", "Tùy chọn cỡ ly, mức đá, đường và topping theo đúng gu riêng."),
+                (CafeTheme.CafeIconKind.Bolt, "Đồng bộ quầy bar tức thì", "Cập nhật tiến độ pha chế & thời gian dự kiến hoàn thành."),
+                (CafeTheme.CafeIconKind.QrCode, "Thanh toán VietQR & Tích điểm", "Quét mã tự động xác nhận và tích lũy hạng thành viên.")
+            };
+
+            int hy = 224;
+            foreach (var (icon, title, desc) in highlights)
+            {
+                pnlLeft.Controls.Add(CreateHighlightCard(icon, title, desc, new Point(34, hy)));
+                hy += 88;
             }
 
-            // Cấu hình địa chỉ Server gọn gàng ở đáy cột trái
-            var lblSrv = new Label
+            // Thanh trạng thái tinh tế & nút cài đặt máy chủ gọn gàng ở góc dưới trái
+            var pnlLeftFooter = new Panel
             {
-                Text = "Máy chủ (Server URL):",
-                Font = CafeTheme.FontSmall(8.5f),
-                ForeColor = Color.FromArgb(190, 174, 162),
+                Location = new Point(34, 522),
+                Size = new Size(342, 34),
+                BackColor = Color.Transparent
+            };
+
+            lblConnDot = new Label
+            {
+                Text = "●",
+                Font = new Font("Segoe UI", 10f, FontStyle.Bold),
+                ForeColor = CafeTheme.CaramelAccent,
                 BackColor = Color.Transparent,
-                Location = new Point(32, 488),
-                Size = new Size(336, 18)
+                Location = new Point(0, 6),
+                AutoSize = true
             };
 
-            var srvBox = new RoundedPanel
+            lblConnText = new Label
             {
-                Location = new Point(32, 510),
-                Size = new Size(336, 38),
-                BorderRadius = 8,
-                FillColor = Color.FromArgb(58, 39, 30),
-                BorderColor = Color.FromArgb(100, 72, 58),
-                BorderThickness = 1f
+                Text = "Đang kết nối máy chủ...",
+                UseMnemonic = false,
+                Font = CafeTheme.FontSmall(8.8f),
+                ForeColor = Color.FromArgb(215, 200, 188),
+                BackColor = Color.Transparent,
+                Location = new Point(18, 7),
+                Size = new Size(192, 20)
             };
-            txtServerUrl = new TextBox
-            {
-                Text = AppSession.ServerUrl,
-                BorderStyle = BorderStyle.None,
-                BackColor = Color.FromArgb(58, 39, 30),
-                ForeColor = Color.FromArgb(245, 236, 226),
-                Font = CafeTheme.FontBody(9.5f),
-                Location = new Point(12, 9),
-                Width = 310
-            };
-            srvBox.Controls.Add(txtServerUrl);
-            pnlLeft.Controls.AddRange(new Control[] { lblSrv, srvBox });
 
-            // ================= CỘT PHẢI: FORM ĐĂNG NHẬP =================
+            var pnlSettingsIcon = new Panel
+            {
+                Location = new Point(214, 9),
+                Size = new Size(16, 16),
+                BackColor = Color.Transparent,
+                Cursor = Cursors.Hand
+            };
+            pnlSettingsIcon.Paint += (s, e) =>
+            {
+                var r = pnlSettingsIcon.ClientRectangle;
+                r.Inflate(-1, -1);
+                CafeTheme.DrawVectorIcon(e.Graphics, CafeTheme.CafeIconKind.Settings, r, Color.FromArgb(225, 198, 170), 1.6f);
+            };
+            pnlSettingsIcon.Click += async (s, e) => await OpenServerSettingsAsync();
+
+            var lnkSettings = new LinkLabel
+            {
+                Text = "Cài đặt máy chủ",
+                Font = CafeTheme.FontSmall(8.8f),
+                LinkColor = Color.FromArgb(225, 198, 170),
+                ActiveLinkColor = Color.White,
+                BackColor = Color.Transparent,
+                LinkBehavior = LinkBehavior.HoverUnderline,
+                TextAlign = ContentAlignment.MiddleLeft,
+                Location = new Point(232, 7),
+                Size = new Size(110, 20)
+            };
+            lnkSettings.Click += async (s, e) => await OpenServerSettingsAsync();
+
+            pnlLeftFooter.Controls.AddRange(new Control[] { lblConnDot, lblConnText, pnlSettingsIcon, lnkSettings });
+            pnlLeft.Controls.Add(pnlLeftFooter);
+
+            // ================= CỘT PHẢI: FORM ĐĂNG NHẬP THỐNG NHẤT =================
             pnlRight = new Panel
             {
-                Location = new Point(400, 0),
-                Size = new Size(520, 590),
+                Location = new Point(410, 0),
+                Size = new Size(530, 580),
                 BackColor = Color.White
             };
 
-            int rx = 60;
+            int rx = 65;
             int rw = 400;
 
-            lblRoleBadge = new Label
+            var lblPill = new PillBadge
             {
-                Location = new Point(rx, 46),
-                Size = new Size(250, 28),
-                Font = new Font("Segoe UI Semibold", 8.5f, FontStyle.Bold),
-                ForeColor = CafeTheme.CoffeePrimary,
-                BackColor = Color.FromArgb(248, 238, 228),
-                TextAlign = ContentAlignment.MiddleCenter
+                Text = "ĐĂNG NHẬP HỆ THỐNG",
+                Location = new Point(rx, 58),
+                Size = new Size(176, 28),
+                Font = new Font("Segoe UI Semibold", 8.2f, FontStyle.Bold)
             };
+            lblPill.ApplyTone(CafeTheme.SemanticTone.Warning);
 
             var lblWelcome = new Label
             {
-                Text = "Đăng nhập hệ thống",
-                Font = new Font("Segoe UI", 21f, FontStyle.Bold),
-                ForeColor = CafeTheme.TextPrimary,
-                Location = new Point(rx - 2, 86),
-                Size = new Size(rw, 40)
+                Text = "Chào mừng trở lại",
+                UseMnemonic = false,
+                Font = new Font("Segoe UI", 22f, FontStyle.Bold),
+                ForeColor = CafeTheme.EspressoDark,
+                Location = new Point(rx - 2, 98),
+                Size = new Size(rw, 42)
             };
 
-            lblSubTitle = new Label
+            var lblSubTitle = new Label
             {
+                Text = "Đăng nhập tài khoản thành viên hoặc nhân viên quán để bắt đầu",
+                UseMnemonic = false,
                 Font = CafeTheme.FontBody(9.5f),
                 ForeColor = CafeTheme.TextSecondary,
-                Location = new Point(rx, 128),
+                Location = new Point(rx, 144),
                 Size = new Size(rw, 24)
             };
 
-            lblIdCaption = new Label
+            var lblIdCaption = new Label
             {
-                Text = "Số điện thoại hoặc Email",
+                Text = "Tài khoản (Tên đăng nhập, SĐT hoặc Email)",
+                UseMnemonic = false,
                 Font = CafeTheme.FontBodyBold(9.5f),
                 ForeColor = CafeTheme.TextPrimary,
-                Location = new Point(rx, 174),
+                Location = new Point(rx, 196),
                 Size = new Size(rw, 22)
             };
 
             txtIdentifier = new ModernTextBox
             {
-                Location = new Point(rx, 200),
+                Location = new Point(rx, 222),
                 Size = new Size(rw, 46),
-                Placeholder = "Nhập số điện thoại hoặc email..."
+                Placeholder = "Nhập tên đăng nhập, số điện thoại hoặc email..."
             };
 
             var lblPassCaption = new Label
             {
                 Text = "Mật khẩu",
+                UseMnemonic = false,
                 Font = CafeTheme.FontBodyBold(9.5f),
                 ForeColor = CafeTheme.TextPrimary,
-                Location = new Point(rx, 262),
+                Location = new Point(rx, 286),
                 Size = new Size(200, 22)
             };
 
-            lnkForgot = new LinkLabel
+            var lnkForgot = new LinkLabel
             {
                 Text = "Quên mật khẩu?",
                 Font = CafeTheme.FontSmall(9f),
@@ -207,19 +225,18 @@ namespace CafeManagementSystem.Forms.Auth
                 ActiveLinkColor = CafeTheme.CaramelAccent,
                 LinkBehavior = LinkBehavior.HoverUnderline,
                 TextAlign = ContentAlignment.MiddleRight,
-                Location = new Point(rx + 250, 262),
+                Location = new Point(rx + 250, 286),
                 Size = new Size(150, 22)
             };
             lnkForgot.Click += (s, e) =>
             {
-                AppSession.ServerUrl = txtServerUrl.Text.Trim();
                 using var f = new FrmForgotPassword();
                 f.ShowDialog(this);
             };
 
             txtPassword = new ModernTextBox
             {
-                Location = new Point(rx, 288),
+                Location = new Point(rx, 312),
                 Size = new Size(rw, 46),
                 Placeholder = "Nhập mật khẩu của bạn...",
                 IsPassword = true
@@ -227,8 +244,8 @@ namespace CafeManagementSystem.Forms.Auth
 
             btnLogin = new RoundedButton
             {
-                Text = "ĐĂNG NHẬP NGAY",
-                Location = new Point(rx, 358),
+                Text = "ĐĂNG NHẬP",
+                Location = new Point(rx, 384),
                 Size = new Size(rw, 48),
                 BorderRadius = 11,
                 NormalColor = CafeTheme.CoffeePrimary,
@@ -237,81 +254,73 @@ namespace CafeManagementSystem.Forms.Auth
             };
             btnLogin.Click += BtnLogin_Click;
 
-            // Dòng đăng ký tài khoản mới
-            pnlRegisterRow = new Panel
+            // Đường phân cách mềm
+            var pnlDivider = new Panel
             {
-                Location = new Point(rx, 420),
+                Location = new Point(rx, 452),
+                Size = new Size(rw, 16),
+                BackColor = Color.Transparent
+            };
+            pnlDivider.Paint += (s, e) =>
+            {
+                using var p = new Pen(CafeTheme.BorderNormal, 1f);
+                e.Graphics.DrawLine(p, 0, 8, pnlDivider.Width, 8);
+            };
+
+            var pnlRegisterRow = new Panel
+            {
+                Location = new Point(rx, 474),
                 Size = new Size(rw, 30),
                 BackColor = Color.Transparent
             };
             var lblNoAcc = new Label
             {
                 Text = "Bạn là khách hàng mới?",
+                UseMnemonic = false,
                 Font = CafeTheme.FontBody(9.5f),
                 ForeColor = CafeTheme.TextSecondary,
-                Location = new Point(62, 4),
+                Location = new Point(44, 4),
                 AutoSize = true
             };
             var lnkRegister = new LinkLabel
             {
-                Text = "Đăng ký tài khoản",
+                Text = "Đăng ký tài khoản thành viên",
                 Font = CafeTheme.FontBodyBold(9.5f),
                 LinkColor = CafeTheme.CoffeePrimary,
                 ActiveLinkColor = CafeTheme.CaramelAccent,
                 LinkBehavior = LinkBehavior.HoverUnderline,
-                Location = new Point(216, 4),
+                Location = new Point(198, 4),
                 AutoSize = true
             };
             lnkRegister.Click += (s, e) =>
             {
-                AppSession.ServerUrl = txtServerUrl.Text.Trim();
                 using var f = new FrmRegister();
                 f.ShowDialog(this);
             };
             pnlRegisterRow.Controls.AddRange(new Control[] { lblNoAcc, lnkRegister });
 
-            // Thẻ gợi ý tài khoản test mẫu (bấm để điền nhanh)
-            var pnlHint = new RoundedPanel
+            var lblVersion = new Label
             {
-                Location = new Point(rx, 485),
-                Size = new Size(rw, 58),
-                BorderRadius = 10,
-                FillColor = CafeTheme.CreamBg,
-                BorderColor = CafeTheme.BorderNormal,
-                BorderThickness = 1f,
-                Cursor = Cursors.Hand
+                Text = "The UIT Coffee  •  Hệ thống quản lý & đặt món quán cà phê",
+                UseMnemonic = false,
+                Font = CafeTheme.FontSmall(8.2f),
+                ForeColor = Color.FromArgb(165, 152, 144),
+                TextAlign = ContentAlignment.MiddleCenter,
+                Location = new Point(rx, 534),
+                Size = new Size(rw, 20)
             };
-            lblQuickFill = new Label
-            {
-                Location = new Point(14, 10),
-                Size = new Size(rw - 28, 38),
-                Font = CafeTheme.FontSmall(8.8f),
-                ForeColor = CafeTheme.TextSecondary,
-                BackColor = Color.Transparent,
-                Cursor = Cursors.Hand
-            };
-            EventHandler fillHandler = (s, e) =>
-            {
-                txtIdentifier.Value = _modes[_selectedModeIndex].SampleUser;
-                txtPassword.Value = "123456";
-            };
-            pnlHint.Click += fillHandler;
-            lblQuickFill.Click += fillHandler;
-            pnlHint.Controls.Add(lblQuickFill);
 
             pnlRight.Controls.AddRange(new Control[]
             {
-                lblRoleBadge, lblWelcome, lblSubTitle,
+                lblPill, lblWelcome, lblSubTitle,
                 lblIdCaption, txtIdentifier,
                 lblPassCaption, lnkForgot, txtPassword,
-                btnLogin, pnlRegisterRow, pnlHint
+                btnLogin, pnlDivider, pnlRegisterRow, lblVersion
             });
 
             Controls.Add(pnlRight);
             Controls.Add(pnlLeft);
             AcceptButton = btnLogin;
-
-            SelectMode(0);
 
             AutoScaleDimensions = new SizeF(96F, 96F);
             AutoScaleMode = AutoScaleMode.Dpi;
@@ -319,161 +328,224 @@ namespace CafeManagementSystem.Forms.Auth
             PerformLayout();
         }
 
-        private Panel CreateModeCard(int index, string title, string desc, Point location)
+        private Panel CreateHighlightCard(CafeTheme.CafeIconKind icon, string title, string desc, Point location)
         {
             var card = new Panel
             {
                 Location = location,
-                Size = new Size(336, 68),
-                BackColor = Color.Transparent,
-                Cursor = Cursors.Hand,
-                Tag = index
+                Size = new Size(342, 74),
+                BackColor = Color.Transparent
             };
 
             card.Paint += (s, e) =>
             {
+                int S(int px) => CafeTheme.Scale(card, px);
                 e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
-                bool active = _selectedModeIndex == index;
                 var rect = new Rectangle(0, 0, card.Width - 1, card.Height - 1);
-                using var path = CafeTheme.CreateRoundedPath(rect, 11);
-
-                using var fill = new SolidBrush(active
-                    ? Color.FromArgb(88, 57, 42)
-                    : Color.FromArgb(52, 35, 27));
+                using var path = CafeTheme.CreateRoundedPath(rect, S(12));
+                using var fill = new SolidBrush(Color.FromArgb(56, 38, 29));
                 e.Graphics.FillPath(fill, path);
-
-                using var border = new Pen(active ? CafeTheme.CaramelAccent : Color.FromArgb(78, 56, 45), active ? 1.8f : 1f);
+                using var border = new Pen(Color.FromArgb(88, 63, 49), 1f);
                 e.Graphics.DrawPath(border, path);
 
-                if (active)
-                {
-                    using var accentBar = new SolidBrush(CafeTheme.CaramelAccent);
-                    e.Graphics.FillRectangle(accentBar, 4, 14, 4, card.Height - 28);
-                }
+                int badgeSz = S(34);
+                var iconBadge = new Rectangle(S(12), (card.Height - badgeSz) / 2, badgeSz, badgeSz);
+                using var badgePath = CafeTheme.CreateRoundedPath(iconBadge, S(9));
+                using var badgeFill = new SolidBrush(Color.FromArgb(42, CafeTheme.CaramelAccent));
+                e.Graphics.FillPath(badgeFill, badgePath);
+
+                int iconInset = S(7);
+                var iconRect = new Rectangle(iconBadge.X + iconInset, iconBadge.Y + iconInset, Math.Max(8, badgeSz - iconInset * 2), Math.Max(8, badgeSz - iconInset * 2));
+                CafeTheme.DrawVectorIcon(e.Graphics, icon, iconRect, Color.FromArgb(230, 174, 126), 1.8f);
             };
 
             var lblT = new Label
             {
                 Text = title,
-                Font = CafeTheme.FontBodyBold(10f),
+                UseMnemonic = false,
+                Font = CafeTheme.FontBodyBold(9.8f),
                 ForeColor = Color.White,
                 BackColor = Color.Transparent,
-                Location = new Point(18, 11),
-                Size = new Size(305, 22),
-                Cursor = Cursors.Hand
+                Location = new Point(56, 12),
+                Size = new Size(274, 22)
             };
 
             var lblD = new Label
             {
                 Text = desc,
-                Font = CafeTheme.FontSmall(8.5f),
-                ForeColor = Color.FromArgb(205, 190, 178),
+                UseMnemonic = false,
+                Font = CafeTheme.FontSmall(8.8f),
+                ForeColor = Color.FromArgb(215, 200, 188),
                 BackColor = Color.Transparent,
-                Location = new Point(18, 35),
-                Size = new Size(305, 20),
-                Cursor = Cursors.Hand
+                Location = new Point(56, 35),
+                Size = new Size(274, 32)
             };
-
-            EventHandler click = (s, e) => SelectMode(index);
-            card.Click += click;
-            lblT.Click += click;
-            lblD.Click += click;
 
             card.Controls.AddRange(new Control[] { lblT, lblD });
             return card;
         }
 
-        private void SelectMode(int index)
-        {
-            _selectedModeIndex = index;
-            foreach (var c in _modeCards) c.Invalidate();
-
-            bool isCustomer = index == 0;
-            lnkForgot.Visible = isCustomer;
-            pnlRegisterRow.Visible = isCustomer;
-
-            lblRoleBadge.Text = index switch
-            {
-                0 => "CLIENT 1 • KHÁCH HÀNG TẠI BÀN",
-                1 => "CLIENT 2 • QUẦY QUẢN LÝ & THU NGÂN",
-                _ => "CLIENT 3 • MÀN HÌNH PHA CHẾ (KDS)"
-            };
-
-            lblSubTitle.Text = index switch
-            {
-                0 => "Đăng nhập bằng SĐT hoặc Email để chọn bàn và đặt món",
-                1 => "Đăng nhập tài khoản Quản lý hoặc Thu ngân nội bộ",
-                _ => "Đăng nhập tài khoản Pha chế để nhận hàng đợi món"
-            };
-
-            lblIdCaption.Text = isCustomer ? "Số điện thoại hoặc Email" : "Tên đăng nhập (Username) hoặc SĐT";
-            txtIdentifier.Placeholder = isCustomer ? "VD: 0912345678 hoặc khach1@gmail.com" : "VD: admin, thungan hoặc barista";
-            lblQuickFill.Text = $"Tài khoản thử nghiệm:\n{_modes[index].SampleHint}";
-        }
-
         private void PnlLeft_Paint(object? sender, PaintEventArgs e)
         {
+            if (pnlLeft.ClientRectangle.Width <= 0 || pnlLeft.ClientRectangle.Height <= 0)
+                return;
+
             var g = e.Graphics;
             g.SmoothingMode = SmoothingMode.AntiAlias;
 
             using var grad = new LinearGradientBrush(pnlLeft.ClientRectangle,
-                CafeTheme.EspressoDark, CafeTheme.EspressoMid, 125f);
+                CafeTheme.EspressoDark, CafeTheme.EspressoMid, 130f);
             g.FillRectangle(grad, pnlLeft.ClientRectangle);
 
-            // Vòng tròn trang trí mờ sang trọng
+            // Vòng tròn trang trí mờ ấm áp
             using var decorBrush = new SolidBrush(Color.FromArgb(14, Color.White));
-            g.FillEllipse(decorBrush, 240, -60, 240, 240);
-            g.FillEllipse(decorBrush, -80, 440, 220, 220);
+            g.FillEllipse(decorBrush, 250, -70, 250, 250);
+            g.FillEllipse(decorBrush, -90, 430, 240, 240);
 
-            CafeTheme.DrawCoffeeLogo(g, 32, 34, 68);
+            using var goldBar = new SolidBrush(CafeTheme.CaramelAccent);
+            g.FillRectangle(goldBar, 0, 0, pnlLeft.Width, 4);
+
+            CafeTheme.DrawCoffeeLogo(g, 34, 38, 68);
         }
 
         private async void BtnLogin_Click(object? sender, EventArgs e)
         {
             if (string.IsNullOrWhiteSpace(txtIdentifier.Value) || string.IsNullOrWhiteSpace(txtPassword.Value))
             {
-                MessageBox.Show("Vui lòng nhập đầy đủ tài khoản và mật khẩu.", "Thiếu thông tin",
+                MessageBox.Show(this, "Vui lòng nhập đầy đủ tài khoản và mật khẩu.", "Thiếu thông tin",
                     MessageBoxButtons.OK, MessageBoxIcon.Warning);
                 return;
             }
 
             btnLogin.Enabled = false;
-            btnLogin.Text = "Đang xác thực...";
+            btnLogin.Text = "Đang đăng nhập...";
 
             try
             {
-                AppSession.ServerUrl = txtServerUrl.Text.Trim();
-                AppSession.DeviceMode = _modes[_selectedModeIndex].Code;
-
                 var req = new LoginRequest
                 {
                     Identifier = txtIdentifier.Value.Trim(),
                     Password = txtPassword.Value,
-                    DeviceMode = AppSession.DeviceMode
+                    DeviceMode = DeviceModes.Auto
                 };
 
                 var res = await ApiService.PostAsync<LoginRequest, LoginResponse>("api/auth/login", req);
+                if (IsDisposed) return;
+
                 if (!res.Success || res.Data == null)
                 {
-                    MessageBox.Show(res.Message, "Đăng nhập thất bại", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    MessageBox.Show(this, res.Message, "Đăng nhập không thành công", MessageBoxButtons.OK, MessageBoxIcon.Warning);
                     return;
                 }
 
-                AppSession.CurrentUser = res.Data;
+                LoginResponse loginData = res.Data;
 
-                var (connected, sigMsg) = await SignalRService.ConnectAsync(res.Data.SignalRGroup);
+                // BƯỚC 2: Bắt buộc xác thực khuôn mặt AI cho tài khoản nhân viên trước khi vào hệ thống & tự động vào ca
+                if (loginData.RequiresFaceVerification)
+                {
+                    using var faceDlg = new FrmShiftCheckInDialog(loginData);
+                    if (faceDlg.ShowDialog(this) != DialogResult.OK || faceDlg.VerifiedLoginResponse == null)
+                    {
+                        return;
+                    }
+
+                    loginData = faceDlg.VerifiedLoginResponse;
+                }
+
+                AppSession.CurrentUser = loginData;
+                AppSession.AccessToken = loginData.AccessToken;
+                AppSession.IsTakeawayMode = false;
+                AppSession.DeviceMode = loginData.RoleId switch
+                {
+                    0 => DeviceModes.ClientKhachHang,
+                    3 => DeviceModes.ClientKDS,
+                    _ => DeviceModes.ClientQuanLy
+                };
+
+                var (connected, sigMsg) = await SignalRService.ConnectAsync(loginData.SignalRGroup);
+                if (IsDisposed) return;
+
                 if (!connected)
                 {
-                    MessageBox.Show(sigMsg, "Cảnh báo kết nối Real-time", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    MessageBox.Show(this, sigMsg, "Cảnh báo kết nối trực tuyến", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                }
+
+                if (!string.IsNullOrWhiteSpace(loginData.AutoCheckInMessage))
+                {
+                    NotificationService.Push(
+                        loginData.AutoCheckedIn ? "Xác thực & Tự động vô ca" : "Xác thực khuôn mặt thành công",
+                        loginData.AutoCheckInMessage,
+                        NotificationKind.Success);
                 }
 
                 Hide();
-                if (AppSession.DeviceMode == DeviceModes.ClientKhachHang)
+                if (loginData.RoleId == 0)
                 {
-                    using var tableForm = new FrmTableSelection();
-                    tableForm.ShowDialog();
+                    bool firstTableLoad = true;
+                    while (AppSession.CurrentUser != null)
+                    {
+                        TableDto? selectedTable;
+                        bool isTakeaway;
+                        bool startOnTrackingTab;
+
+                        using (var tableForm = new FrmTableSelection(allowAutoResume: firstTableLoad))
+                        {
+                            firstTableLoad = false;
+                            if (tableForm.ShowDialog() != DialogResult.OK)
+                                break;
+
+                            isTakeaway = tableForm.IsTakeawaySelected;
+                            selectedTable = tableForm.SelectedTable;
+                            startOnTrackingTab = tableForm.StartOnTrackingTab;
+
+                            if (!isTakeaway && selectedTable == null)
+                                break;
+                        }
+
+                        AppSession.IsTakeawayMode = isTakeaway;
+                        if (isTakeaway)
+                        {
+                            AppSession.CurrentTableId = null;
+                            AppSession.CurrentTableName = "Mang về";
+                        }
+                        else if (selectedTable != null)
+                        {
+                            AppSession.CurrentTableId = selectedTable.MaBan;
+                            AppSession.CurrentTableName = selectedTable.TenBan;
+                            await SignalRService.JoinTableGroupAsync(selectedTable.MaBan);
+                        }
+
+                        DialogResult mainResult;
+                        bool returnToTableSelection;
+                        using (var mainForm = new FrmCustomerMain(startOnTrackingTab, isTakeaway))
+                        {
+                            mainResult = mainForm.ShowDialog();
+                            returnToTableSelection = mainForm.ReturnToTableSelection;
+                        }
+
+                        if (!isTakeaway && selectedTable != null)
+                        {
+                            if (mainResult != DialogResult.OK && mainResult != DialogResult.Abort && !returnToTableSelection)
+                            {
+                                try
+                                {
+                                    await ApiService.PostAsync<object, string>($"api/tables/release/{selectedTable.MaBan}", new { });
+                                }
+                                catch { }
+                            }
+
+                            await SignalRService.LeaveTableGroupAsync(selectedTable.MaBan);
+                        }
+
+                        AppSession.CurrentTableId = null;
+                        AppSession.CurrentTableName = null;
+                        AppSession.IsTakeawayMode = false;
+
+                        if (mainResult == DialogResult.Abort || (mainResult != DialogResult.OK && !returnToTableSelection))
+                            break;
+                    }
                 }
-                else if (AppSession.DeviceMode == DeviceModes.ClientKDS)
+                else if (loginData.RoleId == 3)
                 {
                     using var kdsForm = new FrmKdsMain();
                     kdsForm.ShowDialog();
@@ -484,15 +556,388 @@ namespace CafeManagementSystem.Forms.Auth
                     managerForm.ShowDialog();
                 }
 
+                try
+                {
+                    await ApiService.PostAsync<LogoutRequest, string>("api/auth/logout", new LogoutRequest
+                    {
+                        ConnectionId = SignalRService.Connection?.ConnectionId
+                    });
+                }
+                catch { }
+
                 await SignalRService.DisconnectAsync();
                 AppSession.Clear();
                 txtPassword.ClearValue();
-                Show();
+            }
+            catch (Exception ex)
+            {
+                Program.WriteCrashLog("BtnLogin_Click", ex);
+                await SignalRService.DisconnectAsync();
+                AppSession.Clear();
+                if (!Visible && !IsDisposed)
+                {
+                    Show();
+                    Activate();
+                    Refresh();
+                }
+                if (!IsDisposed)
+                {
+                    MessageBox.Show(this,
+                        $"Không thể mở màn hình chính do lỗi hệ thống:\n{ex.Message}",
+                        "Lỗi đăng nhập",
+                        MessageBoxButtons.OK,
+                        MessageBoxIcon.Error);
+                }
             }
             finally
             {
-                btnLogin.Enabled = true;
-                btnLogin.Text = "ĐĂNG NHẬP NGAY";
+                if (!IsDisposed)
+                {
+                    if (!btnLogin.IsDisposed)
+                    {
+                        btnLogin.Enabled = true;
+                        btnLogin.Text = "ĐĂNG NHẬP";
+                    }
+                    if (!Visible)
+                    {
+                        Show();
+                        Activate();
+                        BringToFront();
+                        Refresh();
+                    }
+                }
+            }
+        }
+
+        private async Task CheckServerSilentAsync()
+        {
+            if (IsDisposed) return;
+            lblConnDot.ForeColor = CafeTheme.CaramelAccent;
+            lblConnText.Text = "Đang kết nối máy chủ...";
+
+            var (healthy, message, rttMs) = await ApiService.CheckHealthWithLatencyAsync();
+            if (IsDisposed || !IsHandleCreated) return;
+
+            if (healthy)
+            {
+                lblConnDot.ForeColor = Color.FromArgb(110, 231, 183);
+                lblConnText.Text = $"Trực tuyến  •  {rttMs:0.#} ms";
+                _connTooltip.SetToolTip(lblConnText, $"{AppSession.ServerUrl}\n{message}");
+            }
+            else
+            {
+                lblConnDot.ForeColor = Color.FromArgb(252, 165, 165);
+                lblConnText.Text = "Chưa kết nối được máy chủ";
+                _connTooltip.SetToolTip(lblConnText, $"{AppSession.ServerUrl}\n{message}");
+            }
+        }
+
+        private async Task OpenServerSettingsAsync()
+        {
+            using var dlg = new FrmServerSettingsDialog(AppSession.ServerUrl);
+            if (dlg.ShowDialog(this) == DialogResult.OK && !string.IsNullOrWhiteSpace(dlg.SelectedUrl))
+            {
+                AppSession.ApplyServerUrl(dlg.SelectedUrl, persist: true);
+                await CheckServerSilentAsync();
+            }
+        }
+
+        // Hộp thoại Cài đặt máy chủ + Quét UDP LAN Auto-Discovery & đo độ trễ RTT (NT106)
+        private sealed class FrmServerSettingsDialog : Form
+        {
+            private readonly ModernTextBox _txtUrl;
+            private readonly Label _lblStatus;
+            private readonly RoundedButton _btnScanLan;
+            private readonly ListView _lvServers;
+            private readonly RoundedButton _btnTest;
+            private readonly RoundedButton _btnSave;
+            private CancellationTokenSource? _scanCts;
+
+            public string? SelectedUrl { get; private set; }
+
+            public FrmServerSettingsDialog(string currentUrl)
+            {
+                DoubleBuffered = true;
+                SuspendLayout();
+
+                Text = "Cài đặt kết nối máy chủ & Quét mạng LAN (UDP)";
+                ClientSize = new Size(580, 466);
+                StartPosition = FormStartPosition.CenterParent;
+                FormBorderStyle = FormBorderStyle.FixedDialog;
+                MaximizeBox = false;
+                MinimizeBox = false;
+                BackColor = CafeTheme.CreamBg;
+                Font = CafeTheme.FontBody(10f);
+
+                var header = new Panel { Dock = DockStyle.Top, Height = 58, BackColor = CafeTheme.EspressoDark };
+                header.Controls.Add(new Label
+                {
+                    Text = "Cài đặt máy chủ kết nối  •  UDP LAN Discovery",
+                    Font = CafeTheme.FontHeading(12.5f),
+                    ForeColor = Color.White,
+                    Location = new Point(22, 16),
+                    AutoSize = true
+                });
+
+                var lblCap = new Label
+                {
+                    Text = "Địa chỉ máy chủ (HTTPS Cloud hoặc IP mạng nội bộ):",
+                    Font = CafeTheme.FontBodyBold(9.2f),
+                    ForeColor = CafeTheme.TextPrimary,
+                    Location = new Point(22, 72),
+                    Size = new Size(536, 20)
+                };
+
+                _txtUrl = new ModernTextBox
+                {
+                    Location = new Point(22, 96),
+                    Size = new Size(536, 40),
+                    Placeholder = "VD: http://192.168.1.10:5000 hoặc https://the-uit-coffee-server.onrender.com"
+                };
+                _txtUrl.Value = currentUrl;
+
+                _lblStatus = new Label
+                {
+                    Text = "Nhập địa chỉ máy chủ hoặc bấm Quét LAN (UDP) để tự động tìm CafeServer.",
+                    Font = CafeTheme.FontSmall(8.6f),
+                    ForeColor = CafeTheme.TextSecondary,
+                    Location = new Point(22, 142),
+                    Size = new Size(536, 20),
+                    UseMnemonic = false
+                };
+
+                var lblLanHeader = new Label
+                {
+                    Text = $"Máy chủ trong mạng LAN (UDP cổng {UdpDiscoveryConstants.DefaultPort}):",
+                    Font = CafeTheme.FontBodyBold(9.0f),
+                    ForeColor = CafeTheme.EspressoDark,
+                    Location = new Point(22, 174),
+                    Size = new Size(282, 22),
+                    UseMnemonic = false
+                };
+
+                _btnScanLan = new RoundedButton
+                {
+                    Text = "Quét Server trong mạng LAN (UDP)",
+                    Location = new Point(308, 168),
+                    Size = new Size(250, 34),
+                    BorderRadius = 9,
+                    NormalColor = CafeTheme.InfoBlue,
+                    HoverColor = Color.FromArgb(30, 88, 148),
+                    Font = CafeTheme.FontBodyBold(8.9f),
+                    IconKind = CafeTheme.CafeIconKind.Network
+                };
+                _btnScanLan.Click += async (s, e) => await ScanLanAsync();
+
+                _lvServers = new ListView
+                {
+                    Location = new Point(22, 210),
+                    Size = new Size(536, 168),
+                    View = View.Details,
+                    FullRowSelect = true,
+                    GridLines = true,
+                    MultiSelect = false,
+                    HideSelection = false,
+                    BorderStyle = BorderStyle.FixedSingle,
+                    BackColor = Color.White,
+                    Font = CafeTheme.FontSmall(9.0f)
+                };
+                _lvServers.Columns.Add("Dịch vụ / Máy chủ", 174);
+                _lvServers.Columns.Add("Địa chỉ IP:Port", 156);
+                _lvServers.Columns.Add("Độ trễ (RTT)", 86);
+                _lvServers.Columns.Add("Trạng thái", 112);
+
+                _lvServers.SelectedIndexChanged += (s, e) =>
+                {
+                    if (_lvServers.SelectedItems.Count > 0 && _lvServers.SelectedItems[0].Tag is DiscoveredCafeServer srv)
+                    {
+                        _txtUrl.Value = srv.BaseUrl;
+                        _lblStatus.Text = $"Đã chọn {srv.ServiceName} ({srv.BaseUrl}) • RTT {srv.RttMs:0.#} ms • DB: {srv.DatabaseStatus}";
+                        _lblStatus.ForeColor = CafeTheme.EspressoMid;
+                    }
+                };
+
+                _lvServers.DoubleClick += (s, e) =>
+                {
+                    if (_lvServers.SelectedItems.Count > 0 && _lvServers.SelectedItems[0].Tag is DiscoveredCafeServer srv)
+                    {
+                        SelectedUrl = ClientConfigService.NormalizeUrl(srv.BaseUrl);
+                        DialogResult = DialogResult.OK;
+                        Close();
+                    }
+                };
+
+                var lblLanHint = new Label
+                {
+                    Text = "Chọn một máy chủ để điền địa chỉ • Nhấp đúp để kết nối 1 chạm không cần gõ tay IP.",
+                    Font = CafeTheme.FontSmall(8.2f),
+                    ForeColor = CafeTheme.TextSecondary,
+                    Location = new Point(22, 384),
+                    Size = new Size(536, 18),
+                    UseMnemonic = false
+                };
+
+                _btnTest = new RoundedButton
+                {
+                    Text = "Kiểm tra kết nối",
+                    Location = new Point(22, 412),
+                    Size = new Size(158, 40),
+                    NormalColor = CafeTheme.EspressoMid,
+                    HoverColor = CafeTheme.CoffeePrimary
+                };
+                _btnTest.Click += async (s, e) => await TestUrlAsync();
+
+                _btnSave = new RoundedButton
+                {
+                    Text = "Lưu & Kết nối máy chủ",
+                    Location = new Point(192, 412),
+                    Size = new Size(244, 40),
+                    NormalColor = CafeTheme.SuccessGreen,
+                    HoverColor = CafeTheme.SuccessHover
+                };
+                _btnSave.Click += (s, e) =>
+                {
+                    SelectedUrl = ClientConfigService.NormalizeUrl(_txtUrl.Value);
+                    DialogResult = DialogResult.OK;
+                    Close();
+                };
+
+                var btnCancel = new RoundedButton
+                {
+                    Text = "Đóng",
+                    Location = new Point(448, 412),
+                    Size = new Size(110, 40),
+                    NormalColor = Color.FromArgb(140, 128, 120),
+                    HoverColor = Color.FromArgb(115, 104, 96)
+                };
+                btnCancel.Click += (s, e) => Close();
+
+                Controls.AddRange(new Control[]
+                {
+                    header, lblCap, _txtUrl, _lblStatus,
+                    lblLanHeader, _btnScanLan, _lvServers, lblLanHint,
+                    _btnTest, _btnSave, btnCancel
+                });
+
+                FormClosed += (s, e) =>
+                {
+                    _scanCts?.Cancel();
+                    _scanCts?.Dispose();
+                };
+
+                AutoScaleDimensions = new SizeF(96F, 96F);
+                AutoScaleMode = AutoScaleMode.Dpi;
+                ResumeLayout(false);
+                PerformLayout();
+            }
+
+            private async Task ScanLanAsync()
+            {
+                _scanCts?.Cancel();
+                _scanCts?.Dispose();
+                _scanCts = new CancellationTokenSource();
+
+                _btnScanLan.Enabled = false;
+                _btnScanLan.Text = "Đang quét mạng LAN...";
+                _lvServers.Items.Clear();
+                _lblStatus.Text = $"Đang phát gói tin UDP Broadcast tới cổng {UdpDiscoveryConstants.DefaultPort}...";
+                _lblStatus.ForeColor = CafeTheme.InfoBlue;
+
+                try
+                {
+                    var servers = await UdpDiscoveryClient.DiscoverServersAsync(
+                        UdpDiscoveryConstants.DefaultPort,
+                        timeoutMs: 1800,
+                        cancellationToken: _scanCts.Token);
+
+                    if (IsDisposed) return;
+
+                    _lvServers.BeginUpdate();
+                    try
+                    {
+                        foreach (var srv in servers)
+                        {
+                            string displayName = string.IsNullOrWhiteSpace(srv.MachineName)
+                                ? srv.ServiceName
+                                : $"{srv.ServiceName} ({srv.MachineName})";
+                            string statusText = string.Equals(srv.HealthStatus, "Healthy", StringComparison.OrdinalIgnoreCase)
+                                ? "● Sẵn sàng"
+                                : "▲ DB gián đoạn";
+
+                            var item = new ListViewItem(displayName) { Tag = srv };
+                            item.SubItems.Add($"{srv.IpAddress}:{srv.HttpPort}");
+                            item.SubItems.Add($"{srv.RttMs:0.#} ms");
+                            item.SubItems.Add(statusText);
+                            item.ForeColor = string.Equals(srv.HealthStatus, "Healthy", StringComparison.OrdinalIgnoreCase)
+                                ? CafeTheme.TextPrimary
+                                : CafeTheme.WarningAmber;
+                            _lvServers.Items.Add(item);
+                        }
+                    }
+                    finally
+                    {
+                        _lvServers.EndUpdate();
+                    }
+
+                    if (servers.Count > 0)
+                    {
+                        _lvServers.Items[0].Selected = true;
+                        _lblStatus.Text = $"✓ Tìm thấy {servers.Count} máy chủ CafeServer trong mạng LAN (nhấp đúp để kết nối 1 chạm).";
+                        _lblStatus.ForeColor = CafeTheme.SuccessGreen;
+                    }
+                    else
+                    {
+                        _lblStatus.Text = "Không tìm thấy CafeServer nào qua UDP Broadcast (kiểm tra Server đã chạy hoặc Firewall cổng UDP 5001).";
+                        _lblStatus.ForeColor = CafeTheme.WarningAmber;
+                    }
+                }
+                catch (OperationCanceledException) { }
+                catch (Exception ex)
+                {
+                    if (!IsDisposed)
+                    {
+                        _lblStatus.Text = $"✕ Lỗi quét UDP LAN: {ex.Message}";
+                        _lblStatus.ForeColor = CafeTheme.DangerRed;
+                    }
+                }
+                finally
+                {
+                    if (!_btnScanLan.IsDisposed)
+                    {
+                        _btnScanLan.Enabled = true;
+                        _btnScanLan.Text = "Quét Server trong mạng LAN (UDP)";
+                    }
+                }
+            }
+
+            private async Task TestUrlAsync()
+            {
+                _btnTest.Enabled = false;
+                _lblStatus.Text = "Đang kiểm tra kết nối HTTP tới máy chủ...";
+                _lblStatus.ForeColor = CafeTheme.InfoBlue;
+
+                try
+                {
+                    string testUrl = ClientConfigService.NormalizeUrl(_txtUrl.Value);
+                    _txtUrl.Value = testUrl;
+                    var (healthy, message, _) = await ApiService.CheckHealthWithLatencyAsync(testUrl);
+                    if (IsDisposed) return;
+
+                    if (healthy)
+                    {
+                        _lblStatus.Text = $"✓ {message}";
+                        _lblStatus.ForeColor = CafeTheme.SuccessGreen;
+                    }
+                    else
+                    {
+                        _lblStatus.Text = $"✕ {message}";
+                        _lblStatus.ForeColor = CafeTheme.DangerRed;
+                    }
+                }
+                finally
+                {
+                    if (!_btnTest.IsDisposed) _btnTest.Enabled = true;
+                }
             }
         }
     }

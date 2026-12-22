@@ -1,3 +1,5 @@
+using CafeShared.Constants;
+
 namespace CafeShared.DTOs
 {
     // ===================== PHẦN 1: KDS (PHA CHẾ) =====================
@@ -6,11 +8,21 @@ namespace CafeShared.DTOs
     {
         public int MaHD { get; set; }
         public DateTime NgayLap { get; set; }
-        public int MaBan { get; set; }
+        public int? MaBan { get; set; }
         public string TenBan { get; set; } = string.Empty;
+        public string LoaiDon { get; set; } = OrderTypes.TaiQuan;
         public string? TenKH { get; set; }
         public string TrangThaiDon { get; set; } = string.Empty;
+        public int ThoiGianDuKienPhut { get; set; }
+        public DateTime? ThoiGianDuKienXong { get; set; }
+        public bool DaThanhToan { get; set; }
+        public bool DaPhaCheXong { get; set; }
         public List<OrderItemDto> Items { get; set; } = new();
+    }
+
+    public class UpdateOrderEtaRequest
+    {
+        public int ThoiGianDuKienPhut { get; set; }
     }
 
     public class ReportOutOfStockRequest
@@ -25,8 +37,12 @@ namespace CafeShared.DTOs
         public int MaMon { get; set; }
         public string TenMon { get; set; } = string.Empty;
         public int? MaBan { get; set; }
+        public int? MaKH { get; set; }
         public string? TenBan { get; set; }
         public List<int> AffectedOrderIds { get; set; } = new();
+        public List<int> AutoCancelledOrderIds { get; set; } = new();
+        public List<int> AdjustedOrderIds { get; set; } = new();
+        public List<int> PaidAffectedOrderIds { get; set; } = new();
         public string Message { get; set; } = string.Empty;
         public DateTime ThoiGianBao { get; set; } = DateTime.Now;
     }
@@ -48,8 +64,10 @@ namespace CafeShared.DTOs
 
     public class BillSummaryDto
     {
-        public int MaBan { get; set; }
+        public int? MaBan { get; set; }
         public string TenBan { get; set; } = string.Empty;
+        public string LoaiDon { get; set; } = OrderTypes.TaiQuan;
+        public int? TargetOrderId { get; set; }
         public string TrangThaiBan { get; set; } = string.Empty;
         public int? MaKH { get; set; }
         public string? TenKH { get; set; }
@@ -79,7 +97,8 @@ namespace CafeShared.DTOs
 
     public class CheckoutRequest
     {
-        public int MaBan { get; set; }
+        public int? MaBan { get; set; }
+        public int? MaHD { get; set; }
         public int? MaNV { get; set; }
         public string? MaKM { get; set; }
         public int DiemSuDung { get; set; }
@@ -106,7 +125,8 @@ namespace CafeShared.DTOs
 
     public class VnPayCreateRequest
     {
-        public int MaBan { get; set; }
+        public int? MaBan { get; set; }
+        public int? MaHD { get; set; }
         public int? MaNV { get; set; }
         public string? MaKM { get; set; }
         public int DiemSuDung { get; set; }
@@ -118,8 +138,22 @@ namespace CafeShared.DTOs
         public string TxnRef { get; set; } = string.Empty;
         public string PaymentUrl { get; set; } = string.Empty;
         public string QrContent { get; set; } = string.Empty;
+        public string? QrImageUrl { get; set; }
+        public string BankName { get; set; } = string.Empty;
+        public string AccountNumber { get; set; } = string.Empty;
+        public string AccountName { get; set; } = string.Empty;
         public decimal SoTienThanhToan { get; set; }
         public string OrderInfo { get; set; } = string.Empty;
+        public bool AutoCheckEnabled { get; set; }
+    }
+
+    public class PaymentStatusCheckDto
+    {
+        public string TxnRef { get; set; } = string.Empty;
+        public bool IsPaid { get; set; }
+        public bool IsFailed { get; set; }
+        public string StatusMessage { get; set; } = string.Empty;
+        public CheckoutResultDto? Receipt { get; set; }
     }
 
     public class ConfirmVnPayDemoRequest
@@ -136,8 +170,9 @@ namespace CafeShared.DTOs
     {
         public int PrimaryOrderId { get; set; }
         public List<int> PaidOrderIds { get; set; } = new();
-        public int MaBan { get; set; }
+        public int? MaBan { get; set; }
         public string TenBan { get; set; } = string.Empty;
+        public string LoaiDon { get; set; } = OrderTypes.TaiQuan;
         public DateTime NgayThanhToan { get; set; }
         public string ThuNgan { get; set; } = string.Empty;
         public string KhachHang { get; set; } = "Khách lẻ";
@@ -150,6 +185,7 @@ namespace CafeShared.DTOs
         public decimal TienKhachDua { get; set; }
         public decimal TienThoi { get; set; }
         public string PhuongThucTT { get; set; } = string.Empty;
+        public string? BankName { get; set; }
         public string? MaGiaoDich { get; set; }
         public int DiemCongThem { get; set; }
         public int TongDiemMoi { get; set; }
@@ -160,11 +196,14 @@ namespace CafeShared.DTOs
 
     public class PaymentSuccessEvent
     {
-        public int MaBan { get; set; }
+        public int? MaBan { get; set; }
+        public int? MaKH { get; set; }
         public string TenBan { get; set; } = string.Empty;
+        public string LoaiDon { get; set; } = OrderTypes.TaiQuan;
         public List<int> PaidOrderIds { get; set; } = new();
         public decimal TongThanhToan { get; set; }
         public string PhuongThucTT { get; set; } = string.Empty;
+        public string? BankName { get; set; }
         public string? MaGiaoDich { get; set; }
         public string? TxnRef { get; set; }
         public bool TableReleased { get; set; }

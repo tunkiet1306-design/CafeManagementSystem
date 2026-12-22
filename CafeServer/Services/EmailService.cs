@@ -1,30 +1,72 @@
 ﻿using MailKit.Net.Smtp;
 using MailKit.Security;
 using MimeKit;
+using System.Net.Http.Json;
 using System.Net.Sockets;
+using System.Text.Json;
 
 namespace CafeServer.Services
 {
     public class EmailService
     {
         private readonly IConfiguration _config;
+        private readonly IHostEnvironment? _env;
+        private static readonly HttpClient _http = new(new HttpClientHandler { AllowAutoRedirect = true })
+        {
+            Timeout = TimeSpan.FromSeconds(20)
+        };
 
-        public EmailService(IConfiguration config)
+        public EmailService(IConfiguration config, IHostEnvironment? env = null)
         {
             _config = config;
+            _env = env;
         }
 
         public async Task<(bool Success, string Message)> SendOtpEmailAsync(string toEmail, string otp, string loaiOtp)
         {
-            var host = (_config["SmtpSettings:Host"] ?? "smtp.gmail.com").Trim();
-            var port = _config.GetValue<int>("SmtpSettings:Port", 587);
+            bool enableRealEmail = _config.GetValue<bool>("SmtpSettings:EnableRealEmail", false);
             var senderName = (_config["SmtpSettings:SenderName"] ?? "The UIT Coffee").Trim();
             var senderEmail = (_config["SmtpSettings:SenderEmail"] ?? "").Trim();
+            var brevoApiKey = (_config["SmtpSettings:BrevoApiKey"] ?? "").Trim();
+            var webhookUrl = (_config["SmtpSettings:WebhookUrl"] ?? "").Trim();
+            var webhookSecret = (_config["SmtpSettings:WebhookSecret"] ?? "").Trim();
+
+            if (!enableRealEmail)
+            {
+                if (_env?.IsProduction() == true)
+                {
+                    return (false, "Chức năng gửi email OTP hiện đang tắt trên máy chủ Production (SmtpSettings:EnableRealEmail = false).");
+                }
+
+                Console.WriteLine($"[OTP DEV MODE] Loai={loaiOtp} | Email={toEmail.Trim()} | OTP={otp} (Hieu luc 2 phut)");
+                return (true, $"[Chế độ Local/Dev] Mã OTP của bạn là: {otp} (tắt gửi email thật vì SmtpSettings:EnableRealEmail = false).");
+            }
+
+            var (subject, html, text) = BuildOtpContent(senderName, otp, loaiOtp);
+
+            // 1. Ưu tiên Brevo HTTPS API (cổng 443 — không bao giờ bị Render Free chặn như SMTP 587/465)
+            if (!string.IsNullOrWhiteSpace(brevoApiKey))
+            {
+                if (string.IsNullOrWhiteSpace(senderEmail))
+                    return (false, "Chưa cấu hình SmtpSettings__SenderEmail để gửi qua Brevo API.");
+
+                return await SendViaBrevoApiAsync(brevoApiKey, senderName, senderEmail, toEmail.Trim(), subject, html, text, loaiOtp);
+            }
+
+            // 2. Ưu tiên Google Apps Script HTTPS Bridge (cổng 443 — dùng trực tiếp Gmail của bạn, 0đ, không cần tạo tài khoản ngoài)
+            if (!string.IsNullOrWhiteSpace(webhookUrl))
+            {
+                return await SendViaWebhookAsync(webhookUrl, webhookSecret, senderName, toEmail.Trim(), subject, html, text, loaiOtp);
+            }
+
+            // 3. Fallback: SMTP trực tiếp qua MailKit (dùng cho Localhost hoặc VPS không chặn cổng 587/465)
+            var host = (_config["SmtpSettings:Host"] ?? "smtp.gmail.com").Trim();
+            var port = _config.GetValue<int>("SmtpSettings:Port", 587);
             var appPassword = (_config["SmtpSettings:AppPassword"] ?? "").Replace(" ", "").Trim();
 
             if (string.IsNullOrWhiteSpace(senderEmail) || string.IsNullOrWhiteSpace(appPassword))
             {
-                return (false, "Chưa cấu hình SenderEmail hoặc AppPassword trong appsettings.json của CafeServer.");
+                return (false, "Chưa cấu hình SenderEmail hoặc AppPassword (hoặc BrevoApiKey / WebhookUrl) của CafeServer.");
             }
 
             if (appPassword.Length != 16)
@@ -32,7 +74,7 @@ namespace CafeServer.Services
                 return (false, $"AppPassword của Gmail phải đúng 16 ký tự (hiện tại là {appPassword.Length} ký tự).");
             }
 
-            var message = BuildOtpMessage(senderName, senderEmail, toEmail.Trim(), otp, loaiOtp);
+            var message = BuildOtpMessage(senderName, senderEmail, toEmail.Trim(), subject, html, text);
 
             try
             {
@@ -64,7 +106,7 @@ namespace CafeServer.Services
                     catch (Exception retryEx)
                     {
                         Console.WriteLine($"[SMTP RETRY FAILED] {retryEx.Message}");
-                        return (false, $"Không kết nối được máy chủ Gmail (cả cổng 587 và 465 đều lỗi): {retryEx.Message}");
+                        return (false, $"Cloud đang chặn cổng SMTP (587/465): {retryEx.Message}. Hãy cấu hình SmtpSettings__BrevoApiKey hoặc SmtpSettings__WebhookUrl (HTTPS 443).");
                     }
                 }
 
@@ -76,6 +118,119 @@ namespace CafeServer.Services
                 Console.WriteLine($"[SMTP ERROR] {ex}");
                 return (false, $"Lỗi gửi email SMTP: {ex.Message}");
             }
+        }
+
+        private static async Task<(bool Success, string Message)> SendViaBrevoApiAsync(
+            string apiKey,
+            string senderName,
+            string senderEmail,
+            string toEmail,
+            string subject,
+            string html,
+            string text,
+            string loaiOtp)
+        {
+            try
+            {
+                using var req = new HttpRequestMessage(HttpMethod.Post, "https://api.brevo.com/v3/smtp/email");
+                req.Headers.Add("api-key", apiKey);
+                req.Headers.Add("accept", "application/json");
+                req.Content = JsonContent.Create(new
+                {
+                    sender = new { name = senderName, email = senderEmail },
+                    to = new[] { new { email = toEmail } },
+                    subject,
+                    htmlContent = html,
+                    textContent = text
+                });
+
+                using var resp = await _http.SendAsync(req);
+                string body = await resp.Content.ReadAsStringAsync();
+
+                if (resp.IsSuccessStatusCode)
+                {
+                    Console.WriteLine($"[BREVO HTTPS OK] Da gui email OTP ({loaiOtp}) thanh cong toi: {toEmail}");
+                    return (true, $"Đã gửi mã xác thực OTP tới email {toEmail}. Vui lòng kiểm tra hộp thư đến (hoặc mục Thư rác/Spam).");
+                }
+
+                Console.WriteLine($"[BREVO HTTPS ERROR] HTTP {(int)resp.StatusCode}: {body}");
+                return (false, $"Gửi email qua Brevo API thất bại (HTTP {(int)resp.StatusCode}): {ExtractErrorDetail(body)}");
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine($"[BREVO HTTPS EXCEPTION] {ex.Message}");
+                return (false, $"Lỗi kết nối Brevo HTTPS API: {ex.Message}");
+            }
+        }
+
+        private static async Task<(bool Success, string Message)> SendViaWebhookAsync(
+            string webhookUrl,
+            string webhookSecret,
+            string senderName,
+            string toEmail,
+            string subject,
+            string html,
+            string text,
+            string loaiOtp)
+        {
+            try
+            {
+                using var req = new HttpRequestMessage(HttpMethod.Post, webhookUrl);
+                req.Content = JsonContent.Create(new
+                {
+                    secret = webhookSecret,
+                    senderName,
+                    to = toEmail,
+                    subject,
+                    html,
+                    text
+                });
+
+                using var resp = await _http.SendAsync(req);
+                string body = await resp.Content.ReadAsStringAsync();
+
+                if (!resp.IsSuccessStatusCode)
+                {
+                    Console.WriteLine($"[MAIL WEBHOOK ERROR] HTTP {(int)resp.StatusCode}: {body}");
+                    return (false, $"Gửi email qua HTTPS Bridge thất bại (HTTP {(int)resp.StatusCode}).");
+                }
+
+                // Kiểm tra phản hồi JSON từ Google Apps Script (nếu có trường ok: false)
+                try
+                {
+                    using var doc = JsonDocument.Parse(body);
+                    if (doc.RootElement.TryGetProperty("ok", out var okProp) && !okProp.GetBoolean())
+                    {
+                        string err = doc.RootElement.TryGetProperty("error", out var errProp)
+                            ? (errProp.GetString() ?? "Lỗi không xác định")
+                            : "Từ chối gửi thư";
+                        Console.WriteLine($"[MAIL WEBHOOK REJECTED] {err}");
+                        return (false, $"HTTPS Mail Bridge báo lỗi: {err}");
+                    }
+                }
+                catch { }
+
+                Console.WriteLine($"[MAIL WEBHOOK OK] Da gui email OTP ({loaiOtp}) thanh cong toi: {toEmail}");
+                return (true, $"Đã gửi mã xác thực OTP tới email {toEmail}. Vui lòng kiểm tra hộp thư đến (hoặc mục Thư rác/Spam).");
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine($"[MAIL WEBHOOK EXCEPTION] {ex.Message}");
+                return (false, $"Lỗi kết nối HTTPS Mail Bridge: {ex.Message}");
+            }
+        }
+
+        private static string ExtractErrorDetail(string raw)
+        {
+            if (string.IsNullOrWhiteSpace(raw)) return "Không có chi tiết";
+            try
+            {
+                using var doc = JsonDocument.Parse(raw);
+                if (doc.RootElement.TryGetProperty("message", out var m))
+                    return m.GetString() ?? raw;
+            }
+            catch { }
+            return raw.Length > 180 ? raw[..180] + "..." : raw;
         }
 
         private static async Task SendWithMailKitAsync(MimeMessage message, string host, int port, string senderEmail, string appPassword)
@@ -93,16 +248,11 @@ namespace CafeServer.Services
             await client.DisconnectAsync(true);
         }
 
-        private static MimeMessage BuildOtpMessage(string senderName, string senderEmail, string toEmail, string otp, string loaiOtp)
+        private static (string Subject, string Html, string Text) BuildOtpContent(string senderName, string otp, string loaiOtp)
         {
             bool isRegister = loaiOtp == "DangKy";
             string title = isRegister ? "Xác thực đăng ký tài khoản" : "Khôi phục mật khẩu";
             string subject = $"[{senderName}] Mã OTP {title.ToLower()}: {otp}";
-
-            var message = new MimeMessage();
-            message.From.Add(new MailboxAddress(senderName, senderEmail));
-            message.To.Add(MailboxAddress.Parse(toEmail));
-            message.Subject = subject;
 
             string html = $@"
 <!DOCTYPE html>
@@ -133,10 +283,21 @@ namespace CafeServer.Services
 </body>
 </html>";
 
+            string text = $"Mã OTP {title} của bạn là: {otp}. Mã có hiệu lực trong 2 phút.";
+            return (subject, html, text);
+        }
+
+        private static MimeMessage BuildOtpMessage(string senderName, string senderEmail, string toEmail, string subject, string html, string text)
+        {
+            var message = new MimeMessage();
+            message.From.Add(new MailboxAddress(senderName, senderEmail));
+            message.To.Add(MailboxAddress.Parse(toEmail));
+            message.Subject = subject;
+
             var bodyBuilder = new BodyBuilder
             {
                 HtmlBody = html,
-                TextBody = $"Mã OTP {title} của bạn là: {otp}. Mã có hiệu lực trong 2 phút."
+                TextBody = text
             };
 
             message.Body = bodyBuilder.ToMessageBody();

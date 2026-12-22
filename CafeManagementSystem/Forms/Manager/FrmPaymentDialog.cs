@@ -8,11 +8,16 @@ namespace CafeManagementSystem.Forms.Manager
 {
     public class FrmPaymentDialog : Form
     {
-        private readonly int _maBan;
+        private static readonly HttpClient _qrHttp = new() { Timeout = TimeSpan.FromSeconds(8) };
+
+        private int? _maBan;
+        private readonly int? _targetOrderId;
+        private bool IsSingleOrderMode => _targetOrderId.HasValue && !_maBan.HasValue;
 
         private Label lblHeaderSub = null!;
         private Label lblCustomerInfo = null!;
         private CheckBox chkSplitMode = null!;
+        private RoundedButton btnSwitchTable = null!;
         private DataGridView dgvItems = null!;
 
         private ModernTextBox txtVoucher = null!;
@@ -43,31 +48,50 @@ namespace CafeManagementSystem.Forms.Manager
         private Label lblVnPayAmount = null!;
         private Label lblVnPayStatus = null!;
         private RoundedButton btnCreateQr = null!;
-        private RoundedButton btnOpenSandbox = null!;
-        private RoundedButton btnConfirmDemo = null!;
+        private RoundedButton btnOpenVnPayUrl = null!;
+        private System.Windows.Forms.Timer _pollTimer = null!;
+        private bool _isCheckingStatus;
+        private bool _handledExternalPayment;
+        private bool _isSubmittingCashCheckout;
+        private bool _checkoutCompletedLocally;
 
         private CheckBox chkAutoPrint = null!;
+        private Label lblModalError = null!;
 
         private BillSummaryDto? _bill;
         private ApplyVoucherResponse? _appliedVoucher;
         private bool _isVnPayMode;
+        private bool _autoCheckEnabled = true;
         private string? _currentTxnRef;
         private string? _currentPaymentUrl;
+        private string? _currentBankName;
         private Bitmap? _qrBitmap;
 
         public CheckoutResultDto? LastReceipt { get; private set; }
 
-        public FrmPaymentDialog(int maBan)
+        public FrmPaymentDialog(int? maBan, int? targetOrderId = null)
         {
             _maBan = maBan;
+            _targetOrderId = targetOrderId;
             DoubleBuffered = true;
             BuildUI();
 
             Load += async (s, e) => await LoadBillAsync();
             SignalRService.OnPaymentSuccess += HandlePaymentSuccessSignalR;
+            SignalRService.OnTableTransferred += HandleTableTransferredSignalR;
             FormClosed += (s, e) =>
             {
                 SignalRService.OnPaymentSuccess -= HandlePaymentSuccessSignalR;
+                SignalRService.OnTableTransferred -= HandleTableTransferredSignalR;
+                _pollTimer?.Stop();
+                _pollTimer?.Dispose();
+                if (!string.IsNullOrWhiteSpace(_currentTxnRef))
+                {
+                    string txnToCancel = _currentTxnRef;
+                    _currentTxnRef = null;
+                    _ = PaymentHelper.CancelPendingSessionSafeAsync(txnToCancel);
+                }
+                if (picQr != null && !picQr.IsDisposed) picQr.Image = null;
                 _qrBitmap?.Dispose();
                 _qrBitmap = null;
             };
@@ -77,8 +101,8 @@ namespace CafeManagementSystem.Forms.Manager
         {
             SuspendLayout();
 
-            Text = $"Thanh toán bàn #{_maBan} — The UIT Coffee";
-            ClientSize = new Size(1080, 720);
+            Text = IsSingleOrderMode ? $"Thanh toán đơn #{_targetOrderId} (Mang về) — The UIT Coffee" : $"Thanh toán bàn #{_maBan} — The UIT Coffee";
+            ClientSize = new Size(1080, 756);
             StartPosition = FormStartPosition.CenterParent;
             FormBorderStyle = FormBorderStyle.FixedDialog;
             MaximizeBox = false;
@@ -93,34 +117,58 @@ namespace CafeManagementSystem.Forms.Manager
                 Font = CafeTheme.FontHeading(14.5f),
                 ForeColor = Color.White,
                 Location = new Point(24, 11),
-                AutoSize = true
+                AutoSize = true,
+                UseMnemonic = false
             });
             lblHeaderSub = new Label
             {
-                Text = $"Đang tải thông tin bàn #{_maBan}...",
+                Text = IsSingleOrderMode ? $"Đang tải thông tin đơn #{_targetOrderId}..." : $"Đang tải thông tin bàn #{_maBan}...",
                 Font = CafeTheme.FontSmall(9.2f),
                 ForeColor = CafeTheme.CaramelAccent,
                 Location = new Point(24, 41),
                 Size = new Size(780, 22)
             };
+            var hdrRight = new FlowLayoutPanel
+            {
+                Dock = DockStyle.Right,
+                Width = 260,
+                FlowDirection = FlowDirection.RightToLeft,
+                Padding = new Padding(0, 17, 20, 0),
+                BackColor = Color.Transparent,
+                WrapContents = false
+            };
+
             var btnReload = new RoundedButton
             {
                 Text = "Tải lại",
-                Location = new Point(952, 17),
-                Size = new Size(104, 38),
+                Size = new Size(96, 38),
+                Margin = new Padding(8, 0, 0, 0),
                 NormalColor = CafeTheme.EspressoMid,
                 HoverColor = CafeTheme.CoffeePrimary,
                 BorderColor = CafeTheme.CaramelAccent,
                 BorderThickness = 1f
             };
             btnReload.Click += async (s, e) => await LoadBillAsync();
-            header.Controls.AddRange(new Control[] { lblHeaderSub, btnReload });
+
+            btnSwitchTable = new RoundedButton
+            {
+                Text = "Chuyển bàn",
+                Size = new Size(124, 38),
+                Margin = new Padding(0),
+                NormalColor = CafeTheme.InfoBlue,
+                HoverColor = Color.FromArgb(32, 86, 145),
+                Visible = !IsSingleOrderMode
+            };
+            btnSwitchTable.Click += async (s, e) => await SwitchTableDuringPaymentAsync();
+
+            hdrRight.Controls.AddRange(new Control[] { btnReload, btnSwitchTable });
+            header.Controls.AddRange(new Control[] { lblHeaderSub, hdrRight });
 
             // ================= CỘT TRÁI: CHI TIẾT BILL + VOUCHER + CRM =================
             var leftCard = new RoundedPanel
             {
                 Location = new Point(18, 88),
-                Size = new Size(600, 614),
+                Size = new Size(600, 650),
                 BorderRadius = 14,
                 FillColor = Color.White,
                 BorderColor = CafeTheme.BorderNormal
@@ -142,7 +190,8 @@ namespace CafeManagementSystem.Forms.Manager
                 ForeColor = CafeTheme.InfoBlue,
                 Location = new Point(352, 13),
                 AutoSize = true,
-                Cursor = Cursors.Hand
+                Cursor = Cursors.Hand,
+                Visible = !IsSingleOrderMode
             };
             chkSplitMode.CheckedChanged += (s, e) => OnSplitModeToggled();
 
@@ -312,7 +361,7 @@ namespace CafeManagementSystem.Forms.Manager
             var rightCard = new RoundedPanel
             {
                 Location = new Point(634, 88),
-                Size = new Size(428, 614),
+                Size = new Size(428, 650),
                 BorderRadius = 14,
                 FillColor = Color.White,
                 BorderColor = CafeTheme.BorderNormal
@@ -338,12 +387,17 @@ namespace CafeManagementSystem.Forms.Manager
 
             btnMethodVnPay = new RoundedButton
             {
-                Text = "VNPAY QR",
+                Text = "VIETQR TỰ ĐỘNG",
                 Location = new Point(220, 48),
                 Size = new Size(188, 42),
                 BorderRadius = 10
             };
-            btnMethodVnPay.Click += (s, e) => SwitchPaymentMethod(true);
+            btnMethodVnPay.Click += async (s, e) =>
+            {
+                SwitchPaymentMethod(true);
+                if (string.IsNullOrWhiteSpace(_currentTxnRef) && _bill != null)
+                    await CreateVnPayQrAsync();
+            };
 
             // Panel Tiền mặt
             pnlCash = new Panel { Location = new Point(20, 106), Size = new Size(388, 444), BackColor = Color.Transparent };
@@ -449,16 +503,16 @@ namespace CafeManagementSystem.Forms.Manager
 
             var qrFrame = new RoundedPanel
             {
-                Location = new Point(74, 38),
-                Size = new Size(240, 240),
+                Location = new Point(64, 34),
+                Size = new Size(260, 260),
                 BorderRadius = 12,
                 FillColor = Color.White,
                 BorderColor = CafeTheme.BorderNormal
             };
             picQr = new PictureBox
             {
-                Location = new Point(12, 12),
-                Size = new Size(216, 216),
+                Location = new Point(10, 10),
+                Size = new Size(240, 240),
                 SizeMode = PictureBoxSizeMode.Zoom,
                 BackColor = Color.White
             };
@@ -466,53 +520,64 @@ namespace CafeManagementSystem.Forms.Manager
 
             lblVnPayStatus = new Label
             {
-                Text = "Bấm 'Tạo mã QR VNPAY' để sinh mã thanh toán.",
+                Text = "Đang chuẩn bị mã VietQR tự động xác nhận qua SePay...",
                 Font = CafeTheme.FontSmall(8.8f),
-                ForeColor = CafeTheme.TextSecondary,
+                ForeColor = CafeTheme.InfoBlue,
                 TextAlign = ContentAlignment.MiddleCenter,
-                Location = new Point(0, 286),
-                Size = new Size(388, 36)
+                Location = new Point(0, 302),
+                Size = new Size(388, 66)
             };
 
             btnCreateQr = new RoundedButton
             {
-                Text = "Tạo mã QR VNPAY",
-                Location = new Point(0, 330),
-                Size = new Size(188, 42),
+                Text = "Tạo lại mã QR thanh toán",
+                Location = new Point(0, 382),
+                Size = new Size(388, 46),
+                BorderRadius = 10,
                 NormalColor = CafeTheme.InfoBlue,
                 HoverColor = Color.FromArgb(32, 86, 145),
-                Font = CafeTheme.FontBodyBold(9.5f)
+                Font = CafeTheme.FontBodyBold(9.8f)
             };
             btnCreateQr.Click += async (s, e) => await CreateVnPayQrAsync();
 
-            btnOpenSandbox = new RoundedButton
+            btnOpenVnPayUrl = new RoundedButton
             {
-                Text = "Mở Web VNPAY",
-                Location = new Point(200, 330),
-                Size = new Size(188, 42),
-                NormalColor = CafeTheme.EspressoMid,
-                HoverColor = CafeTheme.CoffeePrimary,
-                Font = CafeTheme.FontBodyBold(9.5f),
-                Enabled = false
-            };
-            btnOpenSandbox.Click += (s, e) => OpenVnPayBrowser();
-
-            btnConfirmDemo = new RoundedButton
-            {
-                Text = "XÁC NHẬN ĐÃ CHUYỂN KHOẢN (DEMO / VIETQR)",
-                Location = new Point(0, 384),
-                Size = new Size(388, 50),
-                BorderRadius = 11,
+                Text = "Mở cổng VNPAY",
+                Location = new Point(242, 382),
+                Size = new Size(146, 46),
+                BorderRadius = 10,
                 NormalColor = CafeTheme.SuccessGreen,
                 HoverColor = CafeTheme.SuccessHover,
-                Font = new Font("Segoe UI", 10f, FontStyle.Bold)
+                Font = CafeTheme.FontBodyBold(9.5f),
+                Visible = false
             };
-            btnConfirmDemo.Click += async (s, e) => await ConfirmVnPayDemoAsync();
+            btnOpenVnPayUrl.Click += (s, e) =>
+            {
+                if (!PaymentHelper.TryOpenPaymentUrl(_currentPaymentUrl, out string? err) && !string.IsNullOrEmpty(err))
+                    ShowModalError("Không thể mở cổng VNPAY", err);
+            };
 
             pnlVnPay.Controls.AddRange(new Control[]
             {
-                lblVnPayAmount, qrFrame, lblVnPayStatus, btnCreateQr, btnOpenSandbox, btnConfirmDemo
+                lblVnPayAmount, qrFrame, lblVnPayStatus, btnCreateQr, btnOpenVnPayUrl
             });
+
+            _pollTimer = new System.Windows.Forms.Timer { Interval = 2800 };
+            _pollTimer.Tick += async (s, e) => await PollSePayStatusAsync();
+
+            lblModalError = new Label
+            {
+                Location = new Point(20, 556),
+                Size = new Size(388, 38),
+                Font = CafeTheme.FontSmall(8.6f),
+                ForeColor = CafeTheme.DangerRed,
+                BackColor = Color.FromArgb(254, 242, 242),
+                Padding = new Padding(8, 4, 8, 4),
+                TextAlign = ContentAlignment.MiddleLeft,
+                AutoEllipsis = true,
+                UseMnemonic = false,
+                Visible = false
+            };
 
             chkAutoPrint = new CheckBox
             {
@@ -520,11 +585,11 @@ namespace CafeManagementSystem.Forms.Manager
                 Checked = true,
                 Font = CafeTheme.FontSmall(9f),
                 ForeColor = CafeTheme.TextPrimary,
-                Location = new Point(20, 566),
+                Location = new Point(20, 602),
                 Size = new Size(388, 28)
             };
 
-            rightCard.Controls.AddRange(new Control[] { btnMethodCash, btnMethodVnPay, pnlCash, pnlVnPay, chkAutoPrint });
+            rightCard.Controls.AddRange(new Control[] { btnMethodCash, btnMethodVnPay, pnlCash, pnlVnPay, lblModalError, chkAutoPrint });
 
             Controls.AddRange(new Control[] { leftCard, rightCard, header });
             SwitchPaymentMethod(false);
@@ -559,15 +624,33 @@ namespace CafeManagementSystem.Forms.Manager
             return lblVal;
         }
 
+        private void ShowModalError(string title, string message)
+        {
+            if (lblModalError != null && !lblModalError.IsDisposed)
+            {
+                lblModalError.Text = $"{title}: {message}";
+                lblModalError.Visible = true;
+                lblModalError.BringToFront();
+            }
+            NotificationService.Push(title, message, NotificationKind.Warning, "tables");
+        }
+
         private async Task LoadBillAsync()
         {
-            var res = await ApiService.GetAsync<BillSummaryDto>($"api/payment/bill-by-table/{_maBan}");
+            if (lblModalError != null && !lblModalError.IsDisposed)
+                lblModalError.Visible = false;
+
+            string url = _targetOrderId.HasValue
+                ? $"api/payment/bill-by-order/{_targetOrderId.Value}"
+                : $"api/payment/bill-by-table/{_maBan}";
+            var res = await ApiService.GetAsync<BillSummaryDto>(url);
             if (IsDisposed || !IsHandleCreated) return;
 
             if (!res.Success || res.Data == null)
             {
-                MessageBox.Show(res.Message, "Không thể mở hóa đơn", MessageBoxButtons.OK, MessageBoxIcon.Warning);
-                if (IsHandleCreated) BeginInvoke(Close);
+                NotificationService.Push("Không thể mở hóa đơn", res.Message, NotificationKind.Warning, "tables");
+                MessageBox.Show(this, res.Message, "Không thể mở hóa đơn", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                if (IsHandleCreated && !IsDisposed) BeginInvoke(Close);
                 return;
             }
 
@@ -575,8 +658,10 @@ namespace CafeManagementSystem.Forms.Manager
             _appliedVoucher = null;
             _currentTxnRef = null;
             _currentPaymentUrl = null;
+            _pollTimer.Stop();
             picQr.Image = null;
-            btnOpenSandbox.Enabled = false;
+            _qrBitmap?.Dispose();
+            _qrBitmap = null;
 
             Text = $"Thanh toán {_bill.TenBan} — The UIT Coffee";
             lblHeaderSub.Text = $"{_bill.TenBan}  •  Gồm {string.Join(", ", _bill.OrderIds.Select(x => $"Đơn #{x}"))}";
@@ -721,15 +806,21 @@ namespace CafeManagementSystem.Forms.Manager
             if (string.IsNullOrWhiteSpace(txtCashGiven.Value))
                 txtCashGiven.Placeholder = $"{total:0}";
 
-            // Nếu số tiền thay đổi sau khi đã tạo QR VNPAY -> hủy QR cũ tránh lệch số tiền
+            // Nếu số tiền thay đổi sau khi đã tạo QR -> hủy QR cũ tránh lệch số tiền
             if (!string.IsNullOrWhiteSpace(_currentTxnRef))
             {
+                string oldTxnRef = _currentTxnRef;
                 _currentTxnRef = null;
                 _currentPaymentUrl = null;
+                _pollTimer.Stop();
                 picQr.Image = null;
-                btnOpenSandbox.Enabled = false;
-                lblVnPayStatus.Text = "Số tiền vừa thay đổi — vui lòng bấm 'Tạo mã QR VNPAY' lại.";
+                _qrBitmap?.Dispose();
+                _qrBitmap = null;
+                btnOpenVnPayUrl.Visible = false;
+                btnCreateQr.Size = new Size(388, 46);
+                lblVnPayStatus.Text = "Số tiền vừa thay đổi — bấm 'Tạo lại mã QR thanh toán' để cập nhật mã mới.";
                 lblVnPayStatus.ForeColor = CafeTheme.WarningAmber;
+                _ = PaymentHelper.CancelPendingSessionSafeAsync(oldTxnRef);
             }
 
             UpdateChangeLabel();
@@ -776,6 +867,9 @@ namespace CafeManagementSystem.Forms.Manager
 
         private void SwitchPaymentMethod(bool isVnPay)
         {
+            if (lblModalError != null && !lblModalError.IsDisposed)
+                lblModalError.Visible = false;
+
             _isVnPayMode = isVnPay;
             pnlCash.Visible = !isVnPay;
             pnlVnPay.Visible = isVnPay;
@@ -798,14 +892,15 @@ namespace CafeManagementSystem.Forms.Manager
             decimal tamTinh = GetCurrentTamTinh();
             if (tamTinh <= 0)
             {
-                MessageBox.Show("Chưa có món nào được chọn để áp dụng mã khuyến mãi.", "Thông báo",
-                    MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                lblVoucherStatus.Text = "Chưa có món nào được chọn để áp dụng mã khuyến mãi.";
+                lblVoucherStatus.ForeColor = CafeTheme.DangerRed;
                 return;
             }
 
             var res = await ApiService.PostAsync<ApplyVoucherRequest, ApplyVoucherResponse>(
                 "api/payment/validate-voucher",
                 new ApplyVoucherRequest { MaKM = txtVoucher.Value.Trim(), TongTien = tamTinh });
+            if (IsDisposed || !IsHandleCreated) return;
 
             if (!res.Success || res.Data == null)
             {
@@ -825,12 +920,13 @@ namespace CafeManagementSystem.Forms.Manager
         private async Task ConfirmCashCheckoutAsync()
         {
             if (_bill == null) return;
+            if (lblModalError != null && !lblModalError.IsDisposed)
+                lblModalError.Visible = false;
 
             var splitItems = GetSelectedSplitItems();
             if (chkSplitMode.Checked && splitItems.Count == 0)
             {
-                MessageBox.Show("Bạn đang bật chế độ Tách món, hãy tích chọn ít nhất 1 món cần thanh toán.",
-                    "Chưa chọn món tách", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                ShowModalError("Chưa chọn món tách", "Bạn đang bật chế độ Tách món, hãy tích chọn ít nhất 1 món cần thanh toán.");
                 return;
             }
 
@@ -847,28 +943,30 @@ namespace CafeManagementSystem.Forms.Manager
                     .Trim();
                 if (!decimal.TryParse(cleanedCash, out cashGiven))
                 {
-                    MessageBox.Show("Số tiền khách đưa không hợp lệ.", "Lỗi nhập liệu", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    lblChangeAmount.Text = "Số tiền không hợp lệ";
+                    lblChangeAmount.ForeColor = CafeTheme.DangerRed;
                     return;
                 }
             }
 
             if (cashGiven < due)
             {
-                MessageBox.Show($"Tiền khách đưa ({cashGiven:N0} đ) đang thiếu so với tổng thanh toán ({due:N0} đ).",
-                    "Chưa đủ tiền", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                lblChangeAmount.Text = $"Thiếu {due - cashGiven:N0} đ";
+                lblChangeAmount.ForeColor = CafeTheme.DangerRed;
                 return;
             }
 
+            _isSubmittingCashCheckout = true;
             btnConfirmCash.Enabled = false;
             btnConfirmCash.Text = "Đang xử lý...";
             try
             {
                 ApiResponse<CheckoutResultDto> res;
-                if (chkSplitMode.Checked)
+                if (chkSplitMode.Checked && _maBan.HasValue)
                 {
                     res = await ApiService.PostAsync<SplitBillRequest, CheckoutResultDto>("api/payment/split-bill", new SplitBillRequest
                     {
-                        MaBan = _maBan,
+                        MaBan = _maBan.Value,
                         MaNV = AppSession.CurrentUser?.UserId,
                         MaKM = _appliedVoucher?.MaKM,
                         DiemSuDung = (int)nudPoints.Value,
@@ -881,7 +979,8 @@ namespace CafeManagementSystem.Forms.Manager
                 {
                     res = await ApiService.PostAsync<CheckoutRequest, CheckoutResultDto>("api/payment/checkout-cash", new CheckoutRequest
                     {
-                        MaBan = _maBan,
+                        MaBan = IsSingleOrderMode ? null : _maBan,
+                        MaHD = _targetOrderId,
                         MaNV = AppSession.CurrentUser?.UserId,
                         MaKM = _appliedVoucher?.MaKM,
                         DiemSuDung = (int)nudPoints.Value,
@@ -889,175 +988,412 @@ namespace CafeManagementSystem.Forms.Manager
                     });
                 }
 
-                HandleCheckoutFinished(res);
+                if (IsDisposed || !IsHandleCreated) return;
+                await HandleCheckoutFinishedAsync(res);
             }
             finally
             {
-                btnConfirmCash.Enabled = true;
-                btnConfirmCash.Text = "XÁC NHẬN THANH TOÁN & IN BILL";
+                _isSubmittingCashCheckout = false;
+                if (!IsDisposed && !btnConfirmCash.IsDisposed)
+                {
+                    btnConfirmCash.Enabled = true;
+                    btnConfirmCash.Text = "XÁC NHẬN THANH TOÁN & IN BILL";
+                }
             }
         }
 
         private async Task CreateVnPayQrAsync()
         {
             if (_bill == null) return;
+            if (lblModalError != null && !lblModalError.IsDisposed)
+                lblModalError.Visible = false;
+
             var splitItems = GetSelectedSplitItems();
             if (chkSplitMode.Checked && splitItems.Count == 0)
             {
-                MessageBox.Show("Hãy tích chọn ít nhất 1 món cần tách trước khi tạo mã VNPAY.", "Thông báo",
-                    MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                lblVnPayStatus.Text = "Hãy tích chọn ít nhất 1 món cần tách trước khi tạo mã VietQR.";
+                lblVnPayStatus.ForeColor = CafeTheme.DangerRed;
                 return;
             }
 
             btnCreateQr.Enabled = false;
-            btnCreateQr.Text = "Đang tạo QR...";
+            btnCreateQr.Text = "Đang tạo mã VietQR...";
             try
             {
-                var res = await ApiService.PostAsync<VnPayCreateRequest, VnPayCreateResponse>("api/payment/create-vnpay", new VnPayCreateRequest
+                if (!string.IsNullOrWhiteSpace(_currentTxnRef))
                 {
-                    MaBan = _maBan,
+                    _ = PaymentHelper.CancelPendingSessionSafeAsync(_currentTxnRef);
+                    _currentTxnRef = null;
+                    _currentPaymentUrl = null;
+                }
+
+                var res = await ApiService.PostAsync<VnPayCreateRequest, VnPayCreateResponse>("api/payment/create-vietqr", new VnPayCreateRequest
+                {
+                    MaBan = IsSingleOrderMode ? null : _maBan,
+                    MaHD = _targetOrderId,
                     MaNV = AppSession.CurrentUser?.UserId,
                     MaKM = _appliedVoucher?.MaKM,
                     DiemSuDung = (int)nudPoints.Value,
                     SplitItems = chkSplitMode.Checked ? splitItems : null
                 });
 
+                if (IsDisposed || !IsHandleCreated) return;
+
                 if (!res.Success || res.Data == null)
                 {
-                    MessageBox.Show(res.Message, "Không thể tạo QR VNPAY", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    lblVnPayStatus.Text = res.Message;
+                    lblVnPayStatus.ForeColor = CafeTheme.DangerRed;
+                    ShowModalError("Không thể tạo mã VietQR", res.Message);
                     return;
                 }
 
                 _currentTxnRef = res.Data.TxnRef;
                 _currentPaymentUrl = res.Data.PaymentUrl;
-                RenderQrCode(res.Data.QrContent);
+                _currentBankName = res.Data.BankName;
+                _autoCheckEnabled = res.Data.AutoCheckEnabled;
+                await LoadQrImageOrFallbackAsync(res.Data.QrImageUrl, res.Data.QrContent);
+                if (IsDisposed || !IsHandleCreated) return;
 
-                btnOpenSandbox.Enabled = true;
-                lblVnPayStatus.Text = $"Mã GD: {res.Data.TxnRef} — Đang chờ quét QR hoặc xác nhận Demo.";
+                bool canOpenUrl = !_autoCheckEnabled && !string.IsNullOrWhiteSpace(_currentPaymentUrl);
+                btnOpenVnPayUrl.Visible = canOpenUrl;
+                btnCreateQr.Size = new Size(canOpenUrl ? 234 : 388, 46);
+
+                if (_autoCheckEnabled)
+                {
+                    lblVnPayStatus.Text =
+                        $"{res.Data.BankName} • STK: {res.Data.AccountNumber} ({res.Data.AccountName})\n" +
+                        $"Nội dung CK: {res.Data.TxnRef}\n" +
+                        "● Đang tự động kiểm tra giao dịch SePay...";
+                }
+                else
+                {
+                    lblVnPayStatus.Text =
+                        $"Cổng thanh toán VNPAY Sandbox\n" +
+                        $"Mã tham chiếu: {res.Data.TxnRef}\n" +
+                        "● Quét QR hoặc bấm 'Mở cổng VNPAY' — tự động xác nhận khi hoàn tất.";
+                }
                 lblVnPayStatus.ForeColor = CafeTheme.InfoBlue;
+
+                _pollTimer.Start();
             }
             finally
             {
-                btnCreateQr.Enabled = true;
-                btnCreateQr.Text = "Tạo mã QR VNPAY";
+                if (!btnCreateQr.IsDisposed)
+                {
+                    btnCreateQr.Enabled = true;
+                    btnCreateQr.Text = _autoCheckEnabled
+                        ? (!string.IsNullOrWhiteSpace(_currentBankName) ? $"Tạo lại mã VietQR ({_currentBankName})" : "Tạo lại mã VietQR")
+                        : "Tạo lại QR VNPAY";
+                }
             }
         }
 
-        private void RenderQrCode(string content)
+        private async Task LoadQrImageOrFallbackAsync(string? qrImageUrl, string fallbackContent)
         {
-            using var qrGen = new QRCodeGenerator();
-            using var qrData = qrGen.CreateQrCode(content, QRCodeGenerator.ECCLevel.Q);
-            using var pngQr = new PngByteQRCode(qrData);
-            byte[] bytes = pngQr.GetGraphic(8);
-            using var ms = new MemoryStream(bytes);
-            using var temp = Image.FromStream(ms);
+            Bitmap? bmp = null;
+            if (!string.IsNullOrWhiteSpace(qrImageUrl))
+            {
+                try
+                {
+                    byte[] bytes = await _qrHttp.GetByteArrayAsync(qrImageUrl);
+                    using var ms = new MemoryStream(bytes);
+                    using var temp = Image.FromStream(ms);
+                    bmp = new Bitmap(temp);
+                }
+                catch { bmp = null; }
+            }
 
+            if (bmp == null && !string.IsNullOrWhiteSpace(fallbackContent))
+            {
+                using var qrGen = new QRCodeGenerator();
+                using var qrData = qrGen.CreateQrCode(fallbackContent, QRCodeGenerator.ECCLevel.Q);
+                using var pngQr = new PngByteQRCode(qrData);
+                byte[] bytes = pngQr.GetGraphic(8);
+                using var ms = new MemoryStream(bytes);
+                using var temp = Image.FromStream(ms);
+                bmp = new Bitmap(temp);
+            }
+
+            if (IsDisposed || !IsHandleCreated)
+            {
+                bmp?.Dispose();
+                return;
+            }
+
+            picQr.Image = null;
             _qrBitmap?.Dispose();
-            _qrBitmap = new Bitmap(temp);
+            _qrBitmap = bmp;
             picQr.Image = _qrBitmap;
         }
 
-        private void OpenVnPayBrowser()
+        private async Task PollSePayStatusAsync()
         {
-            if (string.IsNullOrWhiteSpace(_currentPaymentUrl)) return;
-            Process.Start(new ProcessStartInfo(_currentPaymentUrl) { UseShellExecute = true });
-        }
-
-        private async Task ConfirmVnPayDemoAsync()
-        {
-            if (_bill == null) return;
-            var splitItems = GetSelectedSplitItems();
-            if (chkSplitMode.Checked && splitItems.Count == 0)
-            {
-                MessageBox.Show("Hãy tích chọn ít nhất 1 món cần tách thanh toán.", "Thông báo",
-                    MessageBoxButtons.OK, MessageBoxIcon.Warning);
-                return;
-            }
-
-            btnConfirmDemo.Enabled = false;
-            btnConfirmDemo.Text = "Đang xác nhận...";
+            if (_isCheckingStatus || string.IsNullOrWhiteSpace(_currentTxnRef)) return;
+            _isCheckingStatus = true;
             try
             {
-                var res = await ApiService.PostAsync<ConfirmVnPayDemoRequest, CheckoutResultDto>(
-                    "api/payment/confirm-vnpay-demo",
-                    new ConfirmVnPayDemoRequest
+                var res = await ApiService.GetAsync<PaymentStatusCheckDto>($"api/payment/check-status/{Uri.EscapeDataString(_currentTxnRef)}");
+                if (IsDisposed || !IsHandleCreated) return;
+                if (res.Success && res.Data != null)
+                {
+                    if (res.Data.IsPaid && res.Data.Receipt != null)
                     {
-                        MaBan = _maBan,
-                        MaNV = AppSession.CurrentUser?.UserId,
-                        MaKM = _appliedVoucher?.MaKM,
-                        DiemSuDung = (int)nudPoints.Value,
-                        TxnRef = _currentTxnRef,
-                        SplitItems = chkSplitMode.Checked ? splitItems : null
-                    });
-
-                HandleCheckoutFinished(res);
+                        await CompleteAutoPaymentAsync(res.Data.Receipt, res.Data.StatusMessage);
+                    }
+                    else if (res.Data.IsFailed)
+                    {
+                        _pollTimer.Stop();
+                        _currentTxnRef = null;
+                        _currentPaymentUrl = null;
+                        lblVnPayStatus.Text = $"✕ {res.Data.StatusMessage}\nVui lòng tải lại hóa đơn và tạo lại mã QR mới.";
+                        lblVnPayStatus.ForeColor = CafeTheme.DangerRed;
+                        ShowModalError("Đối soát QR gặp lỗi", res.Data.StatusMessage);
+                    }
+                }
             }
             finally
             {
-                btnConfirmDemo.Enabled = true;
-                btnConfirmDemo.Text = "XÁC NHẬN ĐÃ CHUYỂN KHOẢN (DEMO / VIETQR)";
+                _isCheckingStatus = false;
             }
         }
 
-        private async void HandleCheckoutFinished(ApiResponse<CheckoutResultDto> res)
+        private async Task CompleteAutoPaymentAsync(CheckoutResultDto receipt, string message)
         {
-            if (!res.Success || res.Data == null)
+            if (string.IsNullOrWhiteSpace(_currentTxnRef)) return;
+            _currentTxnRef = null;
+            _currentPaymentUrl = null;
+            _pollTimer.Stop();
+            btnOpenVnPayUrl.Visible = false;
+            btnCreateQr.Size = new Size(388, 46);
+
+            try
             {
-                MessageBox.Show(res.Message, "Thanh toán thất bại", MessageBoxButtons.OK, MessageBoxIcon.Warning);
-                return;
-            }
-
-            LastReceipt = res.Data;
-            MessageBox.Show(res.Message, "Thanh toán thành công", MessageBoxButtons.OK, MessageBoxIcon.Information);
-
-            if (chkAutoPrint.Checked)
-                ReceiptPrintService.ShowPrintPreview(res.Data, this);
-
-            if (res.Data.TableReleased)
-            {
-                DialogResult = DialogResult.OK;
-                Close();
-            }
-            else
-            {
-                // Tách bill xong nhưng bàn vẫn còn món chưa thanh toán -> tải lại phần còn lại
-                chkSplitMode.Checked = false;
-                await LoadBillAsync();
-            }
-        }
-
-        private void HandlePaymentSuccessSignalR(PaymentSuccessEvent evt)
-        {
-            if (!IsHandleCreated || IsDisposed) return;
-            if (evt.MaBan != _maBan) return;
-
-            // Chỉ tự phản hồi khi giao dịch khớp TxnRef từ trình duyệt VNPAY Sandbox callback
-            if (string.IsNullOrWhiteSpace(_currentTxnRef) || evt.TxnRef != _currentTxnRef)
-                return;
-
-            BeginInvoke(async () =>
-            {
-                _currentTxnRef = null;
-                _currentPaymentUrl = null;
-                btnOpenSandbox.Enabled = false;
-                lblVnPayStatus.Text = "VNPAY Callback đã xác nhận thanh toán thành công!";
+                lblVnPayStatus.Text = "✓ Đã tự động nhận tiền thanh toán thành công!";
                 lblVnPayStatus.ForeColor = CafeTheme.SuccessGreen;
+                LastReceipt = receipt;
 
-                if (evt.Receipt != null)
-                    LastReceipt = evt.Receipt;
+                NotificationService.Push("Thanh toán QR thành công", message, NotificationKind.Success, "tables");
 
-                MessageBox.Show(evt.Message, "VNPAY Thành công", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                if (chkAutoPrint.Checked)
+                    ReceiptPrintService.ShowPrintPreview(receipt, this);
 
-                if (chkAutoPrint.Checked && evt.Receipt != null)
-                    ReceiptPrintService.ShowPrintPreview(evt.Receipt, this);
-
-                if (evt.TableReleased)
+                if (receipt.TableReleased || IsSingleOrderMode)
                 {
                     DialogResult = DialogResult.OK;
                     Close();
                 }
                 else
                 {
+                    chkSplitMode.Checked = false;
+                    await LoadBillAsync();
+                }
+            }
+            catch (Exception ex)
+            {
+                ShowModalError("Cảnh báo thanh toán", $"Lỗi hoàn tất thanh toán: {ex.Message}");
+            }
+        }
+
+        private async Task HandleCheckoutFinishedAsync(ApiResponse<CheckoutResultDto> res)
+        {
+            if (!res.Success || res.Data == null)
+            {
+                ShowModalError("Thanh toán thất bại", res.Message);
+                return;
+            }
+
+            try
+            {
+                _checkoutCompletedLocally = true;
+                LastReceipt = res.Data;
+                NotificationService.Push("Thanh toán thành công", res.Message, NotificationKind.Success, "tables");
+
+                if (chkAutoPrint.Checked)
+                    ReceiptPrintService.ShowPrintPreview(res.Data, this);
+
+                if (res.Data.TableReleased || IsSingleOrderMode)
+                {
+                    DialogResult = DialogResult.OK;
+                    Close();
+                }
+                else
+                {
+                    // Tách bill xong nhưng bàn vẫn còn món chưa thanh toán -> tải lại phần còn lại
+                    _checkoutCompletedLocally = false;
+                    chkSplitMode.Checked = false;
+                    await LoadBillAsync();
+                }
+            }
+            catch (Exception ex)
+            {
+                ShowModalError("Cảnh báo thanh toán", $"Lỗi hoàn tất thanh toán: {ex.Message}");
+            }
+        }
+
+        private async Task SwitchTableDuringPaymentAsync()
+        {
+            if (!_maBan.HasValue) return;
+            if (lblModalError != null && !lblModalError.IsDisposed)
+                lblModalError.Visible = false;
+
+            var tablesRes = await ApiService.GetAsync<List<TableDto>>("api/tables");
+            if (IsDisposed || !IsHandleCreated) return;
+            if (!tablesRes.Success || tablesRes.Data == null)
+            {
+                ShowModalError("Không tải được danh sách bàn", tablesRes.Message);
+                return;
+            }
+
+            var emptyTables = tablesRes.Data
+                .Where(t => t.MaBan != _maBan.Value && t.TrangThai == CafeShared.Constants.TableStatus.Trong)
+                .ToList();
+
+            if (emptyTables.Count == 0)
+            {
+                ShowModalError("Hết bàn trống", "Hiện không còn bàn Trống nào để chuyển sang!");
+                return;
+            }
+
+            using var picker = new Form
+            {
+                Text = "Chuyển bàn trong lúc thanh toán",
+                ClientSize = new Size(380, 220),
+                StartPosition = FormStartPosition.CenterParent,
+                FormBorderStyle = FormBorderStyle.FixedDialog,
+                MaximizeBox = false,
+                MinimizeBox = false,
+                BackColor = CafeTheme.CreamBg,
+                Font = CafeTheme.FontBody(10f)
+            };
+            var lbl = new Label
+            {
+                Text = $"Chọn bàn trống để chuyển từ {_bill?.TenBan ?? $"Bàn #{_maBan}"} sang:",
+                Location = new Point(20, 20),
+                Size = new Size(340, 42),
+                Font = CafeTheme.FontBodyBold(9.5f),
+                ForeColor = CafeTheme.TextPrimary
+            };
+            var cbo = new ComboBox
+            {
+                Location = new Point(20, 72),
+                Size = new Size(340, 34),
+                DropDownStyle = ComboBoxStyle.DropDownList,
+                DataSource = emptyTables,
+                DisplayMember = nameof(TableDto.TenBan),
+                ValueMember = nameof(TableDto.MaBan)
+            };
+            var btnOk = new RoundedButton
+            {
+                Text = "Xác nhận chuyển bàn",
+                Location = new Point(20, 140),
+                Size = new Size(200, 42),
+                NormalColor = CafeTheme.InfoBlue,
+                HoverColor = Color.FromArgb(32, 86, 145)
+            };
+            btnOk.Click += (s, e) => { picker.DialogResult = DialogResult.OK; picker.Close(); };
+
+            var btnCancel = new RoundedButton
+            {
+                Text = "Hủy",
+                Location = new Point(232, 140),
+                Size = new Size(128, 42),
+                NormalColor = CafeTheme.EspressoMid,
+                HoverColor = CafeTheme.CoffeePrimary
+            };
+            btnCancel.Click += (s, e) => picker.Close();
+
+            picker.Controls.AddRange(new Control[] { lbl, cbo, btnOk, btnCancel });
+            if (picker.ShowDialog(this) != DialogResult.OK || cbo.SelectedItem is not TableDto target) return;
+
+            var trRes = await ApiService.PostAsync<TransferTableRequest, string>("api/tables/transfer", new TransferTableRequest
+            {
+                FromMaBan = _maBan.Value,
+                ToMaBan = target.MaBan
+            });
+            if (IsDisposed || !IsHandleCreated) return;
+
+            if (!trRes.Success)
+            {
+                ShowModalError("Không thể chuyển bàn", trRes.Message);
+                return;
+            }
+
+            _maBan = target.MaBan;
+            if (_bill != null)
+            {
+                _bill.MaBan = target.MaBan;
+                _bill.TenBan = target.TenBan;
+            }
+            Text = $"Thanh toán {target.TenBan} — The UIT Coffee";
+            lblHeaderSub.Text = $"{target.TenBan}  •  Gồm {string.Join(", ", (_bill?.OrderIds ?? new List<int>()).Select(x => $"Đơn #{x}"))}";
+            NotificationService.Push("Chuyển bàn thành công", trRes.Message, NotificationKind.Success, "tables");
+        }
+
+        private void HandleTableTransferredSignalR(TableTransferredEvent evt)
+        {
+            if (!IsHandleCreated || IsDisposed || !_maBan.HasValue || evt.FromMaBan != _maBan.Value) return;
+            BeginInvoke(() =>
+            {
+                if (IsDisposed) return;
+                _maBan = evt.ToMaBan;
+                if (_bill != null)
+                {
+                    _bill.MaBan = evt.ToMaBan;
+                    _bill.TenBan = evt.ToTenBan;
+                }
+                Text = $"Thanh toán {evt.ToTenBan} — The UIT Coffee";
+                lblHeaderSub.Text = $"{evt.ToTenBan}  •  Gồm {string.Join(", ", (_bill?.OrderIds ?? new List<int>()).Select(x => $"Đơn #{x}"))}";
+            });
+        }
+
+        private void HandlePaymentSuccessSignalR(PaymentSuccessEvent evt)
+        {
+            if (!IsHandleCreated || IsDisposed) return;
+            bool match = IsSingleOrderMode
+                ? (_targetOrderId.HasValue && evt.PaidOrderIds.Contains(_targetOrderId.Value))
+                : (_maBan.HasValue && evt.MaBan == _maBan.Value);
+            if (!match) return;
+
+            BeginInvoke(async () =>
+            {
+                if (IsDisposed || !IsHandleCreated) return;
+
+                if (!string.IsNullOrWhiteSpace(_currentTxnRef) && evt.TxnRef == _currentTxnRef && evt.Receipt != null)
+                {
+                    await CompleteAutoPaymentAsync(evt.Receipt, evt.Message);
+                    return;
+                }
+
+                if (_isSubmittingCashCheckout || _checkoutCompletedLocally || _handledExternalPayment || DialogResult == DialogResult.OK)
+                    return;
+
+                _pollTimer.Stop();
+                _currentTxnRef = null;
+                _currentPaymentUrl = null;
+
+                if (evt.Receipt != null)
+                    LastReceipt = evt.Receipt;
+
+                if (evt.Receipt?.TableReleased == true || evt.TableReleased || IsSingleOrderMode)
+                {
+                    _handledExternalPayment = true;
+                    NotificationService.Push(
+                        "Bàn đã thanh toán",
+                        string.IsNullOrWhiteSpace(evt.Message)
+                            ? "Bàn này đã được thanh toán hoàn tất."
+                            : evt.Message,
+                        NotificationKind.Success,
+                        "tables");
+                    DialogResult = DialogResult.OK;
+                    Close();
+                }
+                else
+                {
+                    NotificationService.Push(
+                        "Hóa đơn đã cập nhật",
+                        "Một phần hóa đơn của bàn vừa được thanh toán. Danh sách món đã được tải lại.",
+                        NotificationKind.Info,
+                        "tables");
                     chkSplitMode.Checked = false;
                     await LoadBillAsync();
                 }

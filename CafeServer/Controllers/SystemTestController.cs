@@ -1,24 +1,31 @@
 ﻿using CafeServer.Data;
 using CafeShared.DTOs;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 
 namespace CafeServer.Controllers
 {
     [ApiController]
+    [Authorize(Roles = "1")]
     [Route("api/[controller]")]
     public class SystemTestController : ControllerBase
     {
         private readonly CafeDbContext _db;
+        private readonly IHostEnvironment _env;
 
-        public SystemTestController(CafeDbContext db)
+        public SystemTestController(CafeDbContext db, IHostEnvironment env)
         {
             _db = db;
+            _env = env;
         }
 
         [HttpGet("ping-db")]
         public async Task<IActionResult> PingDb()
         {
+            if (!_env.IsDevelopment())
+                return NotFound();
+
             var canConnect = await _db.Database.CanConnectAsync();
             if (!canConnect)
                 return StatusCode(500, ApiResponse<string>.Fail("Không thể kết nối SQL Server!"));
@@ -41,6 +48,9 @@ namespace CafeServer.Controllers
         [HttpGet("tables")]
         public async Task<IActionResult> GetTables()
         {
+            if (!_env.IsDevelopment())
+                return NotFound();
+
             var tables = await _db.Bans
                 .Select(b => new TableDto { MaBan = b.MaBan, TenBan = b.TenBan, TrangThai = b.TrangThai })
                 .ToListAsync();
@@ -51,6 +61,9 @@ namespace CafeServer.Controllers
         [HttpGet("menu")]
         public async Task<IActionResult> GetMenu()
         {
+            if (!_env.IsDevelopment())
+                return NotFound();
+
             var menu = await _db.MonAns
                 .Include(m => m.DanhMuc)
                 .Select(m => new MenuItemDto

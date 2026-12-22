@@ -1,0 +1,67 @@
+services:
+  - type: web
+    name: the-uit-coffee-server
+    runtime: docker
+    dockerfilePath: ./Dockerfile
+    dockerContext: .
+    region: singapore
+    plan: free
+    healthCheckPath: /health
+    autoDeploy: true
+    envVars:
+      - key: ASPNETCORE_ENVIRONMENT
+        value: Production
+      - key: TZ
+        value: Asia/Ho_Chi_Minh
+      - key: DatabaseSettings__AutoInitialize
+        value: "true"
+      - key: EnableApiDocs
+        value: "false"
+      - key: ConnectionStrings__DefaultConnection
+        sync: false
+      - key: JwtSettings__SecretKey
+        generateValue: true
+      - key: JwtSettings__Issuer
+        value: TheUitCoffeeServer
+      - key: JwtSettings__Audience
+        value: TheUitCoffeeClients
+      - key: JwtSettings__ExpiryHours
+        value: "12"
+      - key: SmtpSettings__EnableRealEmail
+        value: "true"
+      - key: SmtpSettings__Host
+        value: smtp.gmail.com
+      - key: SmtpSettings__Port
+        value: "587"
+      - key: SmtpSettings__SenderName
+        value: The UIT Coffee
+      - key: SmtpSettings__SenderEmail
+        sync: false
+      - key: SmtpSettings__AppPassword
+        sync: false
+      - key: SePaySettings__Enabled
+        value: "true"
+      - key: SePaySettings__BankCode
+        value: Sacombank
+      - key: SePaySettings__BankBin
+        value: "970403"
+      - key: SePaySettings__AccountNumber
+        sync: false
+      - key: SePaySettings__AccountName
+        sync: false
+      - key: SePaySettings__ApiToken
+        sync: false
+      - key: SePaySettings__WebhookApiKey
+        generateValue: true
+      - key: SePaySettings__PollIntervalSeconds
+        value: "3"
+      # Tối ưu RAM cho Render Free (512MB): tắt Server GC và mặc định tắt nạp ONNX Face AI (SCRFD + ArcFace)
+      # Khi chạy local hoặc nâng cấp gói >= 1GB RAM, đổi FaceVerificationSettings__Enabled thành "true"
+      - key: DOTNET_gcServer
+        value: "0"
+      - key: FaceVerificationSettings__Enabled
+        value: "false"
+      - key: FaceVerificationSettings__AllowUploadForAllStaff
+        value: "false"
+      - key: UdpDiscoverySettings__Enabled
+        value: "false"

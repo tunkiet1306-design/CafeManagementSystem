@@ -8,26 +8,101 @@ namespace CafeManagementSystem.UI
         public Color FillColor { get; set; } = Color.White;
         public Color BorderColor { get; set; } = CafeTheme.BorderNormal;
         public float BorderThickness { get; set; } = 1f;
+        public Color TopAccentColor { get; set; } = Color.Transparent;
+        public int TopAccentHeight { get; set; } = 0;
 
         public RoundedPanel()
         {
             DoubleBuffered = true;
             BackColor = Color.Transparent;
+            ResizeRedraw = true;
         }
 
         protected override void OnPaint(PaintEventArgs e)
         {
+            if (Width < 4 || Height < 4) return;
             e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
-            var rect = new Rectangle(1, 1, Width - 3, Height - 3);
+            var rect = new Rectangle(1, 1, Math.Max(2, Width - 3), Math.Max(2, Height - 3));
             using var path = CafeTheme.CreateRoundedPath(rect, BorderRadius);
             using var fillBrush = new SolidBrush(FillColor);
             e.Graphics.FillPath(fillBrush, path);
 
-            if (BorderThickness > 0)
+            if (TopAccentHeight > 0 && TopAccentColor != Color.Transparent)
+            {
+                var prevClip = e.Graphics.Clip;
+                e.Graphics.SetClip(path, CombineMode.Intersect);
+                using var accentBrush = new SolidBrush(TopAccentColor);
+                e.Graphics.FillRectangle(accentBrush, rect.X, rect.Y, rect.Width, TopAccentHeight);
+                e.Graphics.Clip = prevClip;
+            }
+
+            if (BorderThickness > 0 && BorderColor != Color.Transparent)
             {
                 using var pen = new Pen(BorderColor, BorderThickness);
                 e.Graphics.DrawPath(pen, path);
             }
+        }
+    }
+
+    public class PillBadge : Control
+    {
+        public Color FillColor { get; set; } = CafeTheme.SuccessGreen;
+        public Color BorderColor { get; set; } = Color.Transparent;
+        public float BorderThickness { get; set; } = 1f;
+        public int BorderRadius { get; set; } = 12;
+
+        public PillBadge()
+        {
+            SetStyle(
+                ControlStyles.SupportsTransparentBackColor |
+                ControlStyles.AllPaintingInWmPaint |
+                ControlStyles.UserPaint |
+                ControlStyles.OptimizedDoubleBuffer |
+                ControlStyles.ResizeRedraw, true);
+            BackColor = Color.Transparent;
+            ForeColor = Color.White;
+            Font = new Font("Segoe UI Semibold", 8.5f, FontStyle.Bold);
+            Size = new Size(110, 26);
+        }
+
+        public void ApplyTone(CafeTheme.SemanticTone tone)
+        {
+            var (back, fore, border) = CafeTheme.GetSemanticColors(tone);
+            FillColor = back;
+            ForeColor = fore;
+            BorderColor = border;
+            BorderThickness = 1f;
+            Invalidate();
+        }
+
+        protected override void OnTextChanged(EventArgs e)
+        {
+            base.OnTextChanged(e);
+            Invalidate();
+        }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            if (Width < 4 || Height < 4) return;
+            e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
+            var rect = new Rectangle(1, 1, Math.Max(2, Width - 3), Math.Max(2, Height - 3));
+            using var path = CafeTheme.CreateRoundedPath(rect, Math.Min(BorderRadius, rect.Height / 2));
+            using var fill = new SolidBrush(FillColor);
+            e.Graphics.FillPath(fill, path);
+
+            if (BorderThickness > 0 && BorderColor != Color.Transparent)
+            {
+                using var borderPen = new Pen(BorderColor, BorderThickness);
+                e.Graphics.DrawPath(borderPen, path);
+            }
+
+            TextRenderer.DrawText(
+                e.Graphics,
+                Text,
+                Font,
+                rect,
+                ForeColor,
+                TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
         }
     }
 
@@ -38,6 +113,7 @@ namespace CafeManagementSystem.UI
         public Color HoverColor { get; set; } = CafeTheme.CoffeeHover;
         public Color BorderColor { get; set; } = Color.Transparent;
         public float BorderThickness { get; set; } = 0f;
+        public CafeTheme.CafeIconKind? IconKind { get; set; }
 
         private bool _isHovered;
         private bool _isPressed;
@@ -53,19 +129,43 @@ namespace CafeManagementSystem.UI
             BackColor = Color.Transparent;
         }
 
+        public void ApplyHeaderGhostStyle(bool isDanger = false)
+        {
+            NormalColor = CafeTheme.HeaderGhostBg;
+            HoverColor = isDanger ? Color.FromArgb(110, 40, 38) : CafeTheme.HeaderGhostHover;
+            BorderColor = isDanger ? Color.FromArgb(220, 115, 115) : CafeTheme.HeaderGhostBorder;
+            BorderThickness = 1f;
+            ForeColor = isDanger ? Color.FromArgb(254, 215, 215) : Color.White;
+            Invalidate();
+        }
+
         protected override void OnMouseEnter(EventArgs e) { _isHovered = true; Invalidate(); base.OnMouseEnter(e); }
         protected override void OnMouseLeave(EventArgs e) { _isHovered = false; _isPressed = false; Invalidate(); base.OnMouseLeave(e); }
         protected override void OnMouseDown(MouseEventArgs mevent) { _isPressed = true; Invalidate(); base.OnMouseDown(mevent); }
         protected override void OnMouseUp(MouseEventArgs mevent) { _isPressed = false; Invalidate(); base.OnMouseUp(mevent); }
+        protected override void OnGotFocus(EventArgs e) { Invalidate(); base.OnGotFocus(e); }
+        protected override void OnLostFocus(EventArgs e) { Invalidate(); base.OnLostFocus(e); }
+
+        private static Color ResolveParentBackground(Control? parent)
+        {
+            while (parent != null)
+            {
+                if (parent is RoundedPanel rp && rp.FillColor != Color.Transparent)
+                    return rp.FillColor;
+                if (parent.BackColor != Color.Transparent)
+                    return parent.BackColor;
+                parent = parent.Parent;
+            }
+            return Color.White;
+        }
 
         protected override void OnPaint(PaintEventArgs e)
         {
+            if (Width < 4 || Height < 4) return;
             e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
-            Color parentBg = Parent is RoundedPanel rp ? rp.FillColor : (Parent?.BackColor ?? Color.White);
-            if (parentBg == Color.Transparent) parentBg = Color.White;
-            e.Graphics.Clear(parentBg);
+            e.Graphics.Clear(ResolveParentBackground(Parent));
 
-            var rect = new Rectangle(1, 1, Width - 3, Height - 3);
+            var rect = new Rectangle(1, 1, Math.Max(2, Width - 3), Math.Max(2, Height - 3));
             using var path = CafeTheme.CreateRoundedPath(rect, BorderRadius);
 
             Color bg = !Enabled
@@ -83,13 +183,47 @@ namespace CafeManagementSystem.UI
                 e.Graphics.DrawPath(pen, path);
             }
 
-            TextRenderer.DrawText(
-                e.Graphics,
-                Text,
-                Font,
-                rect,
-                Enabled ? ForeColor : Color.FromArgb(245, 245, 245),
-                TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
+            if (Focused && ShowFocusCues && Enabled)
+            {
+                var focusRect = new Rectangle(rect.X + 2, rect.Y + 2, Math.Max(2, rect.Width - 4), Math.Max(2, rect.Height - 4));
+                using var focusPath = CafeTheme.CreateRoundedPath(focusRect, Math.Max(2, BorderRadius - 2));
+                using var focusPen = new Pen(CafeTheme.CaramelAccent, 1.8f);
+                e.Graphics.DrawPath(focusPen, focusPath);
+            }
+
+            Color textCol = Enabled ? ForeColor : Color.FromArgb(245, 245, 245);
+            if (IconKind.HasValue)
+            {
+                int maxIcon = CafeTheme.Scale(this, 16);
+                int minIcon = CafeTheme.Scale(this, 12);
+                int iconSize = Math.Min(maxIcon, Math.Max(minIcon, Height - CafeTheme.Scale(this, 16)));
+                int gap = CafeTheme.Scale(this, 6);
+                int padH = CafeTheme.Scale(this, 8);
+                int textW = TextRenderer.MeasureText(Text, Font, rect.Size, TextFormatFlags.NoPrefix).Width;
+                int totalW = iconSize + gap + textW;
+                int startX = rect.X + Math.Max(padH, (rect.Width - totalW) / 2);
+                var iconRect = new Rectangle(startX, rect.Y + (rect.Height - iconSize) / 2, iconSize, iconSize);
+                CafeTheme.DrawVectorIcon(e.Graphics, IconKind.Value, iconRect, textCol, 1.7f);
+
+                var textRect = new Rectangle(iconRect.Right + gap, rect.Y, Math.Max(10, rect.Right - (iconRect.Right + gap) - CafeTheme.Scale(this, 6)), rect.Height);
+                TextRenderer.DrawText(
+                    e.Graphics,
+                    Text,
+                    Font,
+                    textRect,
+                    textCol,
+                    TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
+            }
+            else
+            {
+                TextRenderer.DrawText(
+                    e.Graphics,
+                    Text,
+                    Font,
+                    rect,
+                    textCol,
+                    TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
+            }
         }
     }
 
@@ -147,8 +281,14 @@ namespace CafeManagementSystem.UI
                 BackColor = FillColor
             };
             _inner.GotFocus += (s, e) => { _isFocused = true; _inner.BackColor = Color.White; Invalidate(); };
-            _inner.LostFocus += (s, e) => { _isFocused = false; _inner.BackColor = FillColor; Invalidate(); };
+            _inner.LostFocus += (s, e) => { _isFocused = false; _inner.BackColor = Enabled ? FillColor : Color.FromArgb(240, 236, 232); Invalidate(); };
             _inner.TextChanged += (s, e) => ValueChanged?.Invoke(this, EventArgs.Empty);
+            EnabledChanged += (s, e) =>
+            {
+                _inner.Enabled = Enabled;
+                _inner.BackColor = Enabled ? (_isFocused ? Color.White : FillColor) : Color.FromArgb(240, 236, 232);
+                Invalidate();
+            };
             _btnToggle = new Label
             {
                 Text = "Hiện",
@@ -198,11 +338,13 @@ namespace CafeManagementSystem.UI
 
         protected override void OnPaint(PaintEventArgs e)
         {
+            if (Width < 4 || Height < 4) return;
             e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
-            var rect = new Rectangle(1, 1, Width - 3, Height - 3);
+            var rect = new Rectangle(1, 1, Math.Max(2, Width - 3), Math.Max(2, Height - 3));
             using var path = CafeTheme.CreateRoundedPath(rect, BorderRadius);
 
-            using var bgBrush = new SolidBrush(_isFocused ? Color.White : FillColor);
+            Color effectiveFill = !Enabled ? Color.FromArgb(240, 236, 232) : (_isFocused ? Color.White : FillColor);
+            using var bgBrush = new SolidBrush(effectiveFill);
             e.Graphics.FillPath(bgBrush, path);
 
             using var pen = new Pen(_isFocused ? FocusBorderColor : NormalBorderColor, _isFocused ? 1.8f : 1.1f);
@@ -342,6 +484,7 @@ namespace CafeManagementSystem.UI
 
         protected override void OnPaint(PaintEventArgs e)
         {
+            if (Width < 40 || Height < 12) return;
             e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
             for (int i = 0; i < 6; i++)
             {
