@@ -14,8 +14,10 @@ namespace CafeManagementSystem.Forms.Admin
         private ModernTextBox txtSearchItem = null!;
         private ComboBox cboFilterCat = null!;
         private DataGridView dgvItems = null!;
-        private Label lblItemFormTitle = null!;
+        private Label lblItemFormTitle = null!, lblItemImagePreviewStatus = null!;
         private ModernTextBox txtItemName = null!, txtItemPrice = null!, txtItemImage = null!;
+        private PictureBox picItemImagePreview = null!;
+        private CancellationTokenSource? _itemImagePreviewLoadCts;
         private ComboBox cboItemCat = null!, cboItemStatus = null!;
         private ModernTextBox txtCatName = null!;
         private ComboBox cboCatManage = null!;
@@ -54,7 +56,12 @@ namespace CafeManagementSystem.Forms.Admin
 
             Load += async (s, e) => await LoadAllDataAsync();
             SignalRService.OnMenuRefreshed += HandleMenuRefreshed;
-            Disposed += (s, e) => SignalRService.OnMenuRefreshed -= HandleMenuRefreshed;
+            Disposed += (s, e) =>
+            {
+                SignalRService.OnMenuRefreshed -= HandleMenuRefreshed;
+                _itemImagePreviewLoadCts?.Cancel();
+                picItemImagePreview.Image?.Dispose();
+            };
         }
 
         private void MarkSelfMenuMutation()
@@ -182,6 +189,8 @@ namespace CafeManagementSystem.Forms.Admin
             dgvItems.Columns.Add(new DataGridViewTextBoxColumn { Name = "TenDM", HeaderText = "Danh mục", FillWeight = 20 });
             dgvItems.Columns.Add(new DataGridViewTextBoxColumn { Name = "DonGia", HeaderText = "Đơn giá", FillWeight = 16 });
             dgvItems.Columns.Add(new DataGridViewTextBoxColumn { Name = "TrangThai", HeaderText = "Trạng thái", FillWeight = 20 });
+            dgvItems.Columns["TenMon"]!.DefaultCellStyle.WrapMode = DataGridViewTriState.True;
+            dgvItems.AutoSizeRowsMode = DataGridViewAutoSizeRowsMode.DisplayedCells;
             dgvItems.SelectionChanged += DgvItems_SelectionChanged;
             dgvItems.CellFormatting += DgvItems_CellFormatting;
 
@@ -247,9 +256,29 @@ namespace CafeManagementSystem.Forms.Admin
             fy += 66;
             pnlItemForm.Controls.Add(AdminUiHelper.CreateFieldLabel("Đường dẫn / URL ảnh (tùy chọn)", fx, fy));
             txtItemImage = new ModernTextBox { Location = new Point(fx, fy + 22), Size = new Size(fw, 40), Placeholder = "VD: images/caphesuada.png" };
+            txtItemImage.ValueChanged += async (s, e) => await RefreshItemImagePreviewAsync();
             pnlItemForm.Controls.Add(txtItemImage);
 
-            fy += 74;
+            picItemImagePreview = new PictureBox
+            {
+                Location = new Point(fx, fy + 70),
+                Size = new Size(160, 90),
+                BackColor = CafeTheme.SoftInputBg,
+                BorderStyle = BorderStyle.FixedSingle,
+                SizeMode = PictureBoxSizeMode.Zoom
+            };
+            lblItemImagePreviewStatus = new Label
+            {
+                Text = "Nhập URL hoặc đường dẫn ảnh để xem trước.",
+                Font = CafeTheme.FontSmall(8.5f),
+                ForeColor = CafeTheme.TextSecondary,
+                Location = new Point(fx + 170, fy + 70),
+                Size = new Size(fw - 170, 90),
+                UseMnemonic = false
+            };
+            pnlItemForm.Controls.AddRange(new Control[] { picItemImagePreview, lblItemImagePreviewStatus });
+
+            fy += 170;
             var btnAddItem = new RoundedButton
             {
                 Text = "Thêm món",
@@ -760,6 +789,66 @@ namespace CafeManagementSystem.Forms.Admin
                 dgvToppings.Rows[0].Selected = true;
                 DgvToppings_SelectionChanged(null, EventArgs.Empty);
             }
+        }
+
+        private async Task RefreshItemImagePreviewAsync()
+        {
+            _itemImagePreviewLoadCts?.Cancel();
+            var oldImage = picItemImagePreview.Image;
+            picItemImagePreview.Image = null;
+            oldImage?.Dispose();
+
+            string imagePath = txtItemImage.Value.Trim();
+            if (string.IsNullOrWhiteSpace(imagePath))
+            {
+                _itemImagePreviewLoadCts = null;
+                lblItemImagePreviewStatus.Text = "Chưa có ảnh xem trước.";
+                return;
+            }
+
+            var request = new CancellationTokenSource();
+            _itemImagePreviewLoadCts = request;
+            lblItemImagePreviewStatus.Text = "Đang tải ảnh xem trước...";
+
+            try
+            {
+                await Task.Delay(250, request.Token);
+                byte[]? bytes = await MenuImageResolver.ResolveAsync(imagePath, request.Token);
+                if (!ReferenceEquals(_itemImagePreviewLoadCts, request) || IsDisposed) return;
+                if (bytes == null || bytes.Length == 0)
+                {
+                    lblItemImagePreviewStatus.Text = "Không thể tải ảnh xem trước.";
+                    return;
+                }
+
+                if (request.IsCancellationRequested || IsDisposed) return;
+                ShowItemImagePreview(bytes);
+            }
+            catch (OperationCanceledException) when (request.IsCancellationRequested)
+            {
+            }
+            catch (ArgumentException)
+            {
+                if (ReferenceEquals(_itemImagePreviewLoadCts, request))
+                    lblItemImagePreviewStatus.Text = "Tệp ảnh không hợp lệ.";
+            }
+            finally
+            {
+                if (ReferenceEquals(_itemImagePreviewLoadCts, request))
+                    _itemImagePreviewLoadCts = null;
+                request.Dispose();
+            }
+        }
+
+        private void ShowItemImagePreview(byte[] bytes)
+        {
+            using var stream = new MemoryStream(bytes);
+            using var source = Image.FromStream(stream);
+            var preview = new Bitmap(source);
+            var oldImage = picItemImagePreview.Image;
+            picItemImagePreview.Image = preview;
+            oldImage?.Dispose();
+            lblItemImagePreviewStatus.Text = "Ảnh xem trước đã tải.";
         }
 
         private void DgvItems_SelectionChanged(object? sender, EventArgs e)

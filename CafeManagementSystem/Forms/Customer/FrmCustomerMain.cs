@@ -2,7 +2,6 @@
 using CafeManagementSystem.UI;
 using CafeShared.Constants;
 using CafeShared.DTOs;
-using System.Collections.Concurrent;
 using System.Drawing.Drawing2D;
 
 namespace CafeManagementSystem.Forms.Customer
@@ -13,8 +12,6 @@ namespace CafeManagementSystem.Forms.Customer
         private static readonly Font StepQtyBtnFont = new("Segoe UI", 11f, FontStyle.Bold);
         private static readonly Font OrderStatusFont = new("Segoe UI Semibold", 8.8f, FontStyle.Bold);
         private static readonly Font BannerCloseFont = new("Segoe UI", 10f, FontStyle.Bold);
-        private static readonly HttpClient _menuImgHttp = new() { Timeout = TimeSpan.FromSeconds(6) };
-        private static readonly ConcurrentDictionary<string, byte[]?> _menuImgByteCache = new(StringComparer.OrdinalIgnoreCase);
 
         private RoundedButton btnTabMenu = null!, btnTabTrack = null!;
         private Panel pnlMenuView = null!, pnlTrackView = null!;
@@ -42,6 +39,7 @@ namespace CafeManagementSystem.Forms.Customer
         private List<MenuItemDto> _allMenu = new();
         private List<ToppingDto> _toppings = new();
         private readonly List<CartLineItem> _cart = new();
+        private bool _menuLoadFailed;
         private int _selectedCategoryId = 0;
         private bool _isInPaymentDialog = false;
         private bool _isClosing = false;
@@ -515,7 +513,8 @@ namespace CafeManagementSystem.Forms.Customer
             if (IsDisposed || !IsHandleCreated || _isClosing) return;
 
             if (catRes.Success && catRes.Data != null) _categories = catRes.Data;
-            if (menuRes.Success && menuRes.Data != null) _allMenu = menuRes.Data;
+            _menuLoadFailed = !menuRes.Success || menuRes.Data == null;
+            if (!_menuLoadFailed) _allMenu = menuRes.Data!;
             if (topRes.Success && topRes.Data != null) _toppings = topRes.Data;
 
             RenderCategories();
@@ -589,18 +588,23 @@ namespace CafeManagementSystem.Forms.Customer
             string kw = txtSearch.Text.Trim();
             var filtered = _allMenu.Where(m =>
                 (_selectedCategoryId == 0 || m.MaDM == _selectedCategoryId) &&
-                (string.IsNullOrEmpty(kw) || m.TenMon.Contains(kw, StringComparison.OrdinalIgnoreCase))
+                (string.IsNullOrEmpty(kw)
+                    || m.TenMon.Contains(kw, StringComparison.OrdinalIgnoreCase)
+                    || m.TenDM.Contains(kw, StringComparison.OrdinalIgnoreCase))
             ).ToList();
 
             if (filtered.Count == 0)
             {
                 flpMenuItems.Controls.Add(new Label
                 {
-                    Text = "Không tìm thấy món phù hợp với từ khóa.",
+                    Text = _menuLoadFailed
+                        ? "Không thể tải thực đơn. Vui lòng thử lại."
+                        : "Không tìm thấy món phù hợp với từ khóa.",
                     Font = CafeTheme.FontBody(10.5f),
-                    ForeColor = CafeTheme.TextSecondary,
+                    ForeColor = _menuLoadFailed ? CafeTheme.DangerRed : CafeTheme.TextSecondary,
                     AutoSize = true,
-                    Padding = new Padding(10, 20, 10, 10)
+                    Padding = new Padding(10, 20, 10, 10),
+                    UseMnemonic = false
                 });
             }
             else
@@ -627,8 +631,11 @@ namespace CafeManagementSystem.Forms.Customer
 
             int cardW = S(214);
             int thumbH = S(104);
-            int cardH = S(254);
             int pad = S(12);
+            var nameFont = CafeTheme.FontSubHeading(10.2f);
+            int nameH = Math.Max(S(46), TextRenderer.MeasureText(
+                item.TenMon, nameFont, new Size(cardW - pad * 2, 0), TextFormatFlags.WordBreak | TextFormatFlags.NoPadding).Height + S(4));
+            int cardH = S(254) + nameH - S(46);
 
             var card = new RoundedPanel
             {
@@ -668,11 +675,12 @@ namespace CafeManagementSystem.Forms.Customer
             var lblName = new Label
             {
                 Text = item.TenMon,
-                Font = CafeTheme.FontSubHeading(10.2f),
+                Font = nameFont,
                 ForeColor = CafeTheme.EspressoDark,
                 Location = new Point(pad, thumbH + S(10)),
-                Size = new Size(cardW - pad * 2, S(46)),
-                AutoEllipsis = true
+                Size = new Size(cardW - pad * 2, nameH),
+                AutoEllipsis = false,
+                UseMnemonic = false
             };
 
             var divider = new Panel
@@ -720,14 +728,7 @@ namespace CafeManagementSystem.Forms.Customer
         {
             try
             {
-                string key = hinhAnh.Trim();
-                byte[]? bytes;
-                if (!_menuImgByteCache.TryGetValue(key, out bytes))
-                {
-                    bytes = await ResolveMenuImageBytesAsync(key);
-                    _menuImgByteCache[key] = bytes;
-                }
-
+                byte[]? bytes = await MenuImageResolver.ResolveAsync(hinhAnh);
                 if (bytes == null || bytes.Length == 0 || target.IsDisposed || IsDisposed)
                     return;
 
@@ -761,64 +762,6 @@ namespace CafeManagementSystem.Forms.Customer
                 });
             }
             catch { }
-        }
-
-        private static async Task<byte[]?> ResolveMenuImageBytesAsync(string hinhAnh)
-        {
-            // 1. URL trực tiếp (http/https)
-            if (Uri.TryCreate(hinhAnh, UriKind.Absolute, out var uri)
-                && (uri.Scheme == Uri.UriSchemeHttp || uri.Scheme == Uri.UriSchemeHttps))
-            {
-                try { return await _menuImgHttp.GetByteArrayAsync(uri); }
-                catch { return null; }
-            }
-
-            // 2. Đường dẫn tệp cục bộ hoặc trong thư mục Images của ứng dụng
-            string baseDir = AppContext.BaseDirectory;
-            string[] localCandidates =
-            {
-                hinhAnh,
-                Path.Combine(baseDir, hinhAnh),
-                Path.Combine(baseDir, "Images", hinhAnh),
-                Path.Combine(baseDir, "Images", "Menu", hinhAnh),
-                Path.Combine(baseDir, "Assets", hinhAnh)
-            };
-
-            foreach (string path in localCandidates)
-            {
-                try
-                {
-                    if (File.Exists(path))
-                        return await File.ReadAllBytesAsync(path);
-                }
-                catch { }
-            }
-
-            // 3. Thử tải từ static files của CafeServer (/images/menu/... hoặc /images/...)
-            string serverBase = AppSession.ServerUrl.TrimEnd('/');
-            string safeRel = hinhAnh.TrimStart('/').Replace('\\', '/');
-            string[] serverUrls =
-            {
-                $"{serverBase}/images/menu/{safeRel}",
-                $"{serverBase}/images/{safeRel}"
-            };
-
-            foreach (string url in serverUrls)
-            {
-                try
-                {
-                    using var resp = await _menuImgHttp.GetAsync(url);
-                    if (resp.IsSuccessStatusCode)
-                    {
-                        string? contentType = resp.Content.Headers.ContentType?.MediaType;
-                        if (contentType != null && contentType.StartsWith("image/", StringComparison.OrdinalIgnoreCase))
-                            return await resp.Content.ReadAsByteArrayAsync();
-                    }
-                }
-                catch { }
-            }
-
-            return null;
         }
 
         private sealed class MenuThumbnailBox : Control
@@ -1004,6 +947,7 @@ namespace CafeManagementSystem.Forms.Customer
             }
             else
             {
+                var nameFont = CafeTheme.FontBodyBold(9.6f);
                 var summaryFont = CafeTheme.FontSmall(8.4f);
                 for (int i = 0; i < _cart.Count; i++)
                 {
@@ -1014,12 +958,15 @@ namespace CafeManagementSystem.Forms.Customer
                     int innerW = availW - pad * 2;
                     int priceW = S(112);
                     int nameW = Math.Max(S(120), innerW - priceW - S(6));
+                    int nameH = Math.Max(S(24), TextRenderer.MeasureText(
+                        line.TenMon, nameFont, new Size(nameW, 0), TextFormatFlags.WordBreak | TextFormatFlags.NoPadding).Height + S(2));
 
                     int summaryH = Math.Max(
                         S(22),
                         TextRenderer.MeasureText(line.SummaryText, summaryFont, new Size(innerW, 0), TextFormatFlags.WordBreak).Height + S(4));
 
-                    int rowH = S(82) + summaryH;
+                    int summaryY = S(36) + nameH - S(24);
+                    int rowH = S(82) + summaryH + nameH - S(24);
 
                     var row = new RoundedPanel
                     {
@@ -1033,11 +980,12 @@ namespace CafeManagementSystem.Forms.Customer
                     row.Controls.Add(new Label
                     {
                         Text = line.TenMon,
-                        Font = CafeTheme.FontBodyBold(9.6f),
+                        Font = nameFont,
                         ForeColor = CafeTheme.TextPrimary,
                         Location = new Point(pad, S(10)),
-                        Size = new Size(nameW, S(24)),
-                        AutoEllipsis = true
+                        Size = new Size(nameW, nameH),
+                        AutoEllipsis = false,
+                        UseMnemonic = false
                     });
 
                     row.Controls.Add(new Label
@@ -1055,8 +1003,9 @@ namespace CafeManagementSystem.Forms.Customer
                         Text = line.SummaryText,
                         Font = summaryFont,
                         ForeColor = CafeTheme.TextSecondary,
-                        Location = new Point(pad, S(36)),
-                        Size = new Size(innerW, summaryH)
+                        Location = new Point(pad, summaryY),
+                        Size = new Size(innerW, summaryH),
+                        UseMnemonic = false
                     });
 
                     int ctrlY = rowH - S(40);
@@ -1260,7 +1209,17 @@ namespace CafeManagementSystem.Forms.Customer
             bool showEta = (order.TrangThaiDon == OrderStatus.ChoXacNhan || order.TrangThaiDon == OrderStatus.DangPhaChe)
                            && order.ThoiGianDuKienPhut > 0;
             int etaRowH = showEta ? S(30) : 0;
-            int cardH = S(142) + etaRowH + order.Items.Count * S(38);
+            var itemFont = CafeTheme.FontBody(9.5f);
+            int itemTextWidth = cardW - S(230);
+            var itemRows = order.Items.Select(item =>
+            {
+                string noteSuffix = string.IsNullOrWhiteSpace(item.GhiChu) ? string.Empty : $"   ({item.GhiChu})";
+                string text = $"• {item.TenMon}  x{item.SoLuong}{noteSuffix}";
+                int height = Math.Max(S(28), TextRenderer.MeasureText(
+                    text, itemFont, new Size(itemTextWidth, 0), TextFormatFlags.WordBreak | TextFormatFlags.NoPadding).Height + S(4));
+                return (Text: text, Height: height);
+            }).ToList();
+            int cardH = S(142) + etaRowH + itemRows.Sum(row => row.Height + S(10));
             var card = new RoundedPanel
             {
                 Size = new Size(cardW, cardH),
@@ -1325,17 +1284,19 @@ namespace CafeManagementSystem.Forms.Customer
                 });
                 iy += etaRowH;
             }
-            foreach (var item in order.Items)
+            for (int i = 0; i < order.Items.Count; i++)
             {
-                string noteSuffix = string.IsNullOrWhiteSpace(item.GhiChu) ? string.Empty : $"   ({item.GhiChu})";
+                var item = order.Items[i];
+                var itemRow = itemRows[i];
                 card.Controls.Add(new Label
                 {
-                    Text = $"• {item.TenMon}  x{item.SoLuong}{noteSuffix}",
-                    Font = CafeTheme.FontBody(9.5f),
+                    Text = itemRow.Text,
+                    Font = itemFont,
                     ForeColor = CafeTheme.TextPrimary,
                     Location = new Point(S(24), iy),
-                    Size = new Size(cardW - S(230), S(28)),
-                    AutoEllipsis = true
+                    Size = new Size(itemTextWidth, itemRow.Height),
+                    AutoEllipsis = false,
+                    UseMnemonic = false
                 });
                 card.Controls.Add(new Label
                 {
@@ -1344,9 +1305,9 @@ namespace CafeManagementSystem.Forms.Customer
                     ForeColor = CafeTheme.CoffeePrimary,
                     TextAlign = ContentAlignment.MiddleRight,
                     Location = new Point(cardW - S(200), iy),
-                    Size = new Size(S(180), S(28))
+                    Size = new Size(S(180), itemRow.Height)
                 });
-                iy += S(36);
+                iy += itemRow.Height + S(10);
             }
 
             // Tổng tiền + Nút Yêu cầu hủy món (UC08)
