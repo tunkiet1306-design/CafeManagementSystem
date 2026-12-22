@@ -52,6 +52,8 @@ namespace CafeManagementSystem.Forms.Manager
         private System.Windows.Forms.Timer _pollTimer = null!;
         private bool _isCheckingStatus;
         private bool _handledExternalPayment;
+        private bool _isSubmittingCashCheckout;
+        private bool _checkoutCompletedLocally;
 
         private CheckBox chkAutoPrint = null!;
         private Label lblModalError = null!;
@@ -954,6 +956,7 @@ namespace CafeManagementSystem.Forms.Manager
                 return;
             }
 
+            _isSubmittingCashCheckout = true;
             btnConfirmCash.Enabled = false;
             btnConfirmCash.Text = "Đang xử lý...";
             try
@@ -990,6 +993,7 @@ namespace CafeManagementSystem.Forms.Manager
             }
             finally
             {
+                _isSubmittingCashCheckout = false;
                 if (!IsDisposed && !btnConfirmCash.IsDisposed)
                 {
                     btnConfirmCash.Enabled = true;
@@ -1200,6 +1204,7 @@ namespace CafeManagementSystem.Forms.Manager
 
             try
             {
+                _checkoutCompletedLocally = true;
                 LastReceipt = res.Data;
                 NotificationService.Push("Thanh toán thành công", res.Message, NotificationKind.Success, "tables");
 
@@ -1214,6 +1219,7 @@ namespace CafeManagementSystem.Forms.Manager
                 else
                 {
                     // Tách bill xong nhưng bàn vẫn còn món chưa thanh toán -> tải lại phần còn lại
+                    _checkoutCompletedLocally = false;
                     chkSplitMode.Checked = false;
                     await LoadBillAsync();
                 }
@@ -1358,7 +1364,7 @@ namespace CafeManagementSystem.Forms.Manager
                     return;
                 }
 
-                if (_handledExternalPayment || DialogResult == DialogResult.OK)
+                if (_isSubmittingCashCheckout || _checkoutCompletedLocally || _handledExternalPayment || DialogResult == DialogResult.OK)
                     return;
 
                 _pollTimer.Stop();
