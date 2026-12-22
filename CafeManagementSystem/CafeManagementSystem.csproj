@@ -19,4 +19,8 @@
     <ProjectReference Include="..\CafeShared\CafeShared.csproj" />
   </ItemGroup>
 
+  <ItemGroup>
+    <None Update="Images\Menu\*.jpg" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+  </ItemGroup>
+
 </Project>
